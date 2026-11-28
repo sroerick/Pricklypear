@@ -123,10 +123,15 @@
       {status: ok|conflict|missing|error, path, hash, detail}.
     The comparison is tree_nodes.hash — sha256 over the canonical body jsonb
     the write path already stores — so the check never depends on the caller
-    reproducing PG's key order. The compare read takes FOR UPDATE inside the
-    write transaction, so two writers that observed the same hash get exactly
-    one ok and one conflict carrying the winner's hash. An empty expected hash
-    is CREATE-ONLY (a node already there is a conflict); a non-empty expected
+    reproducing PG's key order. Two locks make the case total: the transaction
+    takes pg_advisory_xact_lock(hashtext(path)) before comparing (an absent
+    path has no row to lock, so a create-only pair would otherwise both read
+    absent and both write — the loser's INSERT ... ON CONFLICT DO UPDATE turns
+    into an update under READ COMMITTED), and the compare read takes FOR UPDATE
+    so a plain tree/put in flight is ordered against the compare too. Two
+    writers that observed the same hash, or the same absence, get exactly one
+    ok and one conflict carrying the winner's hash. An empty expected hash is
+    CREATE-ONLY (a node already there is a conflict); a non-empty expected
     hash against an absent node is missing and writes nothing. error means the
     compare passed and the write itself failed (invalid label, constraint), and
     carries the reason in detail — a caller must not read it as a win.
@@ -139,6 +144,7 @@
               "image/test/tree_datum_test.ml (tree/put-if compare-and-set)")
   (status implemented)
   (test "two claimants of one observed hash: exactly one ok and one conflict whose hash is the winner's; the losing body is not written"
+        "two connections racing a CREATE-ONLY write on one absent path: exactly one ok, one conflict, the loser waits for the winner and its body does not land (image/test/tree_datum_test.ml, two transactions)"
         "an empty expected hash creates only when the path is absent; a non-empty expected hash on an absent path returns missing and writes nothing"
         "a stale expected hash conflicts and reports the current hash"))
 

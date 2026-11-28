@@ -713,7 +713,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/put", "need path body-json [kind type]", "bad-args"))))));
 
   (* (tree/put-if path expected-hash body-json [kind type]) -> JSON
-     {status: ok|conflict|missing, path, hash}. The optimistic CAS from
+     {status: ok|conflict|missing|error, path, hash, detail}. The optimistic CAS from
      borge/trees.borg § concurrency: the caller passes the hash it read, and
      the write lands only while that hash is still current (empty = create
      only). Separate from tree/put because an optional positional cas-hash

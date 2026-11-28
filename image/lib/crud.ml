@@ -2474,34 +2474,34 @@ let tree_put_if (store : Store.t) ~(path : string) ~(expected_hash : string)
     VStr (Yojson.Safe.to_string (`Assoc fields))
   in
   with_tree_tx store ~none:(fun () -> no_db "tree/put-if") (fun conn ->
-      let current = Tree_store.get_by_path_locked conn ~path in
-      match current with
+      (* Serialize every tree/put-if writer for this path, for this
+         transaction. A row lock cannot do this job alone: an ABSENT path has
+         no row to lock, so two create-only callers would both read None and
+         both write — and the plain INSERT ... ON CONFLICT DO UPDATE under
+         READ COMMITTED turns the loser's insert into an update, giving two
+         winners and a silent overwrite. hashtext names the path; an
+         accidental hash collision only serializes two unrelated paths, never
+         splits one. *)
+      let _ =
+        Store_db.exec conn
+          ~params:[ Pgx.Value.of_string path ]
+          "SELECT pg_advisory_xact_lock(hashtext($1))"
+      in
+      let write_now () =
+        match tree_put store ~path ~body_json ~author ~kind ~type_name () with
+        | VStr p when p = path -> (
+            match Tree_store.get_by_path conn ~path with
+            | Some n -> result "ok" n.hash
+            | None -> result "ok" "")
+        | VStr err -> result ~detail:err "error" ""
+        | _ -> result "error" ""
+      in
+      match Tree_store.get_by_path_locked conn ~path with
       | None ->
-          if expected_hash <> "" then result "missing" ""
-          else (
-            match
-              tree_put store ~path ~body_json ~author ~kind ~type_name ()
-            with
-            | VStr p when p = path -> (
-                match Tree_store.get_by_path conn ~path with
-                | Some n -> result "ok" n.hash
-                | None -> result "ok" "")
-            | VStr err -> result ~detail:err "error" ""
-            | _ -> result "error" "")
+          if expected_hash <> "" then result "missing" "" else write_now ()
       | Some n ->
           if n.hash <> expected_hash then result "conflict" n.hash
-          else (
-            (* The row is already locked, so this write cannot race a second
-               CAS writer for the same path. *)
-            match
-              tree_put store ~path ~body_json ~author ~kind ~type_name ()
-            with
-            | VStr p when p = path -> (
-                match Tree_store.get_by_path conn ~path with
-                | Some n' -> result "ok" n'.hash
-                | None -> result "ok" "")
-            | VStr err -> result ~detail:err "error" ""
-            | _ -> result "error" ""))
+          else write_now ())
 
 let tree_delete (store : Store.t) ~(path : string) ~(recursive : bool)
     : value =

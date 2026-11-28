@@ -546,6 +546,84 @@ let test_tree_put_if_cas () =
        | VNil -> ()
        | _ -> Alcotest.fail "a missing CAS must not create the node"))
 
+(* ---- the concurrent cases: two connections, one path ---- *)
+
+let with_two_stores f =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let ctx : Pricklypear_image_lib.Io_eio.Ctx.t =
+    Pricklypear_image_lib.Io_eio.Ctx.of_stdenv ~sw env
+  in
+  Pricklypear_image_lib.Io_eio.with_ctx ctx (fun () ->
+      let cfg = S.config_from_env () in
+      let a = S.make ~cfg ~branch_id:main_id () in
+      let b = S.make ~cfg ~branch_id:main_id () in
+      S.connect a;
+      S.connect b;
+      match (S.conn_of a, S.conn_of b) with
+      | Some _, Some _ -> f env a b
+      | _ -> Alcotest.fail "UNVERIFIED: no postgres (set PP_DB_* / run scripts/dev.sh)")
+
+(** Two create-only claimants, in two transactions on two connections, racing
+    for the same absent path. Exactly one may create it: the loser must see a
+    conflict with the winner's hash, and the loser's body must not land.
+
+    This is the case a row lock cannot cover (there is no row yet) and a
+    sequential test cannot see; it is also the lease shape the factory needs
+    for "take an unclaimed card". *)
+let test_tree_put_if_create_race () =
+  with_two_stores (fun env a b ->
+      let path =
+        Printf.sprintf "claims.u.tester.casrace%d" (Random.int 1_000_000)
+      in
+      let body_a = "{\"kind\":\"asserted\",\"claim\":\"creator-a\"}" in
+      let body_b = "{\"kind\":\"asserted\",\"claim\":\"creator-b\"}" in
+      let created, created_u = Eio.Promise.create () in
+      let attempting, attempting_u = Eio.Promise.create () in
+      let attempt_a () =
+        Pricklypear_image_lib.Store_db.with_pp_user "tester" (fun () ->
+            S.with_transaction_low a (fun _conn ->
+                let r = cas_status a ~path ~expected:"" ~body:body_a in
+                Eio.Promise.resolve created_u ();
+                (* Hold the transaction open until B is already knocking, so
+                   B's attempt genuinely overlaps ours. *)
+                Eio.Promise.await attempting;
+                Eio.Time.sleep (Eio.Stdenv.clock env) 0.4;
+                r))
+      in
+      let attempt_b () =
+        Pricklypear_image_lib.Store_db.with_pp_user "tester" (fun () ->
+            Eio.Promise.await created;
+            Eio.Promise.resolve attempting_u ();
+            let started = Unix.gettimeofday () in
+            let r = cas_status b ~path ~expected:"" ~body:body_b in
+            (r, Unix.gettimeofday () -. started))
+      in
+      let result_a = ref "" and result_b = ref ("", 0.0) in
+      Eio.Fiber.both
+        (fun () -> result_a := attempt_a ())
+        (fun () -> result_b := attempt_b ());
+      let result_a = !result_a in
+      let result_b, waited = !result_b in
+      Alcotest.(check string) "the first creator wins" "ok"
+        (json_field result_a "status");
+      let winner_hash = json_field result_a "hash" in
+      Alcotest.(check string) "the racing create conflicts" "conflict"
+        (json_field result_b "status");
+      Alcotest.(check string) "the loser learns the winner's hash" winner_hash
+        (json_field result_b "hash");
+      Alcotest.(check bool) "the loser actually waited for the winner" true
+        (waited >= 0.3);
+      (* The winner's body survived; the loser's did not overwrite it. *)
+      S.with_pp_user "tester" (fun () ->
+          match C.tree_get a ~path () with
+          | VStr view ->
+              Alcotest.(check bool) "winner's body landed" true
+                (contains_sub view "creator-a");
+              Alcotest.(check bool) "loser's body did not land" false
+                (contains_sub view "creator-b")
+          | _ -> Alcotest.fail "tree/get after the create race"))
+
 let () =
   Random.self_init ();
   Alcotest.run "tree_datum"
@@ -574,4 +652,6 @@ let () =
               test_tree_put_claim;
             Alcotest.test_case "tree/put-if compare-and-set" `Quick
               test_tree_put_if_cas;
+            Alcotest.test_case "tree/put-if create race" `Slow
+              test_tree_put_if_create_race;
           ] ) ]
