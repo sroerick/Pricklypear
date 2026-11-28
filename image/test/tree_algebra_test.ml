@@ -2,9 +2,9 @@
    op-list / visibility / concurrency / large-tree.
 
    Each test is a statement the chapter makes:
-     1. model: every data path resolves to exactly ONE zone under the
-        grammar the store writes (data.note.u.<owner>, data.u.<owner>,
-        data.shared, data.s.<space>, data.l.<lens>).
+      1. model: every path the store writes resolves to exactly ONE zone
+         under one grammar (data.note.u.<owner>, data.u.<owner>,
+         data.shared, data.s.<space>, data.l.<lens>, b.<branch> code).
      2. contracts: every op is total, the five error kinds are distinct,
         listing cursors round-trip, depth N is N levels below the path.
      3. core-ops / op-list: the 15-op core exists with the stated
@@ -29,6 +29,9 @@ let admin = A.make_caller ~admin:true "alice"
 let anon = A.make_caller ""
 let bob_member_of sp = A.make_caller ~member:(fun s -> s = sp) "bob"
 let now0 = 1.0e9
+let main_branch = "00000000000000000000000000000001"
+let code_path b = "b." ^ b ^ ".fn.foo"
+let owner_of_branch b = A.make_caller ~branch:(Some b) "alice"
 let p1 = "data.u." ^ enc "alice" ^ ".todo.i1"
 
 let put_ok t ~caller ~path ~kind ~(type_name : string option) ~body ~now =
@@ -46,15 +49,16 @@ let body p = "{\"seq\":\"" ^ p ^ "\"}"
 let build paths =
   List.fold_left
     (fun t p ->
-      let kind, ty =
+      let caller, kind, ty =
         match A.resolve_path p with
         | Ok r -> (
             match r.A.zone with
-            | A.Garden_note _ -> ("folder", None)
-            | _ -> ("datum", Some "todo"))
-        | Error _ -> ("datum", Some "todo")
+            | A.Garden_note _ -> (admin, "folder", None)
+            | A.Code b -> (owner_of_branch b, "function", r.A.type_name)
+            | _ -> (admin, "datum", Some "todo"))
+        | Error _ -> (admin, "datum", Some "todo")
       in
-      put_ok t ~caller:admin ~path:p ~kind ~type_name:ty ~body:(body p) ~now:now0)
+      put_ok t ~caller ~path:p ~kind ~type_name:ty ~body:(body p) ~now:now0)
     A.empty paths
 
 (* ---- naive reference: full-forest scans ---- *)
@@ -145,15 +149,22 @@ let t_resolve_grammar =
       && ok ("data.u." ^ enc "alice" ^ ".todo.i1")
            (A.Garden "alice") (Some "todo")
       && ok "data.shared.todo.i1" A.Shared (Some "todo")
-      && ok "data.s.board.todo.i1" (A.Space "board") (Some "todo")
+       && ok "data.s.board.todo.i1" (A.space "board") (Some "todo")
       && ok ("data.l.l1." ^ enc "alice" ^ ".todo.i1")
            (A.Lens "l1") (Some "todo")
       && (match A.resolve_path ("data.u." ^ enc "alice" ^ ".todo.i1") with
          | Ok r -> r.A.owner = Some "alice" && r.A.id = Some "i1"
          | Error _ -> false)
-      && (match A.resolve_path "b.main.fn.foo" with
-         | Error e -> A.error_kind e = "bad-path"
-         | Ok _ -> false)
+        && (match A.resolve_path "b.b1.fn.foo" with
+           | Ok r ->
+               A.zone_key r.A.zone = "b/b1" && r.A.owner = Some "b1"
+               && r.A.type_name = Some "fn" && r.A.id = Some "foo"
+           | Error _ -> false)
+        && (match A.resolve_path ("b." ^ main_branch) with
+           | Ok r ->
+               A.zone_key r.A.zone = "b/" ^ main_branch
+               && r.A.owner = Some main_branch
+           | Error _ -> false)
       && (match A.resolve_path "data.u" with Error _ -> true | Ok _ -> false)
       && (match A.resolve_path "data..x.y.z" with Error _ -> true | Ok _ -> false)
       && (match A.resolve_path "" with Error _ -> true | Ok _ -> false))
@@ -183,7 +194,7 @@ let t_no_two_zones =
 
 let t_constructors =
   unit_test
-    "model: every data path the store constructs parses; code paths do not"
+    "model: every data and code path the store constructs parses"
     (fun () ->
       let uuid = "11111111-2222-3333-4444-555555555555" in
       let parses p = match A.resolve_path p with Ok _ -> true | Error _ -> false in
@@ -196,10 +207,12 @@ let t_constructors =
       && parses
            (TS.datum_path ~user:"alice" ~type_name:"guestbook_entry" ~id:uuid ())
       && parses (TS.garden_root ~user:"alice")
-      && not (parses (TS.fn_path ~branch_id:"b1" ~name:"foo"))
-      && not (parses (TS.type_path ~branch_id:"b1" ~name:"todo"))
-      && not (parses (TS.route_path ~branch_id:"b1" ~route:"/x"))
-      && not (parses (TS.pkg_path ~branch_id:"b1" ~name:"pkg")))
+      && parses "b.b1"
+      && parses (TS.fn_path ~branch_id:"b1" ~name:"foo")
+      && parses (TS.type_path ~branch_id:"b1" ~name:"todo")
+      && parses (TS.route_path ~branch_id:"b1" ~route:"/x")
+      && parses (TS.pkg_path ~branch_id:"b1" ~name:"pkg")
+      && parses (TS.fn_path ~branch_id:main_branch ~name:"foo"))
 
 (* ---- 2. contracts ---- *)
 
@@ -228,7 +241,7 @@ let t_error_kinds =
               ~body:(String.make (A.max_body_bytes + 1) 'x') ())
       in
       let bad_path =
-        kind (fun () -> A.get s ~caller:alice ~path:"b.main.fn.foo")
+          kind (fun () -> A.get s ~caller:alice ~path:"b.main.fn")
       in
       missing = Some "missing"
       && denied = Some "denied"
@@ -429,7 +442,7 @@ let t_vis_matrix =
     "visibility: garden private to owner (admin passes), shared reads, space needs membership"
     (fun () ->
       let g = A.Garden "alice" and gn = A.Garden_note "alice" in
-      let sp = A.Space "board" in
+      let sp = A.space "board" in
       let own c z = (A.vis z ~caller:c).A.read && (A.vis z ~caller:c).A.write in
       own alice g && own alice gn
       && (not (A.vis g ~caller:bob).A.read)
@@ -619,6 +632,141 @@ let t_delete_and_validate =
       in
       clean && row_only && deep && missing && denied && tampered)
 
+(* ---- code zone and gated spaces ---- *)
+
+let t_code_grammar =
+  unit_test
+    "model: b.<branch> roots and kind leaves resolve to the code zone"
+    (fun () ->
+      let ok p kind id =
+        match A.resolve_path p with
+        | Ok r ->
+            A.zone_key r.A.zone = "b/b1" && r.A.owner = Some "b1"
+            && r.A.type_name = kind && r.A.id = id
+        | Error _ -> false
+      in
+      let bad p = match A.resolve_path p with Error _ -> true | Ok _ -> false in
+      ok "b.b1" None None
+      && ok "b.b1.fn.foo" (Some "fn") (Some "foo")
+      && ok "b.b1.type.todo" (Some "type") (Some "todo")
+      && ok "b.b1.route.r1" (Some "route") (Some "r1")
+      && ok "b.b1.pkg.pkg" (Some "pkg") (Some "pkg")
+      && A.zone_name (A.Code "b1") = "code"
+      && A.zone_key (A.Code "b1") = "b/b1"
+      && bad "b.b1.junk.x"
+      && bad "b.b1.fn"
+      && bad "b")
+
+let t_no_two_zones_code =
+  let roots =
+    [ "data.note.u.alice"; "data.note.u.bob";
+      "data.u." ^ enc "alice"; "data.u." ^ enc "bob";
+      "data.shared"; "data.s.board"; "data.s.lab"; "data.l.l1";
+      "b.b1"; "b.b2"; "b." ^ main_branch ]
+  in
+  let code =
+    let branch =
+      G.oneof [ G.return "b1"; G.return "b2"; G.return main_branch ]
+    in
+    let kind =
+      G.oneof
+        [ G.return "fn"; G.return "type"; G.return "route"; G.return "pkg" ]
+    in
+    G.oneof
+      [ G.map (fun b -> "b." ^ b) branch;
+        G.map2 (fun b k -> "b." ^ b ^ "." ^ k ^ ".n1") branch kind ]
+  in
+  QCheck.Test.make ~count:200
+    ~name:"model: no path matches two zones (code and data roots disjoint)"
+    (QCheck.make QCheck.Gen.(oneof [ code; gen_path ]))
+    (fun p ->
+      match A.resolve_path p with
+      | Error _ -> false
+      | Ok r ->
+          let matches =
+            List.filter
+              (fun root ->
+                (root = p || is_under root p)
+                && (match A.resolve_path root with
+                    | Ok rr -> A.zone_key rr.A.zone = A.zone_key r.A.zone
+                    | Error _ -> false))
+              roots
+          in
+          List.length matches = 1)
+
+let t_code_authority =
+  unit_test
+    "visibility: a branch writes its own code; system/main only through promote"
+    (fun () ->
+      let put caller path =
+        A.put A.empty ~caller ~now:now0 ~path ~kind:"function" ~body:"x" ()
+      in
+      let written caller path =
+        match put caller path with Ok _ -> true | Error _ -> false
+      in
+      let refused caller path =
+        match put caller path with
+        | Error e -> A.error_kind e = "denied"
+        | Ok _ -> false
+      in
+      let s = build [ code_path "b1" ] in
+      written (owner_of_branch "b1") (code_path "b1")
+      && refused (owner_of_branch "b2") (code_path "b1")
+      && refused (A.make_caller "bob") (code_path "b1")
+      && refused (A.make_caller ~admin:true "root") (code_path "b1")
+      && refused (owner_of_branch "b1") (code_path main_branch)
+        && refused (A.make_caller ~branch:(Some main_branch) "alice")
+           (code_path main_branch)
+        && refused (A.make_caller ~admin:true ~branch:(Some main_branch) "root")
+           (code_path main_branch)
+      && written (A.make_caller ~promote:true "alice") (code_path main_branch)
+      && (match
+            A.get s ~caller:(owner_of_branch "b2") ~path:(code_path "b1")
+          with
+         | Ok _ -> true
+         | Error _ -> false))
+
+let t_space_gating =
+  unit_test
+    "visibility: spaces gate by membership; an open space is opt-in"
+    (fun () ->
+      let p = "data.s.board.todo.i1" in
+      let s = build [ p ] in
+      let bob = A.make_caller "bob" in
+      let member = A.make_caller ~member:(fun sp -> sp = "board") "bob" in
+      let root = A.make_caller ~admin:true "root" in
+      let read caller =
+        match A.get s ~caller ~path:p with Ok _ -> true | Error _ -> false
+      in
+      let denied_read caller =
+        match A.get s ~caller ~path:p with
+        | Error e -> A.error_kind e = "denied"
+        | Ok _ -> false
+      in
+      let write caller =
+        match
+          A.put s ~caller ~now:now0 ~path:p ~kind:"datum"
+            ~type_name:"todo" ~body:"w" ()
+        with
+        | Ok _ -> true
+        | Error _ -> false
+      in
+      let denied_write caller =
+        match
+          A.put s ~caller ~now:now0 ~path:p ~kind:"datum"
+            ~type_name:"todo" ~body:"w" ()
+        with
+        | Error e -> A.error_kind e = "denied"
+        | Ok _ -> false
+      in
+      denied_read bob && denied_write bob
+      && read member && write member
+      && read root && write root
+      && (A.vis (A.space ~open_:true "lobby") ~caller:bob).A.read
+      && (A.vis (A.space ~open_:true "lobby") ~caller:bob).A.write
+      && not (A.vis (A.space ~open_:true "lobby") ~caller:anon).A.read
+      && not (A.vis (A.space "lobby") ~caller:bob).A.read)
+
 (* ---- properties against the naive reference ---- *)
 
 let prop_children_matches_naive =
@@ -659,7 +807,7 @@ let prop_find_count =
       let t = build [ p; p ^ ".a"; "data.shared." ^ ty ^ ".i0" ] in
       let zone =
         match sp with
-        | Some s -> A.Only (A.Space s)
+        | Some s -> A.Only (A.space s)
         | None -> (
             match A.resolve_path p with
             | Ok r -> A.Only r.A.zone
@@ -834,6 +982,8 @@ let () =
   QCheck_base_runner.run_tests_main
     [ t_resolve_grammar;
       t_no_two_zones;
+      t_code_grammar;
+      t_no_two_zones_code;
       t_constructors;
       t_error_kinds;
       t_denied_before_missing;
@@ -843,6 +993,8 @@ let () =
       t_shallow_default;
       t_cas;
       t_vis_matrix;
+      t_code_authority;
+      t_space_gating;
       t_cross_zone_find;
       t_search_visibility;
       t_move_copy_ancestors;

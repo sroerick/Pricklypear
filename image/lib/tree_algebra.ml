@@ -11,10 +11,10 @@
    reference plus the chapter's own contract statements.
 
    What lives here:
-     - resolve_path: the ONE zone/scope resolution function
-       (data.note.u.<user> | data.u.<user> | data.shared | data.s.<space> |
-       data.l.<lens>.<user>) — the visibility chokepoint every op calls
-       exactly once per operation.
+      - resolve_path: the ONE zone/scope resolution function (data.note.u.<user>
+        | data.u.<user> | data.shared | data.s.<space> | data.l.<lens>.<user>
+        | b.<branch>[.<kind>.<name>]) — the visibility chokepoint every op
+        calls exactly once per operation.
      - vis: VIS(zone, caller) -> {read; write}.
      - the 15-op core: get/put/delete/exists/children/subtree/find/count/
        move/copy/ancestors/search-text/history/validate (+ resolve-path).
@@ -40,8 +40,14 @@ type zone =
   | Garden_note of string  (* data.note.u.<owner>            (raw label) *)
   | Garden of string       (* data.u.<owner>                 (decoded)   *)
   | Shared                 (* data.shared                               *)
-  | Space of string        (* data.s.<space>                            *)
+  | Space of string * bool (* data.s.<space>; true = open (opt-in)       *)
   | Lens of string         (* data.l.<lens>.<owner>          (decoded)   *)
+  | Code of string         (* b.<branch>[.<kind>.<name>]     (branch)    *)
+
+(** A closed space unless [open_] is set. Openness is a property of the
+    space row (data_spaces.open); resolve_path cannot read that row, so it
+    yields a closed space and whoever knows the row passes the flag. *)
+let space ?(open_ = false) (name : string) : zone = Space (name, open_)
 
 type error =
   | Missing of string
@@ -90,15 +96,25 @@ let is_label (s : string) : bool =
 let decode_owner (label : string) : string =
   match Tree_store.dec_label label with Some s when s <> "" -> s | _ -> label
 
-(** The chapter's resolution chokepoint. Total over the data grammar: a
-    zone root and every address inside it resolve; anything outside the
-    data grammar (b.<branch> code paths, lib/, pkg/, junk) is bad-path.
-    Node-shaped addresses also report their type/id. *)
+let is_code_kind = function
+  | "fn" | "type" | "route" | "pkg" -> true
+  | _ -> false
+
+(** The chapter's resolution chokepoint. Total over ONE grammar with two
+    halves: the data zones and the branch code zone. A zone root and every
+    address inside it resolve; anything else (lib/, pkg/, junk) is
+    bad-path. Node-shaped addresses also report their type/id. *)
 let resolve_path (p : string) : resolved result =
   let ls = labels p in
   if ls = [] || not (List.for_all is_label ls) then Error (Bad_path p)
   else
     match ls with
+      | [ "b"; br ] when br <> "" ->
+          Ok { zone = Code br; owner = Some br; space = None;
+               type_name = None; id = None }
+      | [ "b"; br; kind; name ] when br <> "" && is_code_kind kind ->
+          Ok { zone = Code br; owner = Some br; space = None;
+               type_name = Some kind; id = Some name }
     | "data" :: "note" :: "u" :: o :: _ when o <> "" ->
         Ok { zone = Garden_note o; owner = Some o; space = None;
              type_name = None; id = None }
@@ -116,12 +132,12 @@ let resolve_path (p : string) : resolved result =
     | "data" :: "shared" :: _ ->
         Ok { zone = Shared; owner = None; space = None;
              type_name = None; id = None }
-    | [ "data"; "s"; sp; ty; id ] when sp <> "" ->
-        Ok { zone = Space sp; owner = None; space = Some sp;
-             type_name = Some ty; id = Some id }
-    | "data" :: "s" :: sp :: _ when sp <> "" ->
-        Ok { zone = Space sp; owner = None; space = Some sp;
-             type_name = None; id = None }
+      | [ "data"; "s"; sp; ty; id ] when sp <> "" ->
+          Ok { zone = Space (sp, false); owner = None; space = Some sp;
+               type_name = Some ty; id = Some id }
+      | "data" :: "s" :: sp :: _ when sp <> "" ->
+          Ok { zone = Space (sp, false); owner = None; space = Some sp;
+               type_name = None; id = None }
     | [ "data"; "l"; l; o; ty; id ] when l <> "" ->
         let owner = decode_owner o in
         Ok { zone = Lens l; owner = Some owner; space = None;
@@ -137,8 +153,9 @@ let zone_key = function
   | Garden_note o -> "note/" ^ o
   | Garden o -> "u/" ^ o
   | Shared -> "shared/"
-  | Space s -> "s/" ^ s
+  | Space (s, _) -> "s/" ^ s
   | Lens l -> "l/" ^ l
+  | Code b -> "b/" ^ b
 
 let zone_name = function
   | Garden_note _ -> "garden-note"
@@ -146,14 +163,19 @@ let zone_name = function
   | Shared -> "shared"
   | Space _ -> "space"
   | Lens _ -> "lens"
+  | Code _ -> "code"
 
-(* Number of labels in the zone ROOT itself (data.note.u.<owner> = 4, ...). *)
+(* Number of labels in the zone ROOT itself (data.note.u.<owner> = 4, ...).
+   Code is the exception: its rows sit at b.<branch>.<kind>.<name> and the
+   <kind> label is a grammar grouping, not a row, so the orphan floor is the
+   row depth. *)
 let zone_depth = function
   | Garden_note _ -> 4
   | Garden _ -> 3
   | Shared -> 2
   | Space _ -> 3
   | Lens _ -> 3
+  | Code _ -> 4
 
 let parent_path (p : string) : string option =
   match List.rev (labels p) with
@@ -172,38 +194,59 @@ type caller = {
   admin : bool;                   (* kernel admin (pp.user unset) *)
   cross_zone : bool;              (* the cross-zone-read capability *)
   member : string -> bool;        (* space membership *)
+  branch : string option;         (* the branch whose code this caller writes *)
+  promote : bool;                 (* the promote gate: writes system/main code *)
 }
 
 let make_caller ?(admin = false) ?(cross_zone = false)
-    ?(member = fun (_ : string) -> false) (name : string) : caller =
-  { name; admin; cross_zone; member }
+    ?(member = fun (_ : string) -> false) ?(branch = None)
+    ?(promote = false) (name : string) : caller =
+  { name; admin; cross_zone; member; branch; promote }
 
 type access = { read : bool; write : bool }
 
 let no_access = { read = false; write = false }
 let full_access = { read = true; write = true }
 
+(* store_branch.system_main_id through Tree_store.uuid_label: the path label
+   of the inheritance root. Writes reach it only through promote. *)
+let system_main_branch = "00000000000000000000000000000001"
+
 (** VIS(zone, caller), evaluated once per operation by each op below.
     Garden zones are private to the owner (admins pass with attribution);
     data.shared is the read-mostly seed corpus every authenticated
     identity reads and writes (migration 014/guestbook precedent);
-    data.s.<space> is membership-gated (branching.shared-data-spaces,
-    which supersedes the chapter's older "data.s readable by
-    authenticated" line — a space row's readers are its members). *)
+    data.s.<space> is membership-gated by default (branching.shared-data-
+    spaces, which supersedes the chapter's older "data.s readable by
+    authenticated" line — a space row's readers are its members; an open
+    space is opt-in and grants the same access to authenticated
+    identities). Code reads are open (branch diffs resolve another
+    branch server-side); code writes belong to the branch itself, and
+    system/main is written only through promote. *)
 let vis (zone : zone) ~(caller : caller) : access =
   let owner_only o =
     if caller.admin || (caller.name <> "" && caller.name = o) then
       full_access
     else no_access
   in
+  let authenticated = caller.name <> "" && caller.name <> "anonymous" in
   match zone with
   | Garden_note o -> owner_only o
   | Garden o -> owner_only o
   | Lens o -> owner_only o
   | Shared ->
       if caller.admin || caller.name <> "" then full_access else no_access
-  | Space sp ->
-      if caller.admin || caller.member sp then full_access else no_access
+  | Space (sp, open_) ->
+      if caller.admin || caller.member sp || (open_ && authenticated) then
+        full_access
+      else no_access
+  | Code br ->
+      (* The admin flag is not a code-write grant: branch identity is. *)
+      let write =
+        if br = system_main_branch then caller.promote
+        else match caller.branch with Some b -> b = br | None -> false
+      in
+      { read = true; write }
 
 type node = {
   path : string;

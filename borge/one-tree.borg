@@ -138,6 +138,16 @@
               Phase 1 — package registry rows (enabled bit + export list)
               are branch-lensed like fn/type/route so per-user enable/disable
               inherits parent->child via the same override walk.|) *)
+             (* agent note (|2026-11-28 impl-pp-trees-zones: the code grammar
+                above is now a zone in the ONE tree classifier
+                (pp/image/lib/tree_algebra.ml resolve_path): b.<branch_id> is
+                the branch root row and b.<branch_id>.<fn|type|route|pkg>.<name>
+                its code leaves, owner = the branch label. Writes are
+                branch-scoped and system/main is promote-only; reads stay open
+                for server-side branch diffs. DECISION (roerick 2026-11-28,
+                docs/borg-decisions-2026-11-28.md §2) — one authority rather
+                than a second parser; borge/trees.borg model carries the long
+                note.|) *)
            DATA (USER-OWNED — see branching-interaction /data
            DECISION, revised 2026-08-02): data is owned by USERS,
            not branches. A datum's owner is the session user at
