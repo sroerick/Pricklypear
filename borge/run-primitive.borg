@@ -238,7 +238,31 @@
    only when a second lease consumer appears. Card-feed comments remain the
    human-visible evidence (the EVIDENCE: contract, pp-flow.sh:417-433); the
    row is the machine-readable superset.")
-  (status implemented))
+  (* agent note (|2026-11-28 EVIDENCE KIND DERIVED, NOT DECLARED (roerick;
+     decisions doc section 4; branch wt/evidence-kind, not pushed). The writer
+     supplies {ref, note}; the write boundary derives the kind. A ref naming a
+     probe this run's executor ran is observed; any other non-empty ref (a
+     sidecar or native suite report read from a file, a gate receipt, the
+     driver log) is cited; a bare entry is asserted only for the asserting
+     identity (SUPERVISOR_ASSERTING_IDENTITY), and a bare entry from anyone
+     else is refused because nothing was observed and nothing was cited. A
+     supplied kind that contradicts the derivation is refused with both kinds
+     named (Contradictory_kind), never silently downgraded. computed and
+     interpreted have no derivation this chapter defines, so nothing produces
+     them yet. CODE: pp/glochid/pp/supervisor.ml evidence_error /
+     evidence_caller / derive_evidence_kind / evidence_entry /
+     evidence_entries; verdict_evidence now derives cited for the harvested
+     PPFLOW-EVIDENCE line (it is read back from driver.log), and the row still
+     lands through workstreams/run-patch, whose generic patch surface is
+     untouched (f526bace: never overload tree/put). TESTS:
+     pp/glochid/test/glochid_test.ml run-primitive-claims/evidence and
+     evidence-kind-derived cover the five acceptance cases;
+     `cd pp && dune exec --root . glochid/test/glochid_test.exe` = 58 tests,
+     all green. RESIDUAL: the derivation lives in the glochid claim writer, not
+     inside run-patch, because run-patch carries neither the caller identity
+     nor the run's probe registry; a hand-built evidence_json patch still
+     bypasses it, so substrate enforcement needs a dedicated claim verb with
+     those inputs.|) *)
 
  (section identity
   (doc "ONE IDENTITY PER RUNNER, never roerick's. Phase 2: a revocable
