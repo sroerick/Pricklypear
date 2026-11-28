@@ -114,12 +114,33 @@
   (test "non-owner caller: garden zones deny, shared reads, cross-zone find denies without capability"))
 
  (section concurrency
-  (doc "Phase 2: optimistic CAS per node — node-put carries the expected
-    hash; mismatch -> {:error conflict current-hash}. The clobber-family
-    bugs and the 027 full-tree hash rehash are the evidence base. v1
-    ships last-write-wins with updated_at; CAS is spec'd here so the
-    rim reserves the parameter.")
-  (status implemented))
+  (doc "Optimistic CAS per node — node-put carries the expected hash; mismatch
+    -> {:error conflict current-hash}. The clobber-family bugs and the 027
+    full-tree hash rehash are the evidence base. v1 shipped last-write-wins
+    with updated_at; CAS is spec'd here so the rim reserves the parameter.")
+  (doc "IMPLEMENTED (2026-11-28, factory multi-node Stage 2):
+    (tree/put-if path expected-hash body-json [kind type]) ->
+      {status: ok|conflict|missing|error, path, hash, detail}.
+    The comparison is tree_nodes.hash — sha256 over the canonical body jsonb
+    the write path already stores — so the check never depends on the caller
+    reproducing PG's key order. The compare read takes FOR UPDATE inside the
+    write transaction, so two writers that observed the same hash get exactly
+    one ok and one conflict carrying the winner's hash. An empty expected hash
+    is CREATE-ONLY (a node already there is a conflict); a non-empty expected
+    hash against an absent node is missing and writes nothing. error means the
+    compare passed and the write itself failed (invalid label, constraint), and
+    carries the reason in detail — a caller must not read it as a win.
+    It is a separate prim rather than an optional cas-hash on tree/put: the
+    implemented tree/put is positional (path body [kind type]) and a further
+    optional position would be ambiguous with the importer form. The lease
+    that needs it is borge/workstreams.borg claim-brief-protocol; the factory
+    scheduler's shared execution records use the same prim.")
+  (implements "image/lib/crud.ml (tree_put_if), image/lib/tree_store.ml (get_by_path_locked), image/lib/prims_data.ml"
+              "image/test/tree_datum_test.ml (tree/put-if compare-and-set)")
+  (status implemented)
+  (test "two claimants of one observed hash: exactly one ok and one conflict whose hash is the winner's; the losing body is not written"
+        "an empty expected hash creates only when the path is absent; a non-empty expected hash on an absent path returns missing and writes nothing"
+        "a stale expected hash conflicts and reports the current hash"))
 
  (section ocaml-sexp
   (doc "DECISION (roerick 2026-10-06): the core ops are OCaml — Store-layer,

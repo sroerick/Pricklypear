@@ -2445,6 +2445,64 @@ let tree_put (store : Store.t) ~(path : string) ~(body_json : string)
       in
       (match r with Ok p -> (VStr p) | Error e -> (VStr e)))
 
+(* (tree/put-if path expected-hash body-json [kind type]) -> JSON
+   {status: ok|conflict|missing|error, path, hash, detail}.
+
+   The optimistic CAS the book specs (borge/trees.borg § concurrency): the
+   caller passes the `hash` it read from the node and the write happens only if
+   that hash is still current, so two nodes racing on the same row get exactly
+   one `ok` and one `conflict` with the winner's hash. An empty expected hash
+   means CREATE-ONLY (a node already there is a conflict).
+
+   Hash, not body: tree_nodes.hash is already sha256 over the canonical body
+   jsonb, and a body compare would depend on key order the caller cannot
+   reproduce. The compare and the write share one transaction, and the compare
+   read takes FOR UPDATE, so a concurrent writer cannot slip between them. *)
+let tree_put_if (store : Store.t) ~(path : string) ~(expected_hash : string)
+    ~(body_json : string) ~(author : string) ?(kind = "") ?(type_name = "") ()
+    : value =
+  let result ?(detail = "") status hash =
+    let fields =
+      [ ("status", `String status)
+      ; ("path", `String path)
+      ; ("hash", `String hash)
+      ]
+    in
+    let fields =
+      if detail = "" then fields else fields @ [ ("detail", `String detail) ]
+    in
+    VStr (Yojson.Safe.to_string (`Assoc fields))
+  in
+  with_tree_tx store ~none:(fun () -> no_db "tree/put-if") (fun conn ->
+      let current = Tree_store.get_by_path_locked conn ~path in
+      match current with
+      | None ->
+          if expected_hash <> "" then result "missing" ""
+          else (
+            match
+              tree_put store ~path ~body_json ~author ~kind ~type_name ()
+            with
+            | VStr p when p = path -> (
+                match Tree_store.get_by_path conn ~path with
+                | Some n -> result "ok" n.hash
+                | None -> result "ok" "")
+            | VStr err -> result ~detail:err "error" ""
+            | _ -> result "error" "")
+      | Some n ->
+          if n.hash <> expected_hash then result "conflict" n.hash
+          else (
+            (* The row is already locked, so this write cannot race a second
+               CAS writer for the same path. *)
+            match
+              tree_put store ~path ~body_json ~author ~kind ~type_name ()
+            with
+            | VStr p when p = path -> (
+                match Tree_store.get_by_path conn ~path with
+                | Some n' -> result "ok" n'.hash
+                | None -> result "ok" "")
+            | VStr err -> result ~detail:err "error" ""
+            | _ -> result "error" ""))
+
 let tree_delete (store : Store.t) ~(path : string) ~(recursive : bool)
     : value =
   (* One tx: the incoming-edge count and the delete see the same state,

@@ -479,6 +479,73 @@ let test_tree_put_claim () =
           Alcotest.(check bool) "substrate log has a version row" true
             (n <> "0"))
 
+(* ---- tree/put-if: optimistic CAS (borge/trees.borg § concurrency) ---- *)
+
+let json_field json field =
+  match Yojson.Safe.from_string json with
+  | `Assoc kvs ->
+      (match List.assoc_opt field kvs with Some (`String v) -> v | _ -> "")
+  | _ -> ""
+
+let cas_status store ~path ~expected ~body =
+  match
+    C.tree_put_if store ~path ~expected_hash:expected ~body_json:body
+      ~author:"tester" ()
+  with
+  | VStr s -> s
+  | _ -> Alcotest.fail "tree/put-if returns a JSON object"
+
+let test_tree_put_if_cas () =
+  with_store (fun store ->
+      let path = Printf.sprintf "claims.u.tester.cas%d" (Random.int 1_000_000) in
+      let body1 = "{\"kind\":\"asserted\",\"claim\":\"first\"}" in
+      let body2 = "{\"kind\":\"asserted\",\"claim\":\"second\"}" in
+      (* create-only: an absent path is created *)
+      let created = cas_status store ~path ~expected:"" ~body:body1 in
+      Alcotest.(check string) "create status" "ok" (json_field created "status");
+      let h1 = json_field created "hash" in
+      Alcotest.(check int) "create returns the node hash" 64 (String.length h1);
+      (* create-only again: conflict, and it names the current hash *)
+      let again = cas_status store ~path ~expected:"" ~body:body2 in
+      Alcotest.(check string) "second create conflicts" "conflict"
+        (json_field again "status");
+      Alcotest.(check string) "conflict reports the current hash" h1
+        (json_field again "hash");
+      (match C.tree_get store ~path () with
+       | VStr view ->
+           Alcotest.(check bool) "a conflict writes nothing" true
+             (contains_sub view "first");
+           Alcotest.(check bool) "and not the losing body" false
+             (contains_sub view "second")
+       | _ -> Alcotest.fail "tree/get after a conflict");
+      (* a stale expected hash loses *)
+      let stale = cas_status store ~path ~expected:(String.make 64 'a')
+          ~body:body2 in
+      Alcotest.(check string) "stale write conflicts" "conflict"
+        (json_field stale "status");
+      Alcotest.(check string) "stale write learns the current hash" h1
+        (json_field stale "hash");
+      (* two claimants of ONE observed hash: exactly one wins *)
+      let winner = cas_status store ~path ~expected:h1 ~body:body2 in
+      Alcotest.(check string) "first claimant wins" "ok"
+        (json_field winner "status");
+      let h2 = json_field winner "hash" in
+      Alcotest.(check bool) "the body changed, so the hash did" true (h2 <> h1);
+      let loser = cas_status store ~path ~expected:h1 ~body:body1 in
+      Alcotest.(check string) "second claimant conflicts" "conflict"
+        (json_field loser "status");
+      Alcotest.(check string) "and sees the winner's hash" h2
+        (json_field loser "hash");
+      (* an expected hash against an absent node is missing, and writes nothing *)
+      let absent_path = path ^ "_absent" in
+      let missing = cas_status store ~path:absent_path ~expected:h2
+          ~body:body1 in
+      Alcotest.(check string) "absent node is missing" "missing"
+        (json_field missing "status");
+      (match C.tree_get store ~path:absent_path () with
+       | VNil -> ()
+       | _ -> Alcotest.fail "a missing CAS must not create the node"))
+
 let () =
   Random.self_init ();
   Alcotest.run "tree_datum"
@@ -505,4 +572,6 @@ let () =
               test_move_undeclared_rejected;
             Alcotest.test_case "tree/put claim write" `Quick
               test_tree_put_claim;
+            Alcotest.test_case "tree/put-if compare-and-set" `Quick
+              test_tree_put_if_cas;
           ] ) ]

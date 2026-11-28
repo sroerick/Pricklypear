@@ -712,6 +712,45 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/put", "need path body-json [kind type]", "bad-args"))))));
 
+  (* (tree/put-if path expected-hash body-json [kind type]) -> JSON
+     {status: ok|conflict|missing, path, hash}. The optimistic CAS from
+     borge/trees.borg § concurrency: the caller passes the hash it read, and
+     the write lands only while that hash is still current (empty = create
+     only). Separate from tree/put because an optional positional cas-hash
+     would be ambiguous with the importer's kind/type form. *)
+  register_crud "tree/put-if"
+    (fun args ->
+      let uname = actor () in
+      if uname = "anonymous" then deny_anon "tree/put-if"
+      else
+        match args with
+        | [ path_v; expect_v; body_v ] ->
+            let path = Prims_common.coerce_str ~ctx:"tree/put-if path" path_v in
+            let expected_hash =
+              Prims_common.coerce_str ~ctx:"tree/put-if expected-hash" expect_v
+            in
+            let body_json =
+              Prims_db_common.json_body ~ctx:"tree/put-if" body_v
+            in
+            Crud.tree_put_if t.store ~path ~expected_hash ~body_json
+              ~author:uname ()
+        | [ path_v; expect_v; body_v; kind_v; type_v ] ->
+            let path = Prims_common.coerce_str ~ctx:"tree/put-if path" path_v in
+            let expected_hash =
+              Prims_common.coerce_str ~ctx:"tree/put-if expected-hash" expect_v
+            in
+            let body_json =
+              Prims_db_common.json_body ~ctx:"tree/put-if" body_v
+            in
+            let kind = Prims_common.coerce_str ~ctx:"tree/put-if kind" kind_v in
+            let type_name =
+              Prims_common.coerce_str ~ctx:"tree/put-if type" type_v
+            in
+            Crud.tree_put_if t.store ~path ~expected_hash ~body_json
+              ~author:uname ~kind ~type_name ()
+        | _ ->
+            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/put-if", "need path expected-hash body-json [kind type]", "bad-args"))))));
+
   register_crud "tree/delete"
     (fun args ->
       let uname = actor () in

@@ -751,6 +751,23 @@ let get_by_path (conn : Store_db.conn) ~(path : string) : node option =
      | row :: _ -> (node_of_row row)
      | [] -> None)
 
+(** Fetch one node by exact path and lock it for the rest of the transaction.
+
+    The compare side of an optimistic CAS must observe the row it is about to
+    replace, or READ COMMITTED lets two writers read the same old body and
+    both "win". The RLS read view (pp_node_get) is a plain SELECT and cannot
+    take FOR UPDATE, so this reads tree_nodes directly: the lock is a write
+    concern, not a visibility one, and the surrounding tx still runs as the
+    same caller (tree/put-if has already passed the write gate). *)
+let get_by_path_locked (conn : Store_db.conn) ~(path : string) : node option =
+  if path = "" then None
+  else
+    let sql =
+      "SELECT " ^ select_cols ^ " FROM tree_nodes WHERE path = $1::ltree FOR UPDATE"
+    in
+    let rows = Store_db.exec conn ~params:[ Pgx.Value.of_string path ] sql in
+    (match rows with row :: _ -> node_of_row row | [] -> None)
+
 (** A versioned-leaf row (tree-time: one version row per (path, gen) write).
     Field names are v_-prefixed to avoid clashing with the `node` record. *)
 type version = {

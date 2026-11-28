@@ -364,6 +364,8 @@ let prim_summary (name : string) : string =
   | "sync/push" -> "apply a client two-way push (manifest + bodies) for the caller's data.u.<user>.* subtree; returns {applied, server_only_paths, diverge_paths, generation} (local-first sync v1; diverge reported, not auto-merged)"
   | "tree/upsert" -> "upsert folder|note|heading at path"
   | "tree/put" -> "substrate claim write: write a JSON body at an absolute path (existing node keeps its kind/type; new path lands as a folder) → path; every write is versioned, so tree/log shows it and tree/at reads it back"
+  | "tree/put-if" ->
+      "compare-and-set write: (tree/put-if path expected-hash body [kind type]) → {status: ok|conflict|missing|error, path, hash, detail}. The write lands only while the node's hash is still expected-hash (empty = create only); a racing writer gets conflict plus the winner's hash, so one of two claimants wins; error means the compare passed and the write itself failed. Versioned like tree/put"
   | "tree/delete" -> "delete path [, recursive]"
   | "tree/move" -> "move subtree old-path → new-path"
   | "tree/reorder" -> "set node rank directly (base-36 fractional string; \"\" clears) → node JSON"
