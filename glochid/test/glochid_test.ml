@@ -2610,31 +2610,30 @@ let test_rp_budget () =
   Alcotest.(check bool) "result fields on the row" true
     (Supervisor.contains_sub "tr" (Supervisor.run_result_expr "run-1" v "x"))
 
-(* evidence: every entry carries a REQUIRED claim kind; the harvested verdict
-   evidence is the runner's own claim, so it is stored as "asserted". *)
+(* evidence: the write boundary derives the claim kind from the entry's shape;
+   the surface still refuses an illegal declaration and writes the row through
+   run-patch. *)
 let test_rp_evidence () =
-  List.iter
-    (fun k ->
-      match Supervisor.evidence_entry ~kind:k ~ref:"ref" ~note:"note" with
-      | Ok j ->
-          Alcotest.(check string) (k ^ " kind") k
-            (rp_member "kind" (rp_json j) |> Yojson.Safe.Util.to_string)
-      | Error e -> Alcotest.fail e)
-    Supervisor.evidence_kinds;
-  (match Supervisor.evidence_entry ~kind:"guessed" ~ref:"r" ~note:"n" with
-   | Error _ -> ()
+  let c =
+    Supervisor.evidence_caller ~identity:"pp-supervisor" ~asserting:""
+      ~probes:[ "probe:glochid_test" ] ()
+  in
+  (match Supervisor.evidence_entry ~kind:"guessed" c ~ref:"r" ~note:"n" () with
+   | Error (Supervisor.Unknown_kind _) -> ()
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e)
    | Ok _ -> Alcotest.fail "an entry with an illegal kind was stored");
-  (match Supervisor.evidence_entry ~kind:"" ~ref:"r" ~note:"n" with
-   | Error _ -> ()
-   | Ok _ -> Alcotest.fail "a kindless evidence entry was stored");
   (match
-     Supervisor.evidence_entries
-       [ ("observed", "r1", "n1"); ("asserted", "r2", "n2") ]
+     Supervisor.evidence_entries c
+       [ ("", "probe:glochid_test", "n1"); ("", "logs/report.txt", "n2") ]
    with
    | Ok j ->
-       Alcotest.(check int) "entry list" 2
-         (List.length (Yojson.Safe.Util.to_list (rp_json j)))
-   | Error e -> Alcotest.fail e);
+       let entries = Yojson.Safe.Util.to_list (rp_json j) in
+       Alcotest.(check int) "entry list" 2 (List.length entries);
+       Alcotest.(check string) "first is the probe" "observed"
+         (rp_member "kind" (List.nth entries 0) |> Yojson.Safe.Util.to_string);
+       Alcotest.(check string) "second is the file ref" "cited"
+         (rp_member "kind" (List.nth entries 1) |> Yojson.Safe.Util.to_string)
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e));
   let ctx =
     { Supervisor.x_run = "run-1"; x_card = "card-1";
       x_claimed_state = "TODO"; x_cols = "TODO,CODE"; x_brief = "/b";
@@ -2642,14 +2641,84 @@ let test_rp_evidence () =
   in
   (match Supervisor.verdict_evidence ctx (rp_verdict ~evid:"built + tested" ()) with
    | Ok j ->
-       Alcotest.(check bool) "harvested evidence is asserted" true
-         (Supervisor.contains_sub "\"kind\":\"asserted\"" j)
-   | Error e -> Alcotest.fail e);
+       Alcotest.(check bool) "harvested line is cited from the driver log" true
+         (Supervisor.contains_sub "\"kind\":\"cited\"" j)
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e));
   let w = Supervisor.run_evidence_expr "run-1" "[]" in
   Alcotest.(check bool) "row write goes through run-patch" true
     (Supervisor.contains_sub "workstreams/run-patch" w);
   Alcotest.(check bool) "evidence_json field" true
     (Supervisor.contains_sub "evidence_json" w)
+
+(* evidence kind derivation (run-primitive.borg evidence, decision
+   2026-11-28): the writer supplies {ref, note}; the verb derives the kind.
+   (a) a file/report ref is cited; (b) a probe this run's executor ran is
+   observed; (c) a bare assertion from a non-asserting identity is refused;
+   (d) a contradictory declared kind is refused naming both kinds; (e) a ref
+   with no kind is accepted with the derived kind. *)
+let test_rp_evidence_derived () =
+  let kind_of j =
+    rp_member "kind" (rp_json j) |> Yojson.Safe.Util.to_string
+  in
+  let caller ?(identity = "pp-supervisor") ?(asserting = "roerick")
+      ?(probes = []) () =
+    Supervisor.evidence_caller ~identity ~asserting ~probes ()
+  in
+  (* (a) an entry that carries a ref to a file is cited *)
+  (match
+     Supervisor.evidence_entry (caller ()) ~ref:"logs/pp-flow-7.log"
+       ~note:"suite 57/57" ()
+   with
+   | Ok j -> Alcotest.(check string) "file ref is cited" "cited" (kind_of j)
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e));
+  (* (b) a ref naming a probe the executor ran in this run is observed *)
+  (match
+     Supervisor.evidence_entry
+       (caller ~probes:[ "probe:glochid_test" ] ())
+       ~ref:"probe:glochid_test" ~note:"58/58" ()
+   with
+   | Ok j ->
+       Alcotest.(check string) "self-run probe is observed" "observed" (kind_of j)
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e));
+  (* (c) a bare assertion from a non-asserting identity is refused *)
+  (match
+     Supervisor.evidence_entry ~kind:"asserted" (caller ()) ~ref:""
+       ~note:"trust me" ()
+   with
+   | Error (Supervisor.Unbacked_assertion { identity; asserting }) ->
+       Alcotest.(check string) "refusal names the writer" "pp-supervisor" identity;
+       Alcotest.(check string) "refusal names the asserting identity" "roerick"
+         asserting
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e)
+   | Ok _ ->
+       Alcotest.fail "a bare assertion from a non-asserting identity was stored");
+  (* (d) a declared kind that contradicts the derivation is refused, both named *)
+  (match
+     Supervisor.evidence_entry ~kind:"observed" (caller ())
+       ~ref:"logs/pp-flow-7.log" ~note:"suite 57/57" ()
+   with
+   | Error (Supervisor.Contradictory_kind { declared; derived; _ }) ->
+       Alcotest.(check string) "declared kind is named" "observed" declared;
+       Alcotest.(check string) "derived kind is named" "cited" derived
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e)
+   | Ok _ -> Alcotest.fail "a contradictory kind was silently accepted");
+  (* (e) a ref with no kind is accepted and gets the derived kind *)
+  (match
+     Supervisor.evidence_entry (caller ()) ~ref:"receipts/gate-3.json"
+       ~note:"PASS" ()
+   with
+   | Ok j ->
+       Alcotest.(check string) "kindless ref derives cited" "cited" (kind_of j)
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e));
+  (* the asserting identity may still assert, and only it *)
+  (match
+     Supervisor.evidence_entry
+       (caller ~identity:"roerick" ~asserting:"roerick" ())
+       ~ref:"" ~note:"checked by hand" ()
+   with
+   | Ok j ->
+       Alcotest.(check string) "asserting identity asserts" "asserted" (kind_of j)
+   | Error e -> Alcotest.fail (Supervisor.evidence_error_message e))
 
 (* identity: the row is attributed to the RUNNER's own identity, never the
    operator's. The bearer minting / allowlist half of the claim is not
@@ -3013,6 +3082,8 @@ let () =
           Alcotest.test_case "supervisor-tick" `Quick test_rp_tick;
           Alcotest.test_case "budget-accounting" `Quick test_rp_budget;
           Alcotest.test_case "evidence" `Quick test_rp_evidence;
+          Alcotest.test_case "evidence-kind-derived" `Quick
+            test_rp_evidence_derived;
           Alcotest.test_case "identity-row-attribution" `Quick
             test_rp_identity;
           Alcotest.test_case "policy-register-defaults" `Quick test_rp_policy

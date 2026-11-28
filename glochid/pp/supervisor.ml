@@ -641,35 +641,105 @@ let run_step_expr_class (cfg : t) (run_id : string) ~(transient : bool)
   Printf.sprintf "(workstreams/run-step-set %s %s)" (q run_id)
     (q (steps_rebuild_class cfg ~transient ~state ~attempts ~error))
 
-(* evidence (run-primitive.borg evidence): an entry is {kind, ref, note}
-   and THE KIND IS REQUIRED - an entry without one is refused, so a
-   judge-sweep can dispatch a probe on it. Phase 2 convention, enforced at
-   this write boundary; the tier-2 claim verb is the later, substrate-level
-   enforcement. The five legal kinds are board card f526bace's. *)
+(* evidence (run-primitive.borg evidence; the 2026-11-28 decision): an entry
+   is {kind, ref, note}. The writer supplies ref and note; the write boundary
+   derives the kind, and a declared kind is only a claim ABOUT the entry.
+     - a ref naming a probe this run's executor ran -> observed
+     - any other non-empty ref (a sidecar or native suite report read from a
+       file, a gate receipt) -> cited
+     - no ref, caller is the asserting identity -> asserted
+     - no ref from anyone else -> refused: nothing was observed or cited
+   A declaration that contradicts the derivation is refused with both kinds
+   named, never silently corrected. The five legal kinds are board card
+   f526bace's; computed and interpreted need a derivation this chapter does
+   not define yet, so nothing produces them. *)
 let evidence_kinds =
   [ "observed"; "computed"; "cited"; "interpreted"; "asserted" ]
 
-let evidence_entry ~(kind : string) ~(ref : string) ~(note : string) :
-    (string, string) result =
-  if not (List.mem kind evidence_kinds) then
-    Error
-      (Printf.sprintf "evidence kind %S is not one of %s" kind
-         (String.concat "|" evidence_kinds))
+type evidence_error =
+  | Unknown_kind of string
+  | Contradictory_kind of { declared : string; derived : string; ref : string }
+  | Unbacked_assertion of { identity : string; asserting : string }
+  | Unrun_probe of { ref : string }
+
+let evidence_error_message = function
+  | Unknown_kind k ->
+      Printf.sprintf "evidence kind %S is not one of %s" k
+        (String.concat "|" evidence_kinds)
+  | Contradictory_kind { declared; derived; ref } ->
+      Printf.sprintf
+        "evidence kind %S contradicts the derived kind %S for ref %S" declared
+        derived ref
+  | Unbacked_assertion { identity; asserting } ->
+      Printf.sprintf
+        "evidence has no ref and %S is not the asserting identity (%S)" identity
+        asserting
+  | Unrun_probe { ref } ->
+      Printf.sprintf
+        "evidence ref %S names a probe this run's executor did not run" ref
+
+(* Who writes an entry, who may assert, and which probes ran in THIS run.
+   Defaults read the same env as the supervisor config; a caller that knows
+   the run's probes passes them so a self-run probe derives observed. *)
+type evidence_caller = {
+  e_identity : string;
+  e_asserting : string;
+  e_probes : string list;
+}
+
+let runner_identity () : string =
+  match Config.getenv_compat "SUPERVISOR_IDENTITY" with
+  | Some v when String.trim v <> "" -> String.trim v
+  | _ -> "pp-supervisor"
+
+let asserting_identity () : string =
+  match Config.getenv_compat "SUPERVISOR_ASSERTING_IDENTITY" with
+  | Some v -> String.trim v
+  | None -> ""
+
+let evidence_caller ?(identity = runner_identity ())
+    ?(asserting = asserting_identity ()) ?(probes = []) () : evidence_caller =
+  { e_identity = identity; e_asserting = asserting; e_probes = probes }
+
+(* The kind the entry's shape derives, never the writer's say-so. *)
+let derive_evidence_kind (c : evidence_caller) ~(ref : string) :
+    (string, evidence_error) result =
+  if String.trim ref = "" then
+    if c.e_asserting <> "" && c.e_identity = c.e_asserting then Ok "asserted"
+    else
+      Error (Unbacked_assertion { identity = c.e_identity; asserting = c.e_asserting })
+  else if List.mem ref c.e_probes then Ok "observed"
+  else if String.length ref >= 6 && String.sub ref 0 6 = "probe:" then
+    Error (Unrun_probe { ref })
+  else Ok "cited"
+
+let evidence_entry ?(kind = "") (c : evidence_caller) ~(ref : string)
+    ~(note : string) () : (string, evidence_error) result =
+  let declared = String.trim kind in
+  if declared <> "" && not (List.mem declared evidence_kinds) then
+    Error (Unknown_kind declared)
   else
-    Ok
-      (Yojson.Safe.to_string
-         (`Assoc
-           [ ("kind", `String kind); ("ref", `String ref);
-             ("note", `String note) ]))
+    match derive_evidence_kind c ~ref with
+    | Error _ as err -> err
+    | Ok derived ->
+        if declared <> "" && declared <> derived then
+          Error (Contradictory_kind { declared; derived; ref })
+        else
+          Ok
+            (Yojson.Safe.to_string
+               (`Assoc
+                 [ ("kind", `String derived); ("ref", `String ref);
+                   ("note", `String note) ]))
 
 (* The list form written to the row: evidence_json is the machine-readable
    superset of the card-feed comment. *)
-let evidence_entries (entries : (string * string * string) list) :
-    (string, string) result =
+let evidence_entries (c : evidence_caller)
+    (entries : (string * string * string) list) :
+    (string, evidence_error) result =
   let rec go acc = function
     | [] -> Ok (Yojson.Safe.to_string (`List (List.rev acc)))
     | (kind, ref, note) :: tl -> (
-        match evidence_entry ~kind ~ref ~note with
+        match evidence_entry ~kind c ~ref ~note () with
         | Ok e -> go (Yojson.Safe.from_string e :: acc) tl
         | Error _ as err -> err)
   in
@@ -901,11 +971,12 @@ type ctx = {
 
 type child = { c_run : string; c_card : string; c_started : float }
 (* evidence: ONE entry per attempt. The executor's PPFLOW-EVIDENCE line is
-   the runner's own claim, so its structural kind is "asserted"; ref is the
-   driver log that carries the line. *)
-let verdict_evidence (ctx : ctx) (v : verdict) : (string, string) result =
-  evidence_entries
-    [ ("asserted", Filename.concat ctx.x_dir "driver.log", v.v_evid) ]
+   read back from the driver log, so the ref names a file: the derived kind is
+   "cited". The runner's own wording never promotes it to "asserted". *)
+let verdict_evidence ?(caller = evidence_caller ()) (ctx : ctx) (v : verdict) :
+    (string, evidence_error) result =
+  evidence_entries caller
+    [ ("", Filename.concat ctx.x_dir "driver.log", v.v_evid) ]
 
 type st = {
   cfg : t;
@@ -1185,12 +1256,10 @@ let harvest (st : st) ~(child : child) ~(ctx : ctx) ~(rc : int) : unit =
   ignore (eval_ok st
             (run_result_expr run_id v
                "no PPFLOW-STATUS line (sidecar setup failure)"));
-  (match
-     evidence_entries
-       [ ("asserted", Filename.concat ctx.x_dir "driver.log", v.v_evid) ]
-   with
+  (match verdict_evidence ctx v with
    | Ok json -> ignore (eval_ok st (run_evidence_expr run_id json))
-   | Error e -> log "run %s: evidence refused (%s)" run_id e);
+   | Error e ->
+       log "run %s: evidence refused (%s)" run_id (evidence_error_message e));
   let attempts = ctx.x_attempts + 1 in
   ctx.x_attempts <- attempts;
   if rc = 0 then harvest_success st ~ctx ~run_id ~v ~attempts
