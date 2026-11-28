@@ -2482,10 +2482,12 @@ let tree_put_if (store : Store.t) ~(path : string) ~(expected_hash : string)
          winners and a silent overwrite. hashtext names the path; an
          accidental hash collision only serializes two unrelated paths, never
          splits one. *)
+      (* Two-number form: the first key is this prim's own namespace, so its
+         keys can never collide with another advisory-lock user's. *)
       let _ =
         Store_db.exec conn
           ~params:[ Pgx.Value.of_string path ]
-          "SELECT pg_advisory_xact_lock(hashtext($1))"
+          "SELECT pg_advisory_xact_lock(hashtext('pp.tree.put_if'), hashtext($1))"
       in
       let write_now () =
         match tree_put store ~path ~body_json ~author ~kind ~type_name () with

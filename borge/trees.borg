@@ -124,15 +124,27 @@
     The comparison is tree_nodes.hash — sha256 over the canonical body jsonb
     the write path already stores — so the check never depends on the caller
     reproducing PG's key order. Two locks make the case total: the transaction
-    takes pg_advisory_xact_lock(hashtext(path)) before comparing (an absent
-    path has no row to lock, so a create-only pair would otherwise both read
-    absent and both write — the loser's INSERT ... ON CONFLICT DO UPDATE turns
-    into an update under READ COMMITTED), and the compare read takes FOR UPDATE
-    so a plain tree/put in flight is ordered against the compare too. Two
+    takes pg_advisory_xact_lock(hashtext('pp.tree.put_if'), hashtext(path))
+    before comparing (an absent path has no row to lock, so a create-only pair
+    would otherwise both read absent and both write — the loser's INSERT ...
+    ON CONFLICT DO UPDATE turns into an update under READ COMMITTED), and the
+    compare read takes FOR UPDATE, which orders the compare against a plain
+    tree/put already writing an EXISTING row. A plain tree/put that creates the
+    absent path takes neither lock, exactly the last-write-wins promise
+    tree/put already makes; tree/put-if's exclusion is among its own callers. Two
     writers that observed the same hash, or the same absence, get exactly one
     ok and one conflict carrying the winner's hash. An empty expected hash is
     CREATE-ONLY (a node already there is a conflict); a non-empty expected
-    hash against an absent node is missing and writes nothing. error means the
+    hash against an absent node is missing and writes nothing.
+    TRANSACTION CONTEXT (2026-11-28): the conflict answer holds when the prim
+    owns the transaction (top-level tree/put, READ COMMITTED). Called inside a
+    caller's SERIALIZABLE/REPEATABLE READ transaction (a Lisp
+    with-transaction body, with_dynamic_transaction), the caller's view is
+    fixed when its snapshot is taken, so a lost race aborts that transaction
+    with 40001 instead of returning conflict; with_transaction retries the body
+    (serialization_retries) and the retried call sees the winner and returns
+    conflict. Never a second winner either way; the difference is the abort,
+    which rolls back the rest of the caller's body and re-runs it. error means the
     compare passed and the write itself failed (invalid label, constraint), and
     carries the reason in detail — a caller must not read it as a win.
     It is a separate prim rather than an optional cas-hash on tree/put: the

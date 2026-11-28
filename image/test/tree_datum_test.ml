@@ -624,6 +624,67 @@ let test_tree_put_if_create_race () =
                 (contains_sub view "creator-b")
           | _ -> Alcotest.fail "tree/get after the create race"))
 
+(** The same race inside the callers' SERIALIZABLE transaction (a Lisp
+    with-transaction body, with_dynamic_transaction). The caller's snapshot is
+    taken before the winner commits, so its INSERT hits a row it cannot see and
+    PostgreSQL aborts it with 40001; with_transaction retries the body, and the
+    retried call sees the winner and returns conflict. Either way there is one
+    winner, and the loser's body never lands. *)
+let test_tree_put_if_create_race_in_serializable_tx () =
+  with_two_stores (fun env a b ->
+      let path =
+        Printf.sprintf "claims.u.tester.castx%d" (Random.int 1_000_000)
+      in
+      let body_a = "{\"kind\":\"asserted\",\"claim\":\"tx-a\"}" in
+      let body_b = "{\"kind\":\"asserted\",\"claim\":\"tx-b\"}" in
+      let created, created_u = Eio.Promise.create () in
+      let attempting, attempting_u = Eio.Promise.create () in
+      let announced = ref false in
+      let winner () =
+        Pricklypear_image_lib.Store_db.with_pp_user "tester" (fun () ->
+            S.with_transaction a (fun _conn ->
+                let r = cas_status a ~path ~expected:"" ~body:body_a in
+                Eio.Promise.resolve created_u ();
+                Eio.Promise.await attempting;
+                Eio.Time.sleep (Eio.Stdenv.clock env) 0.5;
+                r))
+      in
+      let loser () =
+        Pricklypear_image_lib.Store_db.with_pp_user "tester" (fun () ->
+            Eio.Promise.await created;
+            if not !announced then (
+              announced := true;
+              Eio.Promise.resolve attempting_u ());
+            let started = Unix.gettimeofday () in
+            let r =
+              S.with_transaction b (fun _conn ->
+                  cas_status b ~path ~expected:"" ~body:body_b)
+            in
+            (r, Unix.gettimeofday () -. started))
+      in
+      let result_a = ref "" and result_b = ref ("", 0.0) in
+      Eio.Fiber.both
+        (fun () -> result_a := winner ())
+        (fun () -> result_b := loser ());
+      let result_a = !result_a in
+      let result_b, waited = !result_b in
+      Alcotest.(check string) "the first creator wins" "ok"
+        (json_field result_a "status");
+      let winner_hash = json_field result_a "hash" in
+      Alcotest.(check string) "the racing create resolves to conflict" "conflict"
+        (json_field result_b "status");
+      Alcotest.(check string) "the loser learns the winner's hash" winner_hash
+        (json_field result_b "hash");
+      Alcotest.(check bool) "the loser waited for the winner" true (waited >= 0.3);
+      S.with_pp_user "tester" (fun () ->
+          match C.tree_get a ~path () with
+          | VStr view ->
+              Alcotest.(check bool) "winner's body landed" true
+                (contains_sub view "tx-a");
+              Alcotest.(check bool) "loser's body did not land" false
+                (contains_sub view "tx-b")
+          | _ -> Alcotest.fail "tree/get after the serializable-tx race"))
+
 let () =
   Random.self_init ();
   Alcotest.run "tree_datum"
@@ -654,4 +715,6 @@ let () =
               test_tree_put_if_cas;
             Alcotest.test_case "tree/put-if create race" `Slow
               test_tree_put_if_create_race;
+            Alcotest.test_case "tree/put-if create race inside a serializable tx" `Slow
+              test_tree_put_if_create_race_in_serializable_tx;
           ] ) ]
