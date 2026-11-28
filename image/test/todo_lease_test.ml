@@ -273,6 +273,19 @@ let test_heartbeat_never_takes () =
         (Printf.sprintf "(todo/item/heartbeat %S %S 600)" id "executor:chereb:code:1");
       Alcotest.(check string) "the owner's heartbeat renews" "renewed"
         (field t "beat-own" "reason");
+      (* An empty holder is not a claim, for heartbeat and release too: an
+         assignee "" with a live lease_until reads as unleased but still
+         leased. lease/write refuses it once, before any write. *)
+      Alcotest.(check string) "an empty holder is refused" "raised"
+        (eval_str t
+           (Printf.sprintf
+              "(guard (lambda (e) \"raised\") \
+                  (as-str (dict-get (todo/item/heartbeat %S \"\" 600) \
+                             \"reason\")))" id));
+      Alcotest.(check string) "and the lease still belongs to its holder"
+        "executor:chereb:code:1"
+        (eval_str t
+           (Printf.sprintf "(as-str (dict-get (todo/item/lease %S) \"holder\"))" id));
         ())))
 
 let test_expired_lease_is_claimable () =
