@@ -35,6 +35,17 @@
     becomes THE visibility chokepoint: enforcement lives in the store rim,
     once, not scattered across 107 prims. [REC roerick Q1: zones stay, the
     wrapper unifies.]")
+   (* agent note (|2026-11-28 impl-pp-trees-zones: DECISION (roerick 2026-11-28,
+      docs/borg-decisions-2026-11-28.md §2): the code zone joins the ONE
+      classifier instead of a second path parser beside it. The grammar is now
+      ZONE ::= the three data zones | b.<branch>[.<fn|type|route|pkg>.<name>]
+      (the branch root row and its code leaves; owner = branch label). Write
+      authority is branch-scoped: the caller carries the branch it writes, so
+      the branch owner writes its own branch; system/main is written only
+      through promote, and a direct VIS write to a main path is refused. Reads
+      stay open — branch diffs resolve another branch's code server-side.
+      image/lib/tree_algebra.ml; image/test/tree_algebra_test.ml covers the
+      grammar, the write matrix and promote-only main (26 QCheck cases).|) *)
   (status planned)
   (test "every path in the store parses under the grammar; no path matches two zones"))
 
@@ -88,6 +99,17 @@
     [REC roerick Q2: garden-private default + per-zone policy now; the
     private/instance/world tiers from notes.borg defer until a second
     consumer needs them.]")
+   (* agent note (|2026-11-28 impl-pp-trees-zones: DECISION (roerick 2026-11-28,
+      docs/borg-decisions-2026-11-28.md §3): gated is the default, open is
+      opt-in. VIS(Space) requires membership (admins pass), superseding the
+      "data.s is readable by authenticated identities" line above
+      (branching.shared-data-spaces). Openness is a FIELD ON THE SPACE
+      (data_spaces.open), not a second zone: an open space admits authenticated
+      identities only (anonymous stays out), so data.s.chat-lobby.* keeps
+      working without weakening the default. The pure classifier cannot read
+      data_spaces, so resolve_path yields a closed space; the rim's membership
+      mirror (crud.is_space_member, migrations 029+030) folds open into member
+      for op paths, and vis honours the field when the row is known.|) *)
   (status implemented)
   (test "non-owner caller: garden zones deny, shared reads, cross-zone find denies without capability"))
 
