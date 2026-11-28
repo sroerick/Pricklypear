@@ -3306,6 +3306,16 @@ composer splices in the chat transcript elements once chat has loaded). The seed
      (only while this holder still owns it) or \"release\" (clear only this
      holder's). A conflict re-reads and retries: the loser of a race answers
      claimed=false naming the winner, never a second write."
+    ;; The write re-sends the card's existing body with two fields changed and
+    ;; deliberately does not run todo/card/validate-save: this prim's contract
+    ;; is the compare-and-set seam, and the card already passed validation when
+    ;; it was created or last saved. An empty holder is not a claim: it would write assignee "" with a live
+    ;; lease_until (heartbeat/release reach this too), which reads as an
+    ;; unleased card that still carries a lease. Refuse it once, here.
+    (if
+      (string-eq (as-str holder) "")
+      (error "bad-args" "a claim lease needs a non-empty holder")
+      #t)
     ;; Admission changes what node-path computes for a todo-item, so it must
     ;; run before any path is built — the same ordering rule every todo entry
     ;; point follows. Skipping it resolved the garden prefix while the card
@@ -3351,6 +3361,10 @@ composer splices in the chat transcript elements once chat has loaded). The seed
                               (dict-set*
                                 (dict-set* fields (list "assignee" (as-str holder)))
                                 (list "lease_until" (as-str (+ at ttl)))))))
+                          ;; The reply's holder/lease_until come from THIS
+                          ;; attempt's read: on a terminal conflict they can
+                          ;; predate the write that won, so a caller must read
+                          ;; conflict as "retry the tick", never as "X holds it".
                           (let
                             ((r
                               (json-parse

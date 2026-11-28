@@ -789,7 +789,20 @@
     no-op refusal otherwise. reason is claimed | renewed | released | held
     (someone else's LIVE lease) | not-holder (someone else's expired lease, for
     renew/release) | missing | conflict (retry budget spent; the caller may
-    retry the tick, never assume it won). A claim must call todo/ensure-space
+    retry the tick, never assume it won) | error (defensive: the compare
+    passed and the write failed, never a win). A conflict reply's holder and
+    lease_until are from the caller's own last read and can predate the write
+    that won, so conflict means retry, not "X holds it".
+    RELEASE ANSWERS claimed=false: the caller is not the holder afterwards, and
+    the body keeps lease_until "0" (expiry 0 = never leased) rather than
+    removing the key. An assignee set without a lease_until (the pre-amendment
+    todo/item/assign) reads as EXPIRED, so a claim may take such a card: the
+    lease, not the field alone, is the authority, and a human assignment that
+    must resist take-over needs a lease of its own.
+    A CARD LEASES ONLY BETWEEN SESSIONS THAT CAN READ IT: another actor that is
+    not admitted to the open space answers reason missing, because the card is
+    invisible to it (the space's rule, not the lease's). Nodes of one todo lane
+    therefore share one actor, and NODES.md keeps the todo lane on one node. A claim must call todo/ensure-space
     first: admission decides what node-path computes, and a claim that skips it
     resolves a path the card is not at.
     WHAT THIS DOES NOT DO: it does not move the card or post a comment — the

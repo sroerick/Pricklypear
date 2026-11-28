@@ -18,6 +18,7 @@ module S = Pricklypear_image_lib.Store
 module Session = Pricklypear_image_lib.Session
 module M = Pricklypear_common.Manifest
 module Db = Pricklypear_image_lib.Store_db
+module Crud = Pricklypear_image_lib.Crud
 open Pricklypear_lisp.Ast
 
 let main_id = "00000000-0000-0000-0000-000000000001"
@@ -36,6 +37,23 @@ let point_pp_libs_dir () : unit =
   in
   up 0 (Sys.getcwd ())
 
+(* todo/ensure-space is best-effort for a NON-admin: the space and its type
+   admissions are owner/admin work, so a session that lacks them silently
+   routes cards to its garden and a second connection answers "missing". The
+   suite establishes both as kernel admin, so it does not depend on whatever an
+   earlier session happened to leave in the shared dev DB. *)
+let ensure_open_space store =
+  (try ignore (Crud.space_create store ~caller:"tester" ~name:"todo" ())
+   with _ -> ());
+  List.iter
+    (fun type_name ->
+      try
+        ignore
+          (Crud.space_admit store ~caller:"tester" ~kernel_admin:true
+             ~space:"todo" ~type_name)
+      with _ -> ())
+    [ "todo-list"; "todo-item"; "todo-comment"; "todo-event"; "todo-dep" ]
+
 let with_store f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -48,7 +66,9 @@ let with_store f =
       S.connect store;
       match S.conn_of store with
       | None -> Alcotest.fail "UNVERIFIED: no postgres (set PP_DB_* / run scripts/dev.sh)"
-      | Some _ -> f env store)
+      | Some _ ->
+          ensure_open_space store;
+          f env store)
 
 let with_two_stores f =
   Eio_main.run @@ fun env ->
@@ -63,7 +83,10 @@ let with_two_stores f =
       S.connect a;
       S.connect b;
       match (S.conn_of a, S.conn_of b) with
-      | Some _, Some _ -> f env a b
+      | Some _, Some _ ->
+          ensure_open_space a;
+          ensure_open_space b;
+          f env a b
       | _ -> Alcotest.fail "UNVERIFIED: no postgres (set PP_DB_* / run scripts/dev.sh)")
 
 let make_session store ~username : Session.t =
@@ -96,6 +119,19 @@ let drop_branch store ~branch_id =
 (* The dev DB is shared: every card this test creates carries a title unique
    to the run and is deleted by that title, so a repeated run does not pile
    cards into the board the other suites read. *)
+(* A datum/folder path is branch-free, so drop_branch cannot remove such a
+   row; the put-if probe deletes itself by exact path. *)
+let drop_path store ~path =
+  match S.conn_of store with
+  | None -> ()
+  | Some conn ->
+      (try
+         ignore
+           (Db.exec conn
+              ~params:[ Pgx.Value.of_string path ]
+              "DELETE FROM tree_nodes WHERE path = $1::ltree")
+       with _ -> ())
+
 let drop_card store ~title =
   match S.conn_of store with
   | None -> ()
@@ -186,6 +222,11 @@ let test_one_holder_wins () =
       let t = make_session_on store ~username:"tester" ~branch_id:branch in
       load_todo t;
       let id, title = card t "one" in
+      Fun.protect
+        ~finally:(fun () ->
+          drop_card store ~title;
+          drop_branch store ~branch_id:branch)
+        (fun () ->
       bind t "lease-a" (claim_call id "executor:chereb:code:1" 600);
       Alcotest.(check bool) "first claim wins" true (claimed t "lease-a");
       Alcotest.(check string) "reason is claimed" "claimed"
@@ -205,8 +246,7 @@ let test_one_holder_wins () =
       Alcotest.(check bool) "owner re-claim succeeds" true (claimed t "lease-again");
       Alcotest.(check string) "and reports renewed" "renewed"
         (field t "lease-again" "reason");
-      drop_card store ~title;
-      drop_branch store ~branch_id:branch))
+        ())))
 
 let test_heartbeat_never_takes () =
   with_store (fun _env store ->
@@ -216,6 +256,11 @@ let test_heartbeat_never_takes () =
       let t = make_session_on store ~username:"tester" ~branch_id:branch in
       load_todo t;
       let id, title = card t "heartbeat" in
+      Fun.protect
+        ~finally:(fun () ->
+          drop_card store ~title;
+          drop_branch store ~branch_id:branch)
+        (fun () ->
       ignore (eval_v t (claim_call id "executor:chereb:code:1" 600));
       bind t "beat-other"
         (Printf.sprintf "(todo/item/heartbeat %S %S 600)" id "executor:town:code:2");
@@ -228,8 +273,7 @@ let test_heartbeat_never_takes () =
         (Printf.sprintf "(todo/item/heartbeat %S %S 600)" id "executor:chereb:code:1");
       Alcotest.(check string) "the owner's heartbeat renews" "renewed"
         (field t "beat-own" "reason");
-      drop_card store ~title;
-      drop_branch store ~branch_id:branch))
+        ())))
 
 let test_expired_lease_is_claimable () =
   with_store (fun _env store ->
@@ -239,6 +283,11 @@ let test_expired_lease_is_claimable () =
       let t = make_session_on store ~username:"tester" ~branch_id:branch in
       load_todo t;
       let id, title = card t "expiry" in
+      Fun.protect
+        ~finally:(fun () ->
+          drop_card store ~title;
+          drop_branch store ~branch_id:branch)
+        (fun () ->
       ignore (eval_v t (claim_call id "executor:chereb:code:1" 600));
       (* Age the lease deterministically instead of sleeping. *)
       ignore (eval_v t
@@ -252,8 +301,7 @@ let test_expired_lease_is_claimable () =
         (claimed t "takeover");
       Alcotest.(check string) "and the new holder owns it"
         "executor:town:code:2" (field t "takeover" "holder");
-      drop_card store ~title;
-      drop_branch store ~branch_id:branch))
+        ())))
 
 let test_release_is_the_holders () =
   with_store (fun _env store ->
@@ -263,6 +311,11 @@ let test_release_is_the_holders () =
       let t = make_session_on store ~username:"tester" ~branch_id:branch in
       load_todo t;
       let id, title = card t "release" in
+      Fun.protect
+        ~finally:(fun () ->
+          drop_card store ~title;
+          drop_branch store ~branch_id:branch)
+        (fun () ->
       ignore (eval_v t (claim_call id "executor:chereb:code:1" 600));
       bind t "stolen"
         (Printf.sprintf "(todo/item/release %S %S)" id "executor:town:code:2");
@@ -281,8 +334,7 @@ let test_release_is_the_holders () =
       bind t "next" (claim_call id "executor:town:code:2" 600);
       Alcotest.(check bool) "the card is claimable again" true
         (claimed t "next");
-      drop_card store ~title;
-      drop_branch store ~branch_id:branch))
+        ())))
 
 let test_put_if_through_the_interpreter () =
   with_store (fun _env store ->
@@ -294,7 +346,11 @@ let test_put_if_through_the_interpreter () =
       let path =
         Printf.sprintf "claims.u.tester.putif%d" (Random.int 1_000_000)
       in
-      let body = "{\"probe\":\"first\"}" in
+      let body = "{\"probe\":\"first\"}" in      Fun.protect
+        ~finally:(fun () ->
+          drop_path store ~path;
+          drop_branch store ~branch_id:branch)
+        (fun () ->
       bind t "putif-first"
         (Printf.sprintf
            "(tree/put-if %S \"\" (json-parse %S) \"folder\" \"probe\")" path body);
@@ -308,7 +364,7 @@ let test_put_if_through_the_interpreter () =
         (field t "putif-second" "status");
       Alcotest.(check string) "and reports the current hash" hash
         (field t "putif-second" "hash");
-      drop_branch store ~branch_id:branch))
+        ())))
 
 (* ---- two connections racing the same card ---- *)
 
@@ -317,34 +373,61 @@ let test_two_connections_one_winner () =
       point_pp_libs_dir ();
       let branch = scratch_branch a ~owner:"tester" in
       let ta = make_session_on a ~username:"tester" ~branch_id:branch in
-      let tb = make_session_on b ~username:"other" ~branch_id:branch in
+      (* Same actor on the second connection: a card leases between sessions
+         that can READ it. A different actor that the open space does not
+         admit answers reason "missing" — the space's visibility rule, not a
+         lease outcome (pp/borge/workstreams.borg says so). A todo lane shares
+         one actor, and factory/NODES.md keeps the lane on one node. *)
+      let tb = make_session_on b ~username:"tester" ~branch_id:branch in
       load_todo ta;
       load_todo tb;
-      let id, title = card ta "race" in
+      let id, title = card ta "race" in      Fun.protect
+        ~finally:(fun () ->
+          drop_card a ~title;
+          drop_branch a ~branch_id:branch)
+        (fun () ->
       let ready, ready_u = Eio.Promise.create () in
       let knock, knock_u = Eio.Promise.create () in
       let claimed_a = ref false and claimed_b = ref false in
       let reply_a = ref "" and reply_b = ref "" in
-      let go t holder reply announce wait =
+      let reason_a = ref "" and reason_b = ref "" in
+      let go t holder claimed_ref reply reason announce wait =
         Pricklypear_image_lib.Store_db.with_pp_user "tester" (fun () ->
             announce ();
             Eio.Promise.await wait;
             (* ONE claim per fiber: bind its answer, then read it. *)
             bind t "race-reply"
               (Printf.sprintf "(todo/item/claim %S %S 600)" id holder);
-            reply :=
-              eval_str t "(as-str (dict-get race-reply \"claimed\"))";
-            !reply = "true")
+            bind t "race-holder" "(dict-get race-reply \"holder\")";
+            bind t "race-reason" "(dict-get race-reply \"reason\")";
+            reply := eval_str t "(as-str race-holder)";
+            reason := eval_str t "(as-str race-reason)";
+            claimed_ref := field t "race-reply" "claimed" = "true";
+            !claimed_ref)
       in
       Eio.Fiber.both
         (fun () ->
-          claimed_a := go ta "executor:chereb:code:1" reply_a
-              (fun () -> Eio.Promise.resolve ready_u ()) knock)
+          ignore
+            (go ta "executor:chereb:code:1" claimed_a reply_a reason_a
+               (fun () -> Eio.Promise.resolve ready_u ()) knock))
         (fun () ->
-          claimed_b := go tb "executor:town:code:2" reply_b
-              (fun () -> Eio.Promise.resolve knock_u ()) ready);
-      Alcotest.(check bool) "both claim calls answered" true
-        (String.length !reply_a > 0 && String.length !reply_b > 0);
+          ignore
+            (go tb "executor:town:code:2" claimed_b reply_b reason_b
+               (fun () -> Eio.Promise.resolve knock_u ()) ready));
+      let winner_holder = if !claimed_a then !reply_a else !reply_b in
+      let loser_holder = if !claimed_a then !reply_b else !reply_a in
+      let loser_reason = if !claimed_a then !reason_b else !reason_a in
+      Alcotest.(check bool) "the winner names itself" true
+        (String.length winner_holder > 0);
+      (* A loser that lost the CAS retries and re-enters as "held", naming the
+         winner; a loser that spent the retry budget answers "conflict", whose
+         holder is its own last read and may be stale or empty. *)
+      if loser_reason <> "held" && loser_reason <> "conflict" then
+        Alcotest.failf "loser reason %S (winner %S, loser holder %S)"
+          loser_reason winner_holder loser_holder;
+      if loser_reason = "held" then
+        Alcotest.(check string) "a held loser names the winner" winner_holder
+          loser_holder;
       Alcotest.(check int) "exactly one claimant wins" 1
         (List.length (List.filter (fun b -> b) [ !claimed_a; !claimed_b ]));
       let holder =
@@ -359,8 +442,7 @@ let test_two_connections_one_winner () =
         (eval_str ta
            (Printf.sprintf "(as-str (dict-get (todo/item/lease %S) \"live\"))" id));
       ignore env;
-      drop_card a ~title;
-      drop_branch a ~branch_id:branch)
+      ()))
 
 let () =
   Random.self_init ();
