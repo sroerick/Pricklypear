@@ -114,12 +114,51 @@
   (test "non-owner caller: garden zones deny, shared reads, cross-zone find denies without capability"))
 
  (section concurrency
-  (doc "Phase 2: optimistic CAS per node — node-put carries the expected
-    hash; mismatch -> {:error conflict current-hash}. The clobber-family
-    bugs and the 027 full-tree hash rehash are the evidence base. v1
-    ships last-write-wins with updated_at; CAS is spec'd here so the
-    rim reserves the parameter.")
-  (status implemented))
+  (doc "Optimistic CAS per node — node-put carries the expected hash; mismatch
+    -> {:error conflict current-hash}. The clobber-family bugs and the 027
+    full-tree hash rehash are the evidence base. v1 shipped last-write-wins
+    with updated_at; CAS is spec'd here so the rim reserves the parameter.")
+  (doc "IMPLEMENTED (2026-11-28, factory multi-node Stage 2):
+    (tree/put-if path expected-hash body-json [kind type]) ->
+      {status: ok|conflict|missing|error, path, hash, detail}.
+    The comparison is tree_nodes.hash — sha256 over the canonical body jsonb
+    the write path already stores — so the check never depends on the caller
+    reproducing PG's key order. Two locks make the case total: the transaction
+    takes pg_advisory_xact_lock(hashtext('pp.tree.put_if'), hashtext(path))
+    before comparing (an absent path has no row to lock, so a create-only pair
+    would otherwise both read absent and both write — the loser's INSERT ...
+    ON CONFLICT DO UPDATE turns into an update under READ COMMITTED), and the
+    compare read takes FOR UPDATE, which orders the compare against a plain
+    tree/put already writing an EXISTING row. A plain tree/put that creates the
+    absent path takes neither lock, exactly the last-write-wins promise
+    tree/put already makes; tree/put-if's exclusion is among its own callers. Two
+    writers that observed the same hash, or the same absence, get exactly one
+    ok and one conflict carrying the winner's hash. An empty expected hash is
+    CREATE-ONLY (a node already there is a conflict); a non-empty expected
+    hash against an absent node is missing and writes nothing.
+    TRANSACTION CONTEXT (2026-11-28): the conflict answer holds when the prim
+    owns the transaction (top-level tree/put, READ COMMITTED). Called inside a
+    caller's SERIALIZABLE/REPEATABLE READ transaction (a Lisp
+    with-transaction body, with_dynamic_transaction), the caller's view is
+    fixed when its snapshot is taken, so a lost race aborts that transaction
+    with 40001 instead of returning conflict; with_transaction retries the body
+    (serialization_retries) and the retried call sees the winner and returns
+    conflict. Never a second winner either way; the difference is the abort,
+    which rolls back the rest of the caller's body and re-runs it. error means the
+    compare passed and the write itself failed (invalid label, constraint), and
+    carries the reason in detail — a caller must not read it as a win.
+    It is a separate prim rather than an optional cas-hash on tree/put: the
+    implemented tree/put is positional (path body [kind type]) and a further
+    optional position would be ambiguous with the importer form. The lease
+    that needs it is borge/workstreams.borg claim-brief-protocol; the factory
+    scheduler's shared execution records use the same prim.")
+  (implements "image/lib/crud.ml (tree_put_if), image/lib/tree_store.ml (get_by_path_locked), image/lib/prims_data.ml"
+              "image/test/tree_datum_test.ml (tree/put-if compare-and-set)")
+  (status implemented)
+  (test "two claimants of one observed hash: exactly one ok and one conflict whose hash is the winner's; the losing body is not written"
+        "two connections racing a CREATE-ONLY write on one absent path: exactly one ok, one conflict, the loser waits for the winner and its body does not land (image/test/tree_datum_test.ml, two transactions)"
+        "an empty expected hash creates only when the path is absent; a non-empty expected hash on an absent path returns missing and writes nothing"
+        "a stale expected hash conflicts and reports the current hash"))
 
  (section ocaml-sexp
   (doc "DECISION (roerick 2026-10-06): the core ops are OCaml — Store-layer,
