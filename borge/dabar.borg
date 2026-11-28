@@ -238,7 +238,7 @@
 
   (subsection search-fts
    (doc "Postgres full-text search over verse text (not semantic)")
-   (status partial)
+   (status in-progress)
    (execution
     (scope pp1)
     (kind code))
