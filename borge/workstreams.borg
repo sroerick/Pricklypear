@@ -768,7 +768,55 @@
          "an unset PP_USER with no PP_TOKEN exits 2 instead of defaulting to a named actor"
          "an explicit PP_USER=admin proceeds and warns that the basic-auth password is a shared credential"
          "a delegated token whose (whoami) differs from PP_USER is refused rather than labelling the write"
-         "the habitat password never appears on argv and is stripped from the agent runner's environment unless PP_FLOW_DELEGATE_CREDS=1")))
+         "the habitat password never appears on argv and is stripped from the agent runner's environment unless PP_FLOW_DELEGATE_CREDS=1"))
+
+  (doc "LEASE AMENDMENT (2026-11-28, factory multi-node Stage 2): the assignee
+    lease gets an expiry, so a card claimed by a node that died is claimable
+    again without a human clearing it.
+    FIELDS: `assignee` is the holder \"executor:<box>:<kind>:<pid>\" (a node AND
+    a process, so a stale lease names both), and `lease_until` is the epoch
+    second it runs out. No new type: extension fields are already allowed on a
+    card body.
+    PRIMS: (todo/item/claim id holder ttl-s), (todo/item/heartbeat id holder
+    ttl-s), (todo/item/release id holder). Each answers
+    {claimed, reason, holder, lease_until} and writes ONCE through the
+    substrate compare-and-set (tree/put-if, borge/trees.borg § concurrency), so
+    two nodes that read the same lease cannot both win: exactly one gets
+    claimed=true, the other claimed=false naming the winner's holder.
+    RULES: a claim succeeds when the card is unassigned, already this holder's,
+    or the lease expired; heartbeat renews only a lease this holder still owns
+    and never takes another's; release clears only this holder's and is a
+    no-op refusal otherwise. reason is claimed | renewed | released | held
+    (someone else's LIVE lease) | not-holder (someone else's expired lease, for
+    renew/release) | missing | conflict (retry budget spent; the caller may
+    retry the tick, never assume it won) | error (defensive: the compare
+    passed and the write failed, never a win). A conflict reply's holder and
+    lease_until are from the caller's own last read and can predate the write
+    that won, so conflict means retry, not "X holds it".
+    RELEASE ANSWERS claimed=false: the caller is not the holder afterwards, and
+    the body keeps lease_until "0" (expiry 0 = never leased) rather than
+    removing the key. An assignee set without a lease_until (the pre-amendment
+    todo/item/assign) reads as EXPIRED, so a claim may take such a card: the
+    lease, not the field alone, is the authority, and a human assignment that
+    must resist take-over needs a lease of its own.
+    A CARD LEASES ONLY BETWEEN SESSIONS THAT CAN READ IT: another actor that is
+    not admitted to the open space answers reason missing, because the card is
+    invisible to it (the space's rule, not the lease's). Nodes of one todo lane
+    therefore share one actor, and NODES.md keeps the todo lane on one node. A claim must call todo/ensure-space
+    first: admission decides what node-path computes, and a claim that skips it
+    resolves a path the card is not at.
+    WHAT THIS DOES NOT DO: it does not move the card or post a comment — the
+    claim is assignment, not a transition (the writer's write-back still owns
+    transitions); and it does not mirror the lease outside the habitat: the
+    factory's local note (factory/shared_leases.py) is a cache of this datum,
+    never its authority.")
+  (implements "libs/todo/lib.pp (todo/item/claim, heartbeat, release, todo/lease/*)"
+              "image/test/todo_lease_test.ml (one winner, refusal reasons, expiry takeover, holder-only release, two connections)")
+  (test "one holder wins and a second holder is refused with the winner's holder"
+        "the owner may renew; another holder's heartbeat is refused and does not take the card"
+        "an expired lease is claimable by another holder and the reader says it is not live"
+        "release is the holder's alone; after it the card is claimable again"
+        "two connections racing one unleased card yield exactly one claimed=true")))
 
   (section autolith-runner
    (doc "The claim/brief local executor is pluggable via PP_FLOW_PI (default
