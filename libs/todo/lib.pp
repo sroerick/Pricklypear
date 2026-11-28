@@ -48,15 +48,19 @@
     todo/item/attachments-version
     todo/item/branch
     todo/item/branch-kind
+    todo/item/claim
     todo/item/cycle
     todo/item/delete
       todo/item/for-list-from
     todo/item/get
+    todo/item/heartbeat
     todo/item/kind
+    todo/item/lease
     todo/item/list-id
     todo/item/origin-kind
     todo/item/origin-ref
     todo/item/queue
+    todo/item/release
     todo/item/set-acceptance
     todo/item/set-branch
     todo/item/set-branch-kind
@@ -3244,6 +3248,205 @@ composer splices in the chat transcript elements once chat has loaded). The seed
     (id)
     "Clear item id's assignee."
     (todo/item/assign id "")))
+
+;; ------------------------------------------------------------------
+;; claim leases (borge/workstreams.borg § claim-brief-protocol)
+;;
+;; The claim IS the assignee field, as the protocol says. It now carries an
+;; expiry beside it, so a node that dies mid-run does not leave a card leased
+;; forever: the lease is live while lease_until is in the future, and any
+;; holder may take the card once it is not. Every write goes through
+;; tree/put-if (the substrate compare-and-set), so two nodes that read the
+;; same lease cannot both win: one write lands, the other conflicts, re-reads,
+;; and answers claimed=false naming the holder that won.
+;; ------------------------------------------------------------------
+
+(define todo/lease/default-ttl 900)
+
+(define todo/lease/retries 3)
+
+(define todo/lease/expiry
+  (lambda
+    (fields)
+    "The epoch second this card's lease runs out; 0 when it carries none."
+    (let
+      ((v (dict-get fields "lease_until")))
+      (if (null? v) 0 (parse-int (as-str v))))))
+
+(define todo/lease/live?
+  (lambda
+    (fields at)
+    "Whether these fields carry a lease still running at epoch AT."
+    (> (todo/lease/expiry fields) at)))
+
+(define todo/lease/holder
+  (lambda
+    (fields)
+    "Whoever holds these fields: the assignee, per the claim protocol."
+    (todo/item/assignee fields)))
+
+(define todo/lease/reply
+  (lambda
+    (claimed reason holder until)
+    "One claim answer as a JSON object. claimed is a JSON boolean; holder and
+     lease_until describe the lease the caller must respect — its own when it
+     won, the winner's when it lost."
+    (dict-set*
+      (dict-set*
+        (dict-set* "{}" (list "claimed" (if claimed "true" "false")))
+        (list "reason" (as-str reason)))
+      (list "holder" (as-str holder) "lease_until" (as-str until)))))
+
+(define todo/lease/write
+  (lambda
+    (id holder ttl at mode attempts)
+    "Take, renew or clear the lease on ID in ONE compare-and-set write.
+
+     MODE is \"claim\" (take an unleased, expired or own lease), \"renew\"
+     (only while this holder still owns it) or \"release\" (clear only this
+     holder's). A conflict re-reads and retries: the loser of a race answers
+     claimed=false naming the winner, never a second write."
+    ;; Admission changes what node-path computes for a todo-item, so it must
+    ;; run before any path is built — the same ordering rule every todo entry
+    ;; point follows. Skipping it resolved the garden prefix while the card
+    ;; lived in the shared space, and the claim answered "missing".
+    (seq
+      (todo/ensure-space)
+      (let
+        ((p (node-path "todo-item" (as-str id))))
+      (let
+        ((found (tree/get p)))
+        ;; A card created through (create …) can land on a space path that
+        ;; differs from node-path's current admission; todo/tree/get has the
+        ;; same scan fallback, and a lease must resolve the row it will write.
+        (let
+          ((node (if (null? found) (todo/tree/find-node-scan "todo-item" (as-str id)) found)))
+        (if
+          (null? node)
+          (todo/lease/reply #f "missing" "" 0)
+          (let
+            ((fields (dict-get node "body")))
+            (let
+              ((cur (todo/lease/holder fields)))
+              (let
+                ((mine (string-eq cur (as-str holder))))
+                (let
+                  ((live (todo/lease/live? fields at)))
+                  (if
+                    (and (not mine) (not (string-eq cur "")) live)
+                    (todo/lease/reply #f "held" cur (todo/lease/expiry fields))
+                    (if
+                      (and (not mine) (string-eq mode "renew"))
+                      (todo/lease/reply #f "not-holder" cur (todo/lease/expiry fields))
+                      (if
+                        (and (not mine) (string-eq mode "release"))
+                        (todo/lease/reply #f "not-holder" cur (todo/lease/expiry fields))
+                        (let
+                          ((next
+                            (if
+                              (string-eq mode "release")
+                              (dict-set*
+                                (dict-set* fields (list "assignee" ""))
+                                (list "lease_until" "0"))
+                              (dict-set*
+                                (dict-set* fields (list "assignee" (as-str holder)))
+                                (list "lease_until" (as-str (+ at ttl)))))))
+                          (let
+                            ((r
+                              (json-parse
+                                (tree/put-if
+                                  (as-str (dict-get node "path"))
+                                  (as-str (dict-get node "hash"))
+                                  next
+                                  "datum"
+                                  "todo-item"))))
+                            (if
+                              (null? r)
+                              (todo/lease/reply #f "error" cur 0)
+                              (if
+                                (string-eq (as-str (dict-get r "status")) "ok")
+                                (if
+                                  (string-eq mode "release")
+                                  (todo/lease/reply #f "released" "" 0)
+                                  (todo/lease/reply
+                                    #t
+                                    (if mine "renewed" "claimed")
+                                    holder
+                                    (+ at ttl)))
+                                (if
+                                  (> attempts 0)
+                                  (todo/lease/write
+                                    id holder ttl (now) mode (- attempts 1))
+                                  (todo/lease/reply
+                                    #f
+                                    "conflict"
+                                    cur
+                                    (todo/lease/expiry fields)))))))))))))))))))))
+
+(define todo/item/lease
+  (lambda
+    (id)
+    "This card's live claim lease as {holder, lease_until, live}, or () when
+     the card is missing. live is false once the lease has expired."
+    (let
+      ((fields (todo/item/get id)))
+      (if
+        (null? fields)
+        ()
+        (dict-set*
+          (dict-set*
+            (dict-set* "{}" (list "holder" (todo/lease/holder fields)))
+            (list "lease_until" (as-str (todo/lease/expiry fields))))
+          (list "live" (if (todo/lease/live? fields (now)) "true" "false")))))))
+
+(define todo/item/claim
+  (lambda
+    (id holder ttl-s)
+    "Claim card ID for HOLDER for TTL-S seconds (borge/workstreams.borg).
+
+     Returns {claimed, reason, holder, lease_until}. claimed=true only for the
+     caller that won the single compare-and-set write; the loser gets
+     claimed=false with reason held (or conflict after a lost retry race) and
+     the winner's holder. HOLDER is executor:<box>:<kind>:<pid>, so a stale
+     lease names both a node and a process."
+    (let
+      ((ttl (parse-int (as-str ttl-s))))
+      (if
+        (string-eq (as-str holder) "")
+        (error "bad-args" "todo/item/claim needs a non-empty holder")
+        (todo/lease/write
+          id
+          holder
+          (if (> ttl 0) ttl todo/lease/default-ttl)
+          (now)
+          "claim"
+          todo/lease/retries)))))
+
+(define todo/item/heartbeat
+  (lambda
+    (id holder ttl-s)
+    "Renew HOLDER's lease on ID for TTL-S seconds; never takes another's.
+
+     Same answer shape as claim. reason is renewed, or not-holder/held/missing
+     when the card is no longer this holder's."
+    (let
+      ((ttl (parse-int (as-str ttl-s))))
+      (todo/lease/write
+        id
+        holder
+        (if (> ttl 0) ttl todo/lease/default-ttl)
+        (now)
+        "renew"
+        todo/lease/retries))))
+
+(define todo/item/release
+  (lambda
+    (id holder)
+    "Drop HOLDER's claim lease on ID. Never clears another holder's lease.
+
+     Return shape matches claim; reason is released on success, else
+     not-holder/missing/conflict."
+    (todo/lease/write id holder 0 (now) "release" todo/lease/retries)))
 
 (define todo/items-for
   (lambda
