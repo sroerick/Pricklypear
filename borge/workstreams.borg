@@ -802,9 +802,16 @@
     A CARD LEASES ONLY BETWEEN SESSIONS THAT CAN READ IT: another actor that is
     not admitted to the open space answers reason missing, because the card is
     invisible to it (the space's rule, not the lease's). Nodes of one todo lane
-    therefore share one actor, and NODES.md keeps the todo lane on one node. A claim must call todo/ensure-space
-    first: admission decides what node-path computes, and a claim that skips it
-    resolves a path the card is not at.
+    therefore share one actor, and NODES.md keeps the todo lane on one node.
+    A claim must call todo/ensure-space first: admission decides what
+    node-path computes, and a claim that skips it resolves a path the card is
+    not at.
+    ONE SHAPE, TWO OBJECTS: a spec execution is leased the same way by
+    pp-borge/exec-claim in spec_lease.<execution-id>, with the same
+    executor:<box>:<pass>:<pid> holder and the same one-winner write (a
+    tree/put-if hash CAS). That object and its deadline live in the pp-borge
+    book (§ execution-lease); this section governs cards, and neither prim is
+    a cache of the other.
     WHAT THIS DOES NOT DO: it does not move the card or post a comment — the
     claim is assignment, not a transition (the writer's write-back still owns
     transitions); and it does not mirror the lease outside the habitat: the
