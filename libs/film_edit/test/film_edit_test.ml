@@ -48,6 +48,7 @@ let take ?(backend = "fal-wan") ?(cost = 0) ?(n = 1) ?(state = Pending) shot =
     take_rating = "";
     take_input_snapshot = "{}";
     take_source_assets = [];
+    take_log = "";
   }
 
 let edl ?(dur = 24) ?(ord = 1) ?(transition = "cut") take =
@@ -736,6 +737,186 @@ let test_kernel () =
     | Error _ -> true
     | Ok _ -> false)
 
+(* 13. gen-bridge: backend rows (never keys), gen-submit expanding exactly
+   like edit/expand and freezing the snapshot on a pending take, the poller
+   landing a done take with cost, a failed job keeping only the log tail, the
+   spend report per project/cut, the budget cap, and a re-gen after an
+   appearance edit minting a NEW snapshot instead of reusing the old lock. *)
+let gen_lib ?(appearance = "weathered, 40s") () =
+  let lib =
+    asset_upsert empty_library ~project:"short-01" ~slug:"mara"
+      ~kind:"character" ~appearance ~primary_hash:(h64 'a')
+      ~primary_path:"assets/mara.png" ~voice_ref:"mara-voice" ()
+  in
+  let lib =
+    asset_upsert lib ~project:"" ~slug:"diner-ext" ~kind:"location"
+      ~appearance:"neon diner exterior" ~primary_hash:(h64 'c')
+      ~primary_path:"assets/diner-ext.png" ()
+  in
+  let lib = shot_cast lib ~shot:"mara-at-window" ~asset:"mara" ~role:"hero" () in
+  shot_ref lib ~shot:"mara-at-window" ~asset:"diner-ext" ~purpose:"loc" ()
+
+let gen_pr =
+  {
+    pr_slug = "short-01";
+    pr_title = "Short 01";
+    pr_fps = 24;
+    pr_resolution = "1920x1080";
+    pr_budget_cents = 1000;
+    pr_notes = "";
+  }
+
+let test_gen () =
+  (* backend rows: config, never keys. *)
+  (match backend_get "fal-wan" with
+  | Some b ->
+      Alcotest.(check string) "a backend row carries its base-url"
+        "https://queue.fal.run" b.bk_base_url;
+      Alcotest.(check bool) "a backend row carries a key REF, not a key" true
+        (contains b.bk_key_ref "auth.gen-keys" && not (contains b.bk_key_ref "sk-"))
+  | None -> Alcotest.fail "backend rows are missing fal-wan");
+  Alcotest.(check bool) "local-comfy plugs in behind the same protocol" true
+    (backend_get "local-comfy" <> None
+    && gen_estimate_cents "local-comfy" = 0);
+  Alcotest.(check bool) "an unknown backend is refused" true
+    (match
+       gen_submit ~pr:gen_pr ~cost_cents:120 ~backend:"nope"
+         ~model:"m" ~prompt:"p" (gen_lib ()) "mara-at-window"
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  Alcotest.(check bool) "a model off the menu is refused" true
+    (match
+       gen_submit ~pr:gen_pr ~cost_cents:120 ~backend:"fal-wan"
+         ~model:"not-a-model" ~prompt:"p" (gen_lib ()) "mara-at-window"
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  (* submit expands exactly like edit/expand and persists the snapshot. *)
+  let lib = gen_lib () in
+  let bundle =
+    expand ~prompt:"turns from the window" ~model:"wan-2.1" lib "mara-at-window"
+  in
+  let t, job =
+    match
+      gen_submit ~pr:gen_pr ~cost_cents:120 ~backend:"fal-wan"
+        ~model:"wan-2.1" ~prompt:"turns from the window" ~cut:"cut-a" ~n:1
+        ~seed:"42" lib "mara-at-window"
+    with
+    | Ok r -> r
+    | Error e -> Alcotest.failf "gen-submit: %s" e
+  in
+  Alcotest.(check string) "gen-submit snapshots the SAME expansion as expand"
+    bundle.exp_json t.take_input_snapshot;
+  Alcotest.(check (list string)) "source_assets settle on the take row"
+    [ "diner-ext"; "mara" ] t.take_source_assets;
+  Alcotest.(check string) "a submitted take starts pending" "pending"
+    (string_of_take_state t.take_state);
+  Alcotest.(check int) "the estimate lands on the take row" 120
+    t.take_cost_cents;
+  Alcotest.(check string) "gen-submit opens a queued job" "queued" job.gj_state;
+  Alcotest.(check bool) "the job body carries the snapshot, never a key" true
+    (contains job.gj_body "input_snapshot"
+    && not (contains job.gj_body "sk-")
+    && not (contains job.gj_body "Bearer"));
+  (* the poller lands a done take with the backend's real cost. *)
+  let done_body =
+    "{\"state\":\"done\",\"media_hash\":\"" ^ h64 'b'
+    ^ "\",\"media_path\":\"takes/mara-at-window-1.mp4\",\"cost_cents\":135}"
+  in
+  let landed =
+    match gen_poll t ~body:done_body with
+    | Ok x -> x
+    | Error e -> Alcotest.failf "gen-poll: %s" e
+  in
+  Alcotest.(check string) "a done job lands the take" "done"
+    (string_of_take_state landed.take_state);
+  Alcotest.(check string) "landing never mutates the snapshot"
+    t.take_input_snapshot landed.take_input_snapshot;
+  Alcotest.(check string) "landing records the media hash" (h64 'b')
+    landed.take_media_hash;
+  Alcotest.(check int) "landing records the backend's real cost" 135
+    landed.take_cost_cents;
+  Alcotest.(check bool) "a landed take cannot land twice" true
+    (match gen_poll landed ~body:done_body with
+    | Error _ -> true
+    | Ok _ -> false);
+  (* a failed job marks the take failed with only the log tail. *)
+  let pending3, _ =
+    match
+      gen_submit ~pr:gen_pr ~cost_cents:120 ~backend:"fal-wan"
+        ~model:"wan-2.1" ~prompt:"turns from the window" ~cut:"cut-a" ~n:3 lib
+        "mara-at-window"
+    with
+    | Ok r -> r
+    | Error e -> Alcotest.failf "gen-submit: %s" e
+  in
+  let no_space_left = String.make 3000 'x' in
+  let failed =
+    match
+      gen_poll pending3
+        ~body:("{\"state\":\"failed\",\"log\":\"" ^ no_space_left ^ "\"}")
+    with
+    | Ok x -> x
+    | Error e -> Alcotest.failf "gen-poll: %s" e
+  in
+  Alcotest.(check string) "a failed job marks the take failed" "failed"
+    (string_of_take_state failed.take_state);
+  Alcotest.(check int) "a failed job keeps only the log tail" 2000
+    (String.length failed.take_log);
+  Alcotest.(check string) "the failed take keeps its snapshot too"
+    pending3.take_input_snapshot failed.take_input_snapshot;
+  (* the spend report sums cost_cents per project and cut. *)
+  let rows = [ edl ~ord:1 "mara-at-window-1" ] in
+  let ledger = [ landed; failed ] in
+  Alcotest.(check (list (triple string string int)))
+    "spend report sums cost_cents per project and cut"
+    [ ("short-01", "cut-a", 135) ]
+    (spend_by_project_and_cut ~rows ledger);
+  Alcotest.(check int) "spend on a cut" 135
+    (spend_on_cut ~rows ledger ~project:"short-01" ~cut:"cut-a");
+  Alcotest.(check int) "spend on a project" 135
+    (spend_on_project ~rows ledger ~project:"short-01");
+  (* the budget cap refuses a submit before any HTTP leaves. *)
+  let tight = { gen_pr with pr_budget_cents = 100 } in
+  Alcotest.(check bool) "budget_cents blocks a submit over budget" true
+    (match
+       gen_submit ~pr:tight ~cost_cents:120 ~backend:"fal-wan" ~model:"wan-2.1"
+         ~prompt:"p" lib "mara-at-window"
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  Alcotest.(check bool) "already-spent cents count against the cap" true
+    (match
+       gen_submit ~pr:gen_pr ~spent_cents:950 ~cost_cents:120 ~backend:"fal-wan"
+         ~model:"wan-2.1" ~prompt:"p" lib "mara-at-window"
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  Alcotest.(check bool) "a free local backend still passes a tight cap" true
+    (match
+       gen_submit ~pr:tight ~backend:"local-comfy" ~model:"comfy-default"
+         ~prompt:"p" lib "mara-at-window"
+     with
+    | Ok _ -> true
+    | Error _ -> false);
+  (* re-gen after an asset appearance edit: a NEW snapshot, never the old lock. *)
+  let t2, _ =
+    match
+      gen_submit ~pr:gen_pr ~cost_cents:120 ~backend:"fal-wan" ~model:"wan-2.1"
+        ~prompt:"turns from the window" ~cut:"cut-a" ~n:2 ~seed:"43"
+        (gen_lib ~appearance:"new coat" ()) "mara-at-window"
+    with
+    | Ok r -> r
+    | Error e -> Alcotest.failf "re-gen: %s" e
+  in
+  Alcotest.(check bool) "re-gen mints a new snapshot, not the old lock" false
+    (t2.take_input_snapshot = t.take_input_snapshot);
+  Alcotest.(check bool) "the landed take kept the old appearance lock" true
+    (contains landed.take_input_snapshot "weathered, 40s");
+  Alcotest.(check bool) "the new submit sees the new appearance" true
+    (contains t2.take_input_snapshot "new coat")
+
 let () =
   Alcotest.run "film_edit"
     [
@@ -774,5 +955,10 @@ let () =
         [
           Alcotest.test_case "http client, argv spawn, file stat/read-range"
             `Quick test_kernel;
+        ] );
+      ( "gen-bridge",
+        [
+          Alcotest.test_case "submission, polling, landing, spend, budget" `Quick
+            test_gen;
         ] );
     ]

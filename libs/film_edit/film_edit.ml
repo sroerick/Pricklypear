@@ -117,6 +117,7 @@ type take = {
          ids, appearance fragments, ref hashes, model). Immutable after land:
          that is what makes a take reproducible and cacheable. *)
   take_source_assets : string list;  (* asset ids used *)
+  take_log : string;  (* poller log tail: why a job failed, or "" *)
 }
 
 (* Land a take: attach the produced media pointer. Only a pending take may
@@ -418,8 +419,23 @@ type expanded = {
   exp_cast : (asset * string) list;  (* asset (appearance + wardrobe folded) * role *)
   exp_ref_hashes : string list;  (* union of the ref assets' hashes, sorted *)
   exp_voice_ref : string;
+  exp_source_assets : string list;  (* asset ids the expansion read *)
   exp_json : string;  (* canonical bundle: exactly what a take snapshots *)
 }
+
+(* The asset ids behind an expansion: cast (plus wardrobe) and ref bindings.
+   Stored on the take row, so "which assets fed this take" is a row query and
+   never a re-expansion against today's library. *)
+let source_assets_of lib shot =
+  let ids =
+    List.concat_map
+      (fun r -> [ r.sc_asset; r.sc_wardrobe ])
+      (List.filter (fun r -> r.sc_shot = shot) lib.lib_cast)
+    @ List.map
+        (fun r -> r.sr_asset)
+        (List.filter (fun r -> r.sr_shot = shot) lib.lib_refs)
+  in
+  List.sort_uniq compare (List.filter (fun s -> s <> "") ids)
 
 let resolve_asset lib slug = List.find_opt (fun a -> a.asset_slug = slug) lib.lib_assets
 
@@ -465,6 +481,7 @@ let expand ?(prompt = "") ?(model = "") lib shot =
     exp_cast = cast;
     exp_ref_hashes = union_ref_hashes refs;
     exp_voice_ref = voice_ref;
+    exp_source_assets = source_assets_of lib shot;
     exp_json = input_snapshot ~prompt ~model ~cast ~refs ~voice_ref;
   }
 
@@ -1726,3 +1743,346 @@ let http_download ?(run : http_runner = spawn) ?(timeout_s = 300.) ~url ~path
                   Sys.rename staged path;
                   Ok hash
                 with Sys_error e -> Error ("http-download: " ^ e))))
+
+(* ---- gen-bridge: backend rows, submit, poll, land ----
+
+   FUTURE EDGE on top of prims-http-spawn: gen API submission (fal /
+   Replicate / direct), job polling and take landing. The backend is a ROW,
+   not code: name, base-url, key-ref and a model menu. The key itself never
+   reaches a take row — the row carries the backend name and the key lives
+   in the credential store behind its ref (the auth.user-llm-keys pattern).
+   Local ComfyUI is backend "local-comfy" with the same job protocol, so
+   nothing above the row changes when the hardware arrives.
+
+   gen-submit calls the SAME expansion as edit/expand and persists
+   input_snapshot + source_assets on the pending take BEFORE any HTTP job
+   exists. Landing a take never mutates the snapshot, and a later asset
+   appearance edit does not rewrite old takes: only new submits see the new
+   lock (build-system semantics). *)
+
+type backend = {
+  bk_name : string;
+  bk_base_url : string;
+  bk_key_ref : string;  (* credential-store ref; never the key itself *)
+  bk_models : string list;  (* the model menu for this backend *)
+}
+
+let backends =
+  [
+    {
+      bk_name = "fal-wan";
+      bk_base_url = "https://queue.fal.run";
+      bk_key_ref = "auth.gen-keys.fal";
+      bk_models = [ "wan-2.1"; "wan-2.2" ];
+    };
+    {
+      bk_name = "replicate-ltx";
+      bk_base_url = "https://api.replicate.com/v1";
+      bk_key_ref = "auth.gen-keys.replicate";
+      bk_models = [ "ltx-video-0.9" ];
+    };
+    {
+      bk_name = "local-comfy";
+      bk_base_url = "http://127.0.0.1:8188";
+      bk_key_ref = "";
+      bk_models = [ "comfy-default" ];
+    };
+  ]
+
+let backend_get ?(rows = backends) name =
+  List.find_opt (fun b -> b.bk_name = name) rows
+
+let backend_model_ok (b : backend) model = List.mem model b.bk_models
+let backend_key_ref (b : backend) = b.bk_key_ref
+
+(* Estimated cents per take, by backend row. Local work is free. *)
+let gen_estimate_cents = function
+  | "local-comfy" -> 0
+  | "fal-wan" -> 120
+  | "replicate-ltx" -> 90
+  | _ -> 0
+
+(* The budget cap is a project field (pr_budget_cents): a submit that would
+   push the project's spend past it is refused before any HTTP leaves. *)
+let budget_allows ~(pr : project) ~spent_cents ~cost_cents =
+  spent_cents + cost_cents <= pr.pr_budget_cents
+
+(* A job is one submitted request. It carries the canonical body that went
+   out, so a replay is the same bytes; the transcript keeps only a tail. *)
+type gen_job = {
+  gj_id : string;  (* backend job id, "" until the submit is answered *)
+  gj_project : string;
+  gj_cut : string;
+  gj_take : string;  (* take id (shot + take number) *)
+  gj_backend : string;
+  gj_url : string;
+  gj_body : string;  (* canonical JSON; holds the snapshot, never a key *)
+  gj_state : string;  (* queued | submitted | running | done | failed *)
+  gj_log : string;
+}
+
+let gen_submit ~(pr : project) ?(spent_cents = 0) ?(rows = backends)
+    ?(cut = "") ?(n = 1) ?(seed = "") ?cost_cents ~backend ~model ~prompt lib
+    shot : (take * gen_job, string) result =
+  match backend_get ~rows backend with
+  | None -> Error ("gen-submit: no backend row named " ^ backend)
+  | Some b ->
+      if not (backend_model_ok b model) then
+        Error
+          (Printf.sprintf "gen-submit: %s is not on %s's model menu" model
+             backend)
+      else
+        let cost_cents =
+          match cost_cents with Some c -> c | None -> gen_estimate_cents backend
+        in
+        if not (budget_allows ~pr ~spent_cents ~cost_cents) then
+          Error
+            (Printf.sprintf "gen-submit: over budget (spent %d + %d > cap %d)"
+               spent_cents cost_cents pr.pr_budget_cents)
+        else
+          (* the same expansion as edit/expand; the snapshot and the source
+             asset ids settle on the row before the job leaves *)
+          let e = expand ~prompt ~model lib shot in
+          let t =
+            {
+              take_shot = shot;
+              take_n = n;
+              take_backend = backend;
+              take_model = model;
+              take_seed = seed;
+              take_cost_cents = cost_cents;
+              take_media_hash = "";
+              take_media_path = "";
+              take_state = Pending;
+              take_rating = "";
+              take_input_snapshot = e.exp_json;
+              take_source_assets = e.exp_source_assets;
+              take_log = "";
+            }
+          in
+          let job =
+            {
+              gj_id = "";
+              gj_project = pr.pr_slug;
+              gj_cut = cut;
+              gj_take = take_id t;
+              gj_backend = backend;
+              gj_url = b.bk_base_url ^ "/" ^ model;
+              gj_body =
+                canonical_json
+                  (`Assoc
+                    [
+                      ("model", `String model);
+                      ("seed", `String seed);
+                      ("input_snapshot", `String e.exp_json);
+                      ( "source_assets",
+                        `List
+                          (List.map (fun s -> `String s) e.exp_source_assets) );
+                    ]);
+              gj_state = "queued";
+              gj_log = "";
+            }
+          in
+          Ok (t, job)
+
+(* A failure transcript keeps its tail only: a job log is forensic, not a
+   blob, and a take row is a row. *)
+let log_tail_of ~max s =
+  let n = String.length s in
+  if n <= max then s else String.sub s (n - max) max
+
+(* The poller's landing: a done job attaches the produced media pointer and
+   the backend's real cost; the snapshot is untouched. *)
+let gen_land (t : take) ~media_hash ~media_path ~cost_cents =
+  let t = { t with take_cost_cents = cost_cents } in
+  land_take t ~media_hash ~media_path
+
+(* A failed job marks the take failed with the log tail; only a pending take
+   can fail (a landed take's snapshot is already frozen). *)
+let gen_fail (t : take) ~log =
+  match t.take_state with
+  | Pending -> { t with take_state = Failed; take_log = log_tail_of ~max:2000 log }
+  | _ -> invalid_arg "gen-fail: only a pending take can fail"
+
+(* One poll answer: the backend's state, the landed media on done, the log
+   tail on failed. *)
+let gen_poll (t : take) ~body : (take, string) result =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error m -> Error ("gen-poll: not JSON: " ^ m)
+  | `Assoc kvs ->
+      let str k d =
+        match List.assoc_opt k kvs with Some (`String s) -> s | _ -> d
+      in
+      let int k d = match List.assoc_opt k kvs with Some (`Int n) -> n | _ -> d in
+      let cost = int "cost_cents" t.take_cost_cents in
+      (match str "state" "" with
+      | "done" -> (
+          try
+            Ok
+              (gen_land t ~media_hash:(str "media_hash" "")
+                 ~media_path:(str "media_path" "") ~cost_cents:cost)
+          with Invalid_argument m -> Error ("gen-poll: " ^ m))
+      | "failed" -> (
+          try Ok (gen_fail t ~log:(str "log" ""))
+          with Invalid_argument m -> Error ("gen-poll: " ^ m))
+      | "queued" | "submitted" | "running" -> Ok t
+      | other -> Error ("gen-poll: unknown state " ^ other))
+  | _ -> Error "gen-poll: a reply is a JSON object"
+
+(* curl, argv-shaped, for a JSON POST (the request body goes from a file on
+   disk, never through argv) and for an authorized GET poll. *)
+let curl_post_argv ~timeout_s ~url ~hdrs ~out ~body_file ~headers =
+  [
+    "curl";
+    "-sS";
+    "-L";
+    "--max-redirs";
+    "5";
+    "--max-time";
+    string_of_int (max 1 (int_of_float timeout_s));
+    "-X";
+    "POST";
+    "-H";
+    "Content-Type: application/json";
+  ]
+  @ List.concat_map (fun h -> [ "-H"; h ]) headers
+  @ [ "-D"; hdrs; "-o"; out; "-w"; "%{http_code}"; "--data-binary";
+      "@" ^ body_file; "--"; url ]
+
+let curl_get_argv ~timeout_s ~url ~hdrs ~out ~headers =
+  [
+    "curl";
+    "-sS";
+    "-L";
+    "--max-redirs";
+    "5";
+    "--max-time";
+    string_of_int (max 1 (int_of_float timeout_s));
+  ]
+  @ List.concat_map (fun h -> [ "-H"; h ]) headers
+  @ [ "-D"; hdrs; "-o"; out; "-w"; "%{http_code}"; "--"; url ]
+
+let gen_auth_headers ~api_key =
+  if api_key = "" then [] else [ "Authorization: Bearer " ^ api_key ]
+
+let json_str kvs k =
+  match List.assoc_opt k kvs with Some (`String s) -> s | _ -> ""
+
+(* The submit: the pending take (snapshot already on the row) goes out as
+   canonical JSON and the backend's job id lands on the job row. The key is
+   supplied by the caller from the credential store named by bk_key_ref; it
+   is a header and nothing else. *)
+let gen_submit_http ?(run : http_runner = spawn) ?(timeout_s = 60.)
+    ?(api_key = "") (j : gen_job) : (gen_job, string) result =
+  if not (is_http_url j.gj_url) then
+    Error "gen-submit-http: backend base-url is not an http(s) url"
+  else
+    let hdrs = Filename.temp_file "pp_gen_" ".hdr" in
+    let out = Filename.temp_file "pp_gen_" ".body" in
+    let body_file = Filename.temp_file "pp_gen_" ".req" in
+    let cleanup () =
+      List.iter
+        (fun p -> try Sys.remove p with Sys_error _ -> ())
+        [ hdrs; out; body_file ]
+    in
+    Fun.protect ~finally:cleanup (fun () ->
+        let oc = open_out_bin body_file in
+        output_string oc j.gj_body;
+        close_out oc;
+        match
+          run
+            (curl_post_argv ~timeout_s ~url:j.gj_url ~hdrs ~out ~body_file
+               ~headers:(gen_auth_headers ~api_key))
+        with
+        | Error e -> Error ("gen-submit-http: " ^ e)
+        | Ok p when p.pr_code <> 0 ->
+            Error
+              (Printf.sprintf "gen-submit-http: curl exit %d: %s" p.pr_code
+                 (String.trim p.pr_err))
+        | Ok p -> (
+            match int_of_string_opt (String.trim p.pr_out) with
+            | None -> Error "gen-submit-http: no status code from the transport"
+            | Some status when status < 200 || status >= 300 ->
+                Error
+                  (Printf.sprintf "gen-submit-http: status %d, no job" status)
+            | Some _ -> (
+                let body = read_whole_file out in
+                match Yojson.Safe.from_string body with
+                | exception Yojson.Json_error m ->
+                    Error ("gen-submit-http: not JSON: " ^ m)
+                | `Assoc kvs ->
+                    let id =
+                      let a = json_str kvs "job_id" in
+                      if a <> "" then a
+                      else
+                        let b = json_str kvs "request_id" in
+                        if b <> "" then b else json_str kvs "id"
+                    in
+                    if id = "" then
+                      Error "gen-submit-http: no job id in the reply"
+                    else
+                      Ok
+                        {
+                          j with
+                          gj_id = id;
+                          gj_state = "submitted";
+                          gj_log = log_tail_of ~max:2000 body;
+                        }
+                | _ -> Error "gen-submit-http: a reply is a JSON object")))
+
+(* The poll: one GET of the job's status url, answered through gen_poll. *)
+let gen_poll_http ?(run : http_runner = spawn) ?(timeout_s = 60.)
+    ?(api_key = "") ~url (t : take) : (take, string) result =
+  if not (is_http_url url) then Error "gen-poll-http: need an http(s) url"
+  else
+    let hdrs = Filename.temp_file "pp_gen_" ".hdr" in
+    let out = Filename.temp_file "pp_gen_" ".body" in
+    let cleanup () =
+      List.iter
+        (fun p -> try Sys.remove p with Sys_error _ -> ())
+        [ hdrs; out ]
+    in
+    Fun.protect ~finally:cleanup (fun () ->
+        match
+          run
+            (curl_get_argv ~timeout_s ~url ~hdrs ~out
+               ~headers:(gen_auth_headers ~api_key))
+        with
+        | Error e -> Error ("gen-poll-http: " ^ e)
+        | Ok p when p.pr_code <> 0 ->
+            Error
+              (Printf.sprintf "gen-poll-http: curl exit %d: %s" p.pr_code
+                 (String.trim p.pr_err))
+        | Ok p -> (
+            match int_of_string_opt (String.trim p.pr_out) with
+            | None -> Error "gen-poll-http: no status code from the transport"
+            | Some status when status < 200 || status >= 300 ->
+                Error (Printf.sprintf "gen-poll-http: status %d" status)
+            | Some _ -> gen_poll t ~body:(read_whole_file out)))
+
+(* The spend report: the ledger stays the take rows, and the cut bindings
+   (edl rows) say which takes belong to which (project, cut). *)
+let spend_by_project_and_cut ~(rows : edl_entry list) (ts : take list) =
+  let tbl = Hashtbl.create 8 in
+  List.iter
+    (fun e ->
+      match List.find_opt (fun t -> take_id t = e.edl_take) ts with
+      | None -> ()
+      | Some t ->
+          let key = (e.edl_project, e.edl_cut) in
+          let prev = try Hashtbl.find tbl key with Not_found -> 0 in
+          Hashtbl.replace tbl key (prev + t.take_cost_cents))
+    rows;
+  List.sort
+    (fun (p1, c1, _) (p2, c2, _) -> compare (p1, c1) (p2, c2))
+    (Hashtbl.fold (fun (p, c) v acc -> (p, c, v) :: acc) tbl [])
+
+let spend_on_cut ~(rows : edl_entry list) (ts : take list) ~project ~cut =
+  List.fold_left
+    (fun acc (p, c, v) -> if p = project && c = cut then acc + v else acc)
+    0 (spend_by_project_and_cut ~rows ts)
+
+let spend_on_project ~(rows : edl_entry list) (ts : take list) ~project =
+  List.fold_left
+    (fun acc (p, _, v) -> if p = project then acc + v else acc)
+    0 (spend_by_project_and_cut ~rows ts)
