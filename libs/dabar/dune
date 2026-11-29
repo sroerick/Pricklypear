@@ -6,5 +6,5 @@
 ;; (`dune runtest --root=pp libs/dabar`).
 (rule
  (alias runtest)
- (deps lib.pp test/dune test/dabar_fts_test.ml)
+ (deps lib.pp test/dune test/dabar_fts_test.ml test/dabar_daily_test.ml)
  (action (echo "dabar lib.pp present\n")))
