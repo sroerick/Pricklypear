@@ -263,6 +263,7 @@
      nor the run's probe registry; a hand-built evidence_json patch still
      bypasses it, so substrate enforcement needs a dedicated claim verb with
      those inputs.|) *)
+  (status implemented))
 
  (section identity
   (doc "ONE IDENTITY PER RUNNER, never roerick's. Phase 2: a revocable
