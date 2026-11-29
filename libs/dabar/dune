@@ -1,0 +1,10 @@
+;; libs/dabar -- the dabar study surface (borge/dabar.borg). lib.pp is SEED
+;; SOURCE (Loader seeds libs/<pkg>/lib.pp at boot, so `(load-library "dabar")`
+;; installs the dabar/... bindings); it is not an OCaml module and has no
+;; compilation stanza. The runtest alias here keeps the directory's pin honest
+;; -- the search-fts behaviour is pinned by the alcotest suite in test/
+;; (`dune runtest --root=pp libs/dabar`).
+(rule
+ (alias runtest)
+ (deps lib.pp test/dune test/dabar_fts_test.ml)
+ (action (echo "dabar lib.pp present\n")))
