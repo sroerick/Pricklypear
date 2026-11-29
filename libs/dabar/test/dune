@@ -7,3 +7,13 @@
  (modules dabar_fts_test)
  (libraries alcotest)
  (deps ../lib.pp))
+
+;; libs/dabar daily-scripture pins (borge/dabar.borg, subsection
+;; daily-scripture): the suite reads lib.pp and asserts the deterministic
+;; verse-of-the-day picker, the daily-note delivery (ref node + ntfy Click:)
+;; and the per-day idempotency that the package exports.
+(test
+ (name dabar_daily_test)
+ (modules dabar_daily_test)
+ (libraries alcotest)
+ (deps ../lib.pp))
