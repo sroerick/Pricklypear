@@ -792,9 +792,9 @@
     retry the tick, never assume it won) | error (defensive: the compare
     passed and the write failed, never a win). A conflict reply's holder and
     lease_until are from the caller's own last read and can predate the write
-    that won, so conflict means retry, not "X holds it".
+    that won, so conflict means retry, not \"X holds it\".
     RELEASE ANSWERS claimed=false: the caller is not the holder afterwards, and
-    the body keeps lease_until "0" (expiry 0 = never leased) rather than
+    the body keeps lease_until \"0\" (expiry 0 = never leased) rather than
     removing the key. An assignee set without a lease_until (the pre-amendment
     todo/item/assign) reads as EXPIRED, so a claim may take such a card: the
     lease, not the field alone, is the authority, and a human assignment that
@@ -823,7 +823,7 @@
         "the owner may renew; another holder's heartbeat is refused and does not take the card"
         "an expired lease is claimable by another holder and the reader says it is not live"
         "release is the holder's alone; after it the card is claimable again"
-        "two connections racing one unleased card yield exactly one claimed=true")))
+        "two connections racing one unleased card yield exactly one claimed=true"))
 
   (section autolith-runner
    (doc "The claim/brief local executor is pluggable via PP_FLOW_PI (default
@@ -864,7 +864,7 @@
      emits a JSON object instead. The adapter bridges BOTH: it emits a
      labeled EVIDENCE line carrying the summary when none is present, and a
      `DESTINATION:` line when the summary carries a JSON-shaped
-     `"destination"` and no literal one. Without the destination bridge an
+     `\"destination\"` and no literal one. Without the destination bridge an
      AUTO LOGIC-REVIEW PASS that meant DONE was silently advanced one column
      into HUMAN-REVIEW — resurrecting the very human gate the AUTO lane
      exists to remove (observed live on card 1f010ba9).
