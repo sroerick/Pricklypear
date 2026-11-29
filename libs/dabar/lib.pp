@@ -192,6 +192,244 @@
       (if (null? rows) () (car rows))))
   "Fetch one bible-interlinear row as (id . fields) pair, or () if missing. Matches find-rows shape.")
 
+(define dabar/lower
+  (lambda
+    (s)
+    (guard (lambda (e) (as-str s)) (string-downcase (as-str s))))
+  "Lowercase a string for matching; identity when string-downcase is absent.")
+
+(define dabar/search-stopwords
+  (list
+    "the" "and" "of" "to" "in" "a" "an" "is" "for" "that" "with" "on"
+    "but" "not" "him" "her" "his" "was" "were" "be" "he" "she" "they" "it")
+  "Query tokens dropped before scanning: English function words carry no verse signal.")
+
+(define dabar/stopword?
+  (lambda
+    (t)
+    (if
+      (< (string-length t) 2)
+      #t
+      (list/foldl (lambda (acc w) (if (string-eq w t) #t acc)) #f dabar/search-stopwords)))
+  "True when a token is shorter than 2 chars or is a function word.")
+
+(define dabar/search-terms
+  (lambda
+    (q)
+    (list/filter
+      (lambda (t) (not (dabar/stopword? t)))
+      (list/filter (lambda (t) (not (string-eq t ""))) (string-split (dabar/lower q) " "))))
+  "The content terms of a query: lowercased, stopwords and 1-char tokens dropped.")
+
+(define dabar/count-from
+  (lambda
+    (hay needle i n acc)
+    (if
+      (> (+ i n) (string-length hay))
+      acc
+      (if
+        (string-eq (substring hay i (+ i n)) needle)
+        (dabar/count-from hay needle (+ i n) n (+ acc 1))
+        (dabar/count-from hay needle (+ i 1) n acc)))))
+
+(define dabar/count-occur
+  (lambda
+    (hay needle)
+    (let
+      ((n (string-length (as-str needle))))
+      (if
+        (= n 0)
+        0
+        (dabar/count-from
+          (dabar/lower hay)
+          (dabar/lower needle)
+          0
+          n
+          0))))
+  "Non-overlapping occurrences of NEEDLE in HAY, case-insensitive (the term-frequency count).")
+
+(define dabar/fts-find
+  (lambda
+    (term)
+    (guard
+      (lambda (e) (find-text (quote bible-verse) "text" (as-str term) 100))
+      (find-text-fts (quote bible-verse) "text" (as-str term) 100)))
+  "Candidate rows for one term: the image's FTS prim (find-text-fts) when it is
+exported, else the ILIKE find-text scan. The guard keeps the package honest on
+an image that has not grown the prim yet -- search never dies on a missing
+prim, it just stops being index-backed.")
+
+(define dabar/fts-scan
+  (lambda
+    (terms acc)
+    (if
+      (null? terms)
+      acc
+      (dabar/fts-scan (cdr terms) (append acc (dabar/fts-find (car terms))))))
+  "Union the per-term candidate sets (OR over terms; ranking does the ordering).")
+
+(define dabar/seen?
+  (lambda
+    (id seen)
+    (if
+      (null? seen)
+      #f
+      (if
+        (string-eq (as-str (car seen)) (as-str id))
+        #t
+        (dabar/seen? id (cdr seen))))))
+
+(define dabar/dedupe-loop
+  (lambda
+    (acc seen rows)
+    (if
+      (null? rows)
+      (reverse acc)
+      (if
+        (dabar/seen? (car (car rows)) seen)
+        (dabar/dedupe-loop acc seen (cdr rows))
+        (dabar/dedupe-loop
+          (cons (car rows) acc)
+          (cons (car (car rows)) seen)
+          (cdr rows))))))
+
+(define dabar/score-loop
+  (lambda
+    (text terms i acc)
+    (if
+      (null? terms)
+      acc
+      (let
+        ((n (dabar/count-occur text (car terms))))
+        (dabar/score-loop
+          text
+          (cdr terms)
+          (+ i 1)
+          (+ acc (if (= n 0) 0 (+ n (if (= i 0) 2 0)))))))))
+
+(define dabar/hit-score
+  (lambda
+    (row q terms)
+    (let
+      ((text (dabar/lower (as-str (dict-get (cdr row) "text")))))
+      (+
+        (* 3 (dabar/count-occur text (dabar/lower q)))
+        (dabar/score-loop text terms 0 0))))
+  "Relevance of one row: 3 per whole-phrase occurrence, plus term frequency,
+plus a 2-point bonus when the query's first content term appears.")
+
+(define dabar/rank-loop
+  (lambda
+    (q terms scored rows)
+    (if
+      (null? rows)
+      scored
+      (dabar/rank-loop
+        q
+        terms
+        (cons
+          (cons (dabar/hit-score (car rows) q terms) (car rows))
+          scored)
+        (cdr rows)))))
+
+(define dabar/insert-hit
+  (lambda
+    (h sorted)
+    (if
+      (null? sorted)
+      (list h)
+      (if
+        (> (car h) (car (car sorted)))
+        (cons h sorted)
+        (cons (car sorted) (dabar/insert-hit h (cdr sorted)))))))
+
+(define dabar/sort-hits
+  (lambda
+    (scored)
+    (if
+      (null? scored)
+      ()
+      (dabar/insert-hit (car scored) (dabar/sort-hits (cdr scored)))))
+  "Insertion sort, descending by score (ties keep candidate order).")
+
+(define dabar/rows-of
+  (lambda
+    (scored)
+    (list/map cdr scored)))
+
+(define dabar/take
+  (lambda
+    (n xs)
+    (if
+      (or (= n 0) (null? xs))
+      ()
+      (cons (car xs) (dabar/take (- n 1) (cdr xs))))))
+
+(define dabar/search-rank
+  (lambda
+    (q)
+    (let
+      ((terms (dabar/search-terms q)))
+      (if
+        (null? terms)
+        (bible/search q)
+        (dabar/take
+          40
+          (dabar/rows-of
+            (dabar/sort-hits
+              (dabar/rank-loop
+                q
+                terms
+                ()
+                (dabar/dedupe-loop
+                  ()
+                  ()
+                  (dabar/fts-scan terms ())))))))))
+  "Ranked full-text search over verse text: verses containing any query term,
+ordered best-first by phrase weight + term frequency, capped at 40. A query
+with no content terms falls back to bible/search (the phrase scan).")
+
+(define dabar/search-panel-fts
+  (lambda
+    (q)
+    (let
+      ((hits (dabar/search-rank q)))
+      (html/join
+        (list
+          (html/h1 (string-append "Search: " (as-str q)))
+          (html/p*
+            (html/attr "class" "muted")
+            (string-append
+              (as-str (count hits))
+              " ranked hits over verse text (best match first)"))
+          (html/ul
+            (html/attr "class" "bible-hits dabar-fts")
+            (list/foldl
+              (lambda
+                (acc row)
+                (let
+                  ((f (cdr row)))
+                  (string-append
+                    acc
+                    (html/li
+                      ""
+                      (html/join
+                        (list
+                          (html/a
+                            (string-append
+                              "/dabar?ref="
+                              (as-str (dict-get f "ref")))
+                            (as-str (dict-get f "ref")))
+                          " "
+                          (html/text (dict-get f "text"))))))))
+              ""
+              hits))
+          (bible/search-form q)
+          (html/p*
+            (html/attr "class" "muted")
+            "Berean Standard Bible"))))
+  "FTS results panel: ranked bible-verse hits, each linking into the study view.")
+
 (define dabar/page
   (lambda
     ()
@@ -277,7 +515,8 @@
     ()
     (let
       ((ref (request-param "ref"))
-        (verse (request-param "verse")))
+        (verse (request-param "verse"))
+        (q (request-param "q")))
       (let
         ((has-ref
             (if (null? ref) #f (not (string-eq (as-str ref) ""))))
@@ -295,7 +534,13 @@
               (request-param "book")
               (request-param "chapter")
               verse)
-            (bible/chapter-reader)))))))
+            (if
+              (null? q)
+              (bible/chapter-reader)
+              (if
+                (string-eq (as-str q) "")
+                (bible/chapter-reader)
+                (dabar/search-panel-fts q)))))))))
 
 (define dabar/starts-with?
   (lambda

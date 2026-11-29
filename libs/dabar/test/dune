@@ -1,0 +1,9 @@
+;; libs/dabar FTS pins (borge/dabar.borg, subsection search-fts): the suite
+;; reads lib.pp (seed source, the film_ingest_test precedent) and asserts
+;; ranked full-text search over verse text -- term extraction, scoring, the
+;; ordered cap, and the panel/route wiring.
+(test
+ (name dabar_fts_test)
+ (modules dabar_fts_test)
+ (libraries alcotest)
+ (deps ../lib.pp))
