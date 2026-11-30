@@ -326,9 +326,9 @@
               (structed/id parent))))
           (if
             (not grand)
-            (let
-              ((target (structed/find get-kids tree id)))
-              (list target id))
+            ; no grandparent: the node is top-level already, raise is a no-op
+            ; (must NOT return the node itself as the tree).
+            (list tree id)
             (let
               ((sibs (get-kids grand)))
               (let

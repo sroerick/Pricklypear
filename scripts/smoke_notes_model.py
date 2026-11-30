@@ -245,6 +245,23 @@ def main() -> None:
     )
     assert_true(len(raised.strip('"')) > 0, f"raise lifts node to grandparent ({raised})")
 
+    # raise on a top-level node (parent = root, no grandparent) must be a
+    # no-op: it must never return the node itself as the whole tree.
+    raised_root = ev(
+        f'(outline/id (notes/outline/apply-op "x" __ol_fx "raise" "a"))'
+    )
+    assert_true(
+        raised_root.strip('"') == "root",
+        f"raise on a top-level node keeps the doc root ({raised_root})",
+    )
+    raised_kids = ev(
+        f'(count (outline/kids (notes/outline/apply-op "x" __ol_fx "raise" "a")))'
+    )
+    assert_true(
+        raised_kids.strip('"') == "2",
+        f"raise on a top-level node keeps its siblings ({raised_kids})",
+    )
+
     transposed = ev(
         f'(outline/id (car (outline/kids '
         f'(notes/outline/apply-op "x" __ol_fx "transpose" "a"))))'
