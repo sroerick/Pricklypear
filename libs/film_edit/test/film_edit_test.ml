@@ -263,6 +263,41 @@ let test_library () =
   Alcotest.(check (list string)) "shot-cast-clear drops the bindings" []
     (which_shots_use_asset lib "mara")
 
+(* 6b. project-scoped vs studio-wide: a project row wins the slug clash only
+   when the caller names the project; default lookup is project then studio. *)
+let test_library_scope () =
+  let lib =
+    asset_upsert empty_library ~project:"" ~slug:"mara" ~kind:"character"
+      ~appearance:"studio mara" ()
+  in
+  let lib =
+    asset_upsert lib ~project:"short-01" ~slug:"mara" ~kind:"character"
+      ~appearance:"project mara" ()
+  in
+  let lib = shot_cast lib ~shot:"mara-at-window" ~asset:"mara" ~role:"hero" () in
+  Alcotest.(check string) "asset-get project row first" "project mara"
+    (match asset_get ~project:"short-01" lib "mara" with
+    | Some a -> a.asset_appearance
+    | None -> "");
+  Alcotest.(check string) "asset-get without a project reads the studio pack"
+    "studio mara"
+    (match asset_get lib "mara" with Some a -> a.asset_appearance | None -> "");
+  let scoped =
+    expand ~project:"short-01" ~prompt:"p" ~model:"wan-2.1" lib
+      "mara-at-window"
+  in
+  Alcotest.(check bool) "a named project locks its own appearance" true
+    (contains scoped.exp_json "project mara");
+  Alcotest.(check bool) "the studio appearance is not in the scoped bundle"
+    false
+    (contains scoped.exp_json "studio mara");
+  (* resolve_asset: an unnamed project still resolves the slug (branch order),
+     and an unknown slug resolves to nothing. *)
+  Alcotest.(check bool) "default resolve still finds a row for the slug" true
+    (resolve_asset lib "mara" <> None);
+  Alcotest.(check bool) "an unknown slug resolves to nothing" true
+    (resolve_asset ~project:"short-01" lib "nobody" = None)
+
 (* 7. promote-take mints an asset from a landed take's media_hash. *)
 let test_promote () =
   let t =
@@ -933,6 +968,8 @@ let () =
         [
           Alcotest.test_case "asset rows + bindings + expand" `Quick
             test_library;
+          Alcotest.test_case "project vs studio-wide asset lookup" `Quick
+            test_library_scope;
           Alcotest.test_case "promote-take mints an asset" `Quick test_promote;
         ] );
       ("sound", [ Alcotest.test_case "lines, cues, exports, mix job" `Quick test_sound ]);
