@@ -100,7 +100,10 @@ let test_idempotency () =
   has "last-odds-ts";
   has "last-flow-ts";
   has "bucket";
-  has "wallet-flow"
+  has "wallet-flow";
+  (* the flow tick filters against the stored watermark and advances it *)
+  has "(<= ts since)";
+  has "(define upsets/flow-max-ts"
 
 (* ---- 6. pure reduction rules ---- *)
 
@@ -143,6 +146,16 @@ let test_watermark () =
   Alcotest.(check bool) "new point written" true (writes_between ~last_ts:100 200);
   Alcotest.(check bool) "same point skipped" false (writes_between ~last_ts:200 200);
   Alcotest.(check bool) "old point skipped" false (writes_between ~last_ts:200 199)
+
+(* flow watermark: a print at or before the stored last-flow-ts is dropped, so
+   an immediate re-run of (upsets/poll-flow) writes no wallet-flow row and the
+   job report stays {flows:0}. *)
+let flow_takes ~last_flow_ts ts = ts > last_flow_ts
+
+let test_flow_watermark () =
+  Alcotest.(check bool) "new print folded" true (flow_takes ~last_flow_ts:100 101);
+  Alcotest.(check bool) "same second skipped" false (flow_takes ~last_flow_ts:101 101);
+  Alcotest.(check bool) "old print skipped" false (flow_takes ~last_flow_ts:101 100)
 
 (* ---- 10. control surface (spec.pp.borge.upsets#upsets/control-surface) ----
    The five faces + the paper ledger live in ../lib.pp as Nopales package
@@ -247,6 +260,7 @@ let () =
       ("bucket", [ Alcotest.test_case "hourly flow bucket" `Quick test_bucket ]);
       ("trades", [ Alcotest.test_case "buy + min-usd filter" `Quick test_trade_filter ]);
       ("odds", [ Alcotest.test_case "last-odds-ts watermark" `Quick test_watermark ]);
+      ("flow-watermark", [ Alcotest.test_case "last-flow-ts watermark" `Quick test_flow_watermark ]);
       ("control-surface", [ Alcotest.test_case "five private faces" `Quick test_control_surface ]);
       ("board", [ Alcotest.test_case "ranked + evidence + htmx" `Quick test_board ]);
       ("drill", [ Alcotest.test_case "sparkline + flow + cooc" `Quick test_drill ]);
