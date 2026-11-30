@@ -216,6 +216,41 @@ def main() -> None:
         ).strip('"'))
         assert_true(kids_a >= 1, f"archive must not remove kid (kids={kids_a})")
 
+    # structure ops: structed/* over outline accessors via apply-op
+    ev(
+        f'(define __ol_fx (outline/node* "root" "R" "" "" '
+        f'(list (outline/node* "a" "A" "" "" (list (outline/node "a1" "A1"))) '
+        f'(outline/node "b" "B"))))'
+    )
+    slurped = ev(
+        f'(count (outline/kids (outline/find '
+        f'(car (structed/slurp-forward outline/kids outline/set-kids __ol_fx "a")) "a")))'
+    )
+    assert_true(slurped.strip('"') == "2", f"slurp-forward absorbs next sibling ({slurped})")
+
+    slit = ev(
+        f'(count (outline/kids (notes/outline/apply-op "x" __ol_fx "splice" "a")))'
+    )
+    assert_true(slit.strip('"') == "2", f"splice lifts kids into the slot ({slit})")
+
+    wrapped = ev(
+        f'(outline/title (structed/find-parent outline/kids '
+        f'(notes/outline/apply-op "x" __ol_fx "wrap" "a") "a"))'
+    )
+    assert_true(wrapped.strip('"') == "Group", f"wrap parents node in Group ({wrapped})")
+
+    raised = ev(
+        f'(outline/id (car (outline/kids '
+        f'(notes/outline/apply-op "x" __ol_fx "raise" "a1"))))'
+    )
+    assert_true(len(raised.strip('"')) > 0, f"raise lifts node to grandparent ({raised})")
+
+    transposed = ev(
+        f'(outline/id (car (outline/kids '
+        f'(notes/outline/apply-op "x" __ol_fx "transpose" "a"))))'
+    )
+    assert_true(transposed.strip('"') == "b", f"transpose swaps with next sibling ({transposed})")
+
     print("SMOKE_NOTES_MODEL OK")
 
 

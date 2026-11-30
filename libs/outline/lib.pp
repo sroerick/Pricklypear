@@ -783,7 +783,36 @@
   (lambda (root) "Serialise a tree to a JSON string." (json-emit root)))
 
 (define outline/extra-actions
-  (lambda (slug nid) "Render the extra refile actions for a node." (notes/refile/extract-form slug nid)))
+  (lambda
+    (slug nid)
+    "Render the extra structure (structed/*) and refile actions for a node."
+    (html/join
+      (list
+        (outline/action-btn
+          slug
+          nid
+          "slurp-forward"
+          "slurp"
+          "ol-btn"
+          #f)
+        (outline/action-btn
+          slug
+          nid
+          "barf-forward"
+          "barf"
+          "ol-btn"
+          #f)
+        (outline/action-btn slug nid "splice" "splice" "ol-btn" #f)
+        (outline/action-btn slug nid "raise" "raise" "ol-btn" #f)
+        (outline/action-btn slug nid "wrap" "wrap" "ol-btn" #f)
+        (outline/action-btn
+          slug
+          nid
+          "transpose"
+          "swap"
+          "ol-btn"
+          #f)
+        (notes/refile/extract-form slug nid)))))
 
 (define outline/find
   (lambda

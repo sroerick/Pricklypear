@@ -3182,8 +3182,65 @@
               outline/set-kids
               tree
               nid))))
+      ((string-eq op "slurp-backward")
+        (if
+          (string-eq (as-str nid) "root")
+          tree
+          (car
+            (structed/slurp-backward
+              outline/kids
+              outline/set-kids
+              tree
+              nid))))
+      ((string-eq op "barf-backward")
+        (if
+          (string-eq (as-str nid) "root")
+          tree
+          (car
+            (structed/barf-backward
+              outline/kids
+              outline/set-kids
+              tree
+              nid))))
+      ((string-eq op "splice")
+        (if
+          (string-eq (as-str nid) "root")
+          tree
+          (car
+            (structed/splice outline/kids outline/set-kids tree nid))))
+      ((string-eq op "raise")
+        (if
+          (string-eq (as-str nid) "root")
+          tree
+          (car
+            (structed/raise outline/kids outline/set-kids tree nid))))
+      ((string-eq op "transpose")
+        (if
+          (string-eq (as-str nid) "root")
+          tree
+          (car
+            (structed/transpose
+              outline/kids
+              outline/set-kids
+              tree
+              nid))))
+      ((string-eq op "wrap")
+        (if
+          (string-eq (as-str nid) "root")
+          tree
+          (car
+            (structed/wrap
+              outline/kids
+              outline/set-kids
+              notes/outline/wrap-node
+              tree
+              nid
+              (list)))))
       (else tree)))
-  "Apply a single op to an outline node, returning the new tree.")
+  "Apply a single op to an outline node, returning the new tree.
+   Structure ops (slurp/barf/splice/raise/transpose/wrap) ride
+   structed/* over outline/kids + outline/set-kids; root is never
+   restructured, so it stays the tree's fixed spine.")
 
 (define notes/outline/apply-op-sel
   (lambda
@@ -3462,6 +3519,39 @@
           (structed/id parent)))))
   "Pick the id to select after a deletion within a sibling list.")
 
+(define notes/outline/wrap-node
+  (lambda
+    (target)
+    (outline/node*
+      (gensym "w")
+      "Group"
+      ""
+      ""
+      (list target)))
+  "make-wrap-node for structed/wrap over an outline node: a Group node holding target as its only kid.")
+
+(define notes/outline/sel-after-wrap
+  (lambda
+    (new-tree nid)
+    (let
+      ((parent (structed/find-parent outline/kids new-tree nid)))
+      (if
+        (null? parent) nid (structed/id parent))))
+  "Selected id after wrapping a node (the new wrap node).")
+
+(define notes/outline/sel-after-splice
+  (lambda
+    (old-tree nid)
+    (let
+      ((node (outline/find old-tree nid)))
+      (if
+        (null? node)
+        nid
+        (let
+          ((ks (outline/kids node)))
+          (if (null? ks) nid (structed/id (car ks)))))))
+  "Selected id after splicing a node (its first former child).")
+
 (define notes/outline/sel-for
   (lambda
     (op nid new-tree old-tree)
@@ -3475,6 +3565,16 @@
         (notes/outline/sel-after-add-child new-tree nid))
       ((string-eq op "add-sibling")
         (notes/outline/sel-after-add-sibling new-tree nid))
+      ((string-eq op "splice")
+        (if
+          (string-eq (as-str nid) "root")
+          nid
+          (notes/outline/sel-after-splice old-tree nid)))
+      ((string-eq op "wrap")
+        (if
+          (string-eq (as-str nid) "root")
+          nid
+          (notes/outline/sel-after-wrap new-tree nid)))
       (else nid)))
   "Selected id after an op, given the old and new trees.")
 
