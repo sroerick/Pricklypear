@@ -1672,8 +1672,8 @@ let routes : route list =
        cross-garden pages are read-only in phase one. *)
     rt "notes-cross" [ `GET ] (Prefix_nonempty "/notes/")
       (fun env ->
-        match String.split_on_char '/' (prefix_rest "/notes/" env.path) with
-        | [ user; slug ] when user <> "" && slug <> "" ->
+        match Http_core.notes_cross_segments (prefix_rest "/notes/" env.path) with
+        | Some (user, slug) ->
             launch env (fun session ->
                 let request : Session.request =
                   { method_ = `GET

@@ -157,6 +157,34 @@ let test_route_probes () =
           Alcotest.fail (Printf.sprintf "%s: no route for %s" label path))
     probes
 
+(* ---- notes cross-garden read (note-vis-p1) ----
+
+   /notes/<user>/<slug> is a framework route, NOT a user-route table entry,
+   so the request gate must classify it as `Hard_public: the page renders
+   anonymous visitors the public rows and a plain not-found otherwise, with
+   the vis floor in tree/find-by doing the real gating. A regression here
+   (route added to the table, or the classification dropped) makes the
+   cross-garden read login-only or private-only without any other test
+   noticing. *)
+
+
+(* The router shape rule the handler relies on: exactly two non-empty
+   segments, so /notes/<user>, /notes/<user>/ and deeper 400. *)
+let test_notes_cross_segments () =
+  let got rest =
+    match Http_core.notes_cross_segments rest with
+    | Some (user, slug) -> Some (user ^ "/" ^ slug)
+    | None -> None
+  in
+  Alcotest.check (Alcotest.option string_t) "two segments accepted"
+    (Some "alice/plan") (got "alice/plan");
+  Alcotest.check (Alcotest.option string_t) "/notes/<user> rejects" None
+    (got "alice");
+  Alcotest.check (Alcotest.option string_t) "trailing slash rejects" None
+    (got "alice/");
+  Alcotest.check (Alcotest.option string_t) "deeper shapes reject" None
+    (got "alice/plan/extra")
+
 let test_table_shape () =
   let names = List.map (fun (r : Http.route) -> r.Http.name) Http.routes in
   let rec dups = function
@@ -182,11 +210,58 @@ let test_table_shape () =
     true
     (List.sort compare second_last.Http.meths = [ `GET; `POST ])
 
+(* notes-cross read (note-vis-p1): /notes/<user>/<slug> is a framework
+   route outside the user-routes table, so the gate must classify it
+   Hard_public — anonymous visitors reach the handler and the vis floor in
+   tree/find-by decides what renders. Shallower (/notes/<user>, /notes/)
+   and deeper shapes are bad and 400 rather than guessing at a slug. *)
+let test_notes_cross_classification () =
+  let routes : (string, string * string) Hashtbl.t = Hashtbl.create 1 in
+  let classify path = Http_core.classify_path_with_routes routes path in
+  Alcotest.check
+    (Alcotest.of_pp (fun fmt c ->
+         Format.fprintf fmt "%s"
+           (match c with
+           | `Hard_public -> "Hard_public"
+           | `Hard_private -> "Hard_private"
+           | `User (h, v) -> Printf.sprintf "User (%s,%s)" h v
+           | `Unknown -> "Unknown")))
+    "cross-garden read is anonymous-reachable" `Hard_public
+    (classify "/notes/marin/inbox");
+  (* the route shape rule and the gate agree on what is a bad shape *)
+  Alcotest.check (Alcotest.option (Alcotest.pair string_t string_t))
+    "two segments decode" (Some ("marin", "inbox"))
+    (Http_core.notes_cross_segments "marin/inbox");
+  List.iter
+    (fun (label, rest) ->
+      Alcotest.check (Alcotest.option (Alcotest.pair string_t string_t)) label
+        None (Http_core.notes_cross_segments rest);
+      match Http.find_route `GET ("/notes/" ^ rest) with
+      | Some r ->
+          Alcotest.check string_t (label ^ " still matches a route")
+            "notes-cross" r.Http.name
+      | None -> Alcotest.fail (label ^ ": no route"))
+    [ ("one segment is a bad shape", "marin");
+      ("empty user is a bad shape", "/inbox");
+      ("three segments are a bad shape", "marin/inbox/extra") ];
+  (* /notes itself never enters the cross route: the index stays the user
+     route's own page (exact match, POST unchanged). *)
+  (match Http.find_route `GET "/notes" with
+  | Some r -> Alcotest.check string_t "/notes is not notes-cross" "user-route" r.Http.name
+  | None -> Alcotest.fail "/notes: no route");
+  match Http.find_route `POST "/notes" with
+  | Some r -> Alcotest.check string_t "/notes POST is the user route" "user-route" r.Http.name
+  | None -> Alcotest.fail "/notes POST: no route"
+
 let () =
   let open Alcotest in
   run "http_router"
     [ ("cap", [ test_case "one request-body cap table" `Quick test_cap_matrix ]);
-      ("router",
+      ( "router",
         [ test_case "probe matrix" `Quick test_route_probes;
-          test_case "table shape" `Quick test_table_shape ])
+          test_case "notes cross-garden shape rule" `Quick
+            test_notes_cross_segments;
+          test_case "notes cross-garden classification" `Quick
+            test_notes_cross_classification;
+          test_case "table shape" `Quick test_table_shape ] )
     ]
