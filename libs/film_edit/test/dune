@@ -1,5 +1,15 @@
 ;; alcotest receipt for the model leaf: the gate parses the standard
 ;; "Test Successful in <t>. N tests run." line.
+;; film_edit UI pins (borge/film-edit.borg, subsection ui): film_edit_ui_test
+;; reads ../lib.pp (the seed source, not an OCaml module -- the
+;; libs/film/film_ui_test precedent) and pins the four /studio routes and
+;; the studio panels they render.
+(test
+ (name film_edit_ui_test)
+ (modules film_edit_ui_test)
+ (libraries alcotest)
+ (deps ../lib.pp))
+
 (test
  (name film_edit_test)
  (modules film_edit_test)
