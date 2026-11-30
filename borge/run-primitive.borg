@@ -112,7 +112,14 @@
 
    Transitions are owner-confined like jobs (jobs.borg:107-108): only the
    holding supervisor writes state; everyone else reads.")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "the queued -> claimed CAS rejects a second claim on a row that is already claimed or no longer queued")
+   (test "no run row ever contains a transcript or a credential"))
+ )
 
  (section lifecycle
   (doc "RUN: queued -> claimed (supervisor takes the lease) -> running
@@ -134,7 +141,13 @@
        = one process; workstreams.borg:330-333).
      - A one-way door (prod flips, DNS, deletes) is never a runnable step:
        the run stages it, the run parks, the human gate is a real column.")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "a run row created queued, claimed, stepped, and parked survives a supervisor restart and is TAKEN OVER, not restarted"))
+ )
 
  (section resume-semantics
   (doc "THE FAILURE PATHS - gregor's review leads here; each names the
@@ -180,7 +193,14 @@
       step-level rule (pp-flow-autolith.sh:130-152): transient provider
       statuses (402/408/409/425/429/5xx) and crash-with-no-result retry;
       deterministic classes fail ONCE.")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "a step killed at its wall budget leaves failed + evidence_ref and re-dispatches the SAME step")
+   (test "a deterministic-failure step attempts exactly once while a transient one takes max_attempts with jobs-shape backoff"))
+ )
 
  (section supervisor-tick
   (doc "WHAT THE SUPERVISOR DOES EACH TICK (the glochid app contract;
@@ -209,7 +229,13 @@
    supervisor; the adapter (model pinning, envelope, retries, evidence
    archive) stays the sidecar's body until the native runner replaces it
    (phase 3).")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "a booting supervisor heartbeats its own lease, reaps expired run claims, and continues from the step pointer"))
+ )
 
  (section budget-accounting
   (doc "Budgets live on the run row (max_total_tokens, max_provider_requests,
@@ -224,7 +250,13 @@
    has NO token kinds and is unbuilt; if P1 lands, run-scoped kinds become
    a rollup target, not the enforcement source (D4 Q4). Enforcement is the
    supervisor's pre-dispatch check - no executor self-polices.")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "budget exhaustion parks the run with a card comment and no further dispatch"))
+ )
 
  (section evidence
   (doc "Evidence entries on the run row carry a CLAIM KIND (observed |
@@ -263,7 +295,13 @@
      nor the run's probe registry; a hand-built evidence_json patch still
      bypasses it, so substrate enforcement needs a dedicated claim verb with
      those inputs.|) *)
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "glochid_test.ml run-primitive-claims/evidence and evidence-kind-derived pass"))
+ )
 
  (section identity
   (doc "ONE IDENTITY PER RUNNER, never roerick's. Phase 2: a revocable
