@@ -4,6 +4,15 @@
  (convention ocaml-dune)
  (section session-freshness
   (doc "The spec text, preserved unchanged from the pre-migration specs/session-freshness.md.")
+  (status planned)
+  (execution
+   (scope pp1)
+   (kind code))
+  (verify
+   (test "an agent binds a route in a session and a new session for the same user resolves it")
+   (test "after deploy and restart, previously-bound routes still resolve with no re-bind step")
+   (test "a name with a stale store row re-binds its current source at session create")
+   (test "the route prim still writes attributed rows and approve-class prims stay roerick-only"))
   (details
    (doc (|# Ticket: session freshness — durable route binds + env rehydration
 
