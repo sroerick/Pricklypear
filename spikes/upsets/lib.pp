@@ -202,7 +202,7 @@
   "Upsert one gamma market dict; returns ok | skip. Re-running the same page writes no duplicate pm-market row.")
 
 (define upsets/poll
-  (lambda () (upsets/poll-page 0 0))
+  (lambda () (with-step "gamma" (lambda () (upsets/poll-page 0 0))))
   "Discovery tick: gamma open markets (poll-pages x 100 by 24h volume) -> upsert pm-market rows; marks the watched set. Idempotent. Returns {markets}.")
 
 (define upsets/poll-page
@@ -281,7 +281,7 @@
   "Write pm-odds rows for points with ts > last-ts (capped by budget); the last-odds-ts watermark is what makes a re-run write nothing.")
 
 (define upsets/poll-odds
-  (lambda () (upsets/odds-loop (upsets/watched-rows) 0))
+  (lambda () (with-step "odds" (lambda () (upsets/odds-loop (upsets/watched-rows) 0))))
   "Odds tick: hourly YES prices for watched markets (capped per market). Idempotent via the last-odds-ts watermark.")
 
 (define upsets/odds-loop
@@ -477,7 +477,7 @@
           0)))))
 
 (define upsets/poll-flow
-  (lambda () (upsets/flow-loop (upsets/watched-rows) 0 0))
+  (lambda () (with-step "flow" (lambda () (upsets/flow-loop (upsets/watched-rows) 0 0))))
   "Flow tick: data-api trade prints for the first flow-max watched markets -> hourly wallet-flow rows. Idempotent via (market,wallet,side,bucket) upsert.")
 
 (define upsets/flow-loop
