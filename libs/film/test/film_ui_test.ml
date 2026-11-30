@@ -142,6 +142,16 @@ let () =
   check "diagram is fed the report's positional pairs"
     (has "(film/ui/diagram rows (dict-get report \"pairs\"))" detail);
 
+  (* ---- U1b: the route's vault scope and the sibling-cut navigation ---- *)
+  check "/film is declared private"
+    (has "(route \"/film\" \"film/page\" \"private\")" src);
+  check "sibling cuts link with ?cut=" (has "?cut=" src);
+
+  (* ---- U4b: the arcs land on the ord x the nodes print ---- *)
+  check "arcs land on the nodes' ord x"
+    (has "(+ 60 (* (- l 1) 60))" arcs
+     && has "(+ 60 (* (- ord 1) 60))" src);
+
   (* ---- U5: the pages are pure renderers ---- *)
   check "index creates no rows" (not (has "(create " index));
   check "detail creates no rows" (not (has "(create " detail));
