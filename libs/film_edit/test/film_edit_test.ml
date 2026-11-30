@@ -694,6 +694,23 @@ let test_kernel () =
       Alcotest.(check bool) "a non-2xx response lands nothing" false
         (Sys.file_exists target)
   | Ok _ -> Alcotest.fail "http-download accepted a 404");
+  (* the staging file sits beside the target so the landing rename never
+     crosses a filesystem; a missing target directory is a value, not an
+     exception escaping the prim. *)
+  let missing_dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "pp_no_such_dir_%d" (Unix.getpid ()))
+  in
+  Alcotest.(check bool) "http-download reports a missing target directory" true
+    (match
+       http_download ~run:(fake_curl ~status:200 ~body:"x" ~headers:ok_headers)
+         ~url:"https://example.test/clip.mp4"
+         ~path:(Filename.concat missing_dir "clip.mp4") ()
+     with
+    | Error _ -> true
+    | Ok _ -> false);
+  Alcotest.(check bool) "a missing target directory landed nothing" false
+    (Sys.file_exists missing_dir);
   (match spawn [ "/bin/echo"; "hi" ] with
   | Ok p ->
       Alcotest.(check int) "spawn reports the exit code" 0 p.pr_code;

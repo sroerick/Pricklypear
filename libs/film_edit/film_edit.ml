@@ -1717,8 +1717,22 @@ let http_download ?(run : http_runner = spawn) ?(timeout_s = 300.) ~url ~path
   if not (is_http_url url) then Error "http-download: need an http(s) url"
   else if path = "" then Error "http-download: empty path"
   else
+    (* The staging file sits BESIDE the target, not in TMPDIR: the landing
+       step is a rename, and a rename across devices is EXDEV, so a media
+       root on another filesystem must stage on its own. A target directory
+       that does not exist is a caller error (a value), never an exception
+       escaping the prim. *)
+    let staged =
+      try
+        Ok
+          (Filename.temp_file ~temp_dir:(Filename.dirname path) ".pp_dl_"
+             ".part")
+      with Sys_error e -> Error ("http-download: " ^ e)
+    in
+    match staged with
+    | Error _ as err -> err
+    | Ok staged ->
     let hdrs = Filename.temp_file "pp_dl_" ".hdr" in
-    let staged = Filename.temp_file "pp_dl_" ".part" in
     let cleanup () =
       (try Sys.remove hdrs with Sys_error _ -> ());
       try Sys.remove staged with Sys_error _ -> ()
