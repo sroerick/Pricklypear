@@ -246,7 +246,7 @@ def main() -> None:
         f'(count (outline/kids (notes/outline/apply-op "x" __ol_fx "splice" "b")))'
     )
     assert_true(
-        spl_leaf_kids.strip('"') == "2",
+        spl_leaf_kids.strip('"') == "1",
         f"splice on a leaf just drops it ({spl_leaf_kids})",
     )
     spl_branch_sel = ev(

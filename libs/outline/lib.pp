@@ -112,7 +112,7 @@
                   "dn"
                   "ol-btn"
                   show-archived)
-                (outline/extra-actions slug nid)
+                (outline/extra-actions slug nid show-archived)
                 (html/tag
                   "button"
                   (html/attrs
@@ -784,7 +784,7 @@
 
 (define outline/extra-actions
   (lambda
-    (slug nid)
+    (slug nid show-archived)
     "Render the extra structure (structed/*) and refile actions for a node."
     (html/join
       (list
@@ -794,24 +794,24 @@
           "slurp-forward"
           "slurp"
           "ol-btn"
-          #f)
+          show-archived)
         (outline/action-btn
           slug
           nid
           "barf-forward"
           "barf"
           "ol-btn"
-          #f)
-        (outline/action-btn slug nid "splice" "splice" "ol-btn" #f)
-        (outline/action-btn slug nid "raise" "raise" "ol-btn" #f)
-        (outline/action-btn slug nid "wrap" "wrap" "ol-btn" #f)
+          show-archived)
+        (outline/action-btn slug nid "splice" "splice" "ol-btn" show-archived)
+        (outline/action-btn slug nid "raise" "raise" "ol-btn" show-archived)
+        (outline/action-btn slug nid "wrap" "wrap" "ol-btn" show-archived)
         (outline/action-btn
           slug
           nid
           "transpose"
           "swap"
           "ol-btn"
-          #f)
+          show-archived)
         (notes/refile/extract-form slug nid)))))
 
 (define outline/find
