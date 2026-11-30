@@ -614,6 +614,15 @@ let is_system_hard_private (path : string) : bool =
     prefixes
   || path = "/"
 
+(** notes-cross shape rule (note-vis-p1): /notes/<user>/<slug> — exactly
+    two non-empty segments after the /notes/ prefix. Anything shallower
+    (/notes/<user>, /notes/) or deeper is a bad shape and 400s, so the
+    read-only route never guesses at a slug. *)
+let notes_cross_segments (rest : string) : (string * string) option =
+  match String.split_on_char '/' rest with
+  | [ user; slug ] when user <> "" && slug <> "" -> Some (user, slug)
+  | _ -> None
+
 type path_class =
   [ `Hard_public | `Hard_private | `User of string * string | `Unknown ]
 
