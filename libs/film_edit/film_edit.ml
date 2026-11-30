@@ -348,10 +348,14 @@ let asset_get ?(project = "") lib slug =
       if project = "" then None
       else List.find_opt (same_asset "" slug) lib.lib_assets
 
+(* A named project lists its own rows plus the studio-wide ("") pack, in the
+   same order the default lookup consults them (project then studio). *)
 let assets ?project ?kind lib =
   List.filter
     (fun a ->
-      (match project with None -> true | Some p -> a.asset_project = p)
+      (match project with
+      | None -> true
+      | Some p -> a.asset_project = p || a.asset_project = "")
       && match kind with None -> true | Some k -> a.asset_kind = k)
     lib.lib_assets
 
@@ -437,20 +441,38 @@ let source_assets_of lib shot =
   in
   List.sort_uniq compare (List.filter (fun s -> s <> "") ids)
 
-let resolve_asset lib slug = List.find_opt (fun a -> a.asset_slug = slug) lib.lib_assets
+(* Resolve a binding's asset id to a row. A caller that names its project gets
+   that project's row FIRST and the studio-wide ("") pack second, so a
+   project-scoped asset wins a slug clash only when the caller passes project
+   explicitly — the library's default lookup rule (project then studio). *)
+let resolve_asset ?(project = "") lib slug =
+  let scoped =
+    if project = "" then None
+    else List.find_opt (same_asset project slug) lib.lib_assets
+  in
+  match scoped with
+  | Some a -> Some a
+  | None -> (
+      (* default lookup: project (above) then the studio-wide pack, and only
+         then any row that happens to carry the slug *)
+      match List.find_opt (same_asset "" slug) lib.lib_assets with
+      | Some a -> Some a
+      | None -> List.find_opt (fun a -> a.asset_slug = slug) lib.lib_assets)
 
 (* a wardrobe row is an override fragment on the character's appearance,
    never a restatement of it in shot.prompt *)
-let cast_appearance lib (r : shot_cast) =
+let cast_appearance ?(project = "") lib (r : shot_cast) =
   let part id =
-    match resolve_asset lib id with Some a -> a.asset_appearance | None -> ""
+    match resolve_asset ~project lib id with
+    | Some a -> a.asset_appearance
+    | None -> ""
   in
   match (part r.sc_asset, part r.sc_wardrobe) with
   | "", w -> w
   | a, "" -> a
   | a, w -> a ^ ", " ^ w
 
-let expand ?(prompt = "") ?(model = "") lib shot =
+let expand ?(project = "") ?(prompt = "") ?(model = "") lib shot =
   let cast_rows =
     List.sort (fun a b -> compare a.sc_asset b.sc_asset)
       (List.filter (fun r -> r.sc_shot = shot) lib.lib_cast)
@@ -458,16 +480,19 @@ let expand ?(prompt = "") ?(model = "") lib shot =
   let cast =
     List.filter_map
       (fun r ->
-        match resolve_asset lib r.sc_asset with
+        match resolve_asset ~project lib r.sc_asset with
         | None -> None
         | Some a ->
-            Some ({ a with asset_appearance = cast_appearance lib r }, r.sc_role))
+            Some
+              ( { a with asset_appearance = cast_appearance ~project lib r },
+                r.sc_role ))
       cast_rows
   in
   let refs =
     List.filter_map
       (fun r ->
-        if r.sr_shot = shot then resolve_asset lib r.sr_asset else None)
+        if r.sr_shot = shot then resolve_asset ~project lib r.sr_asset
+        else None)
       lib.lib_refs
   in
   let voice_ref =
@@ -1842,7 +1867,7 @@ let gen_submit ~(pr : project) ?(spent_cents = 0) ?(rows = backends)
         else
           (* the same expansion as edit/expand; the snapshot and the source
              asset ids settle on the row before the job leaves *)
-          let e = expand ~prompt ~model lib shot in
+          let e = expand ~project:pr.pr_slug ~prompt ~model lib shot in
           let t =
             {
               take_shot = shot;
