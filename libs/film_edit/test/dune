@@ -8,7 +8,7 @@
  (name film_edit_ui_test)
  (modules film_edit_ui_test)
  (libraries alcotest)
- (deps ../lib.pp))
+ (deps ../lib.pp ../film_edit.ml ../../edit/lib.pp))
 
 (test
  (name film_edit_test)

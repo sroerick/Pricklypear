@@ -75,6 +75,28 @@ let body_until src needle stop =
   in
   String.sub rest 0 (go 1)
 
+(* The double-quoted literals of one slice: an agent contract line names a
+   call as a quoted string, so this is what "every name is defined" walks. *)
+let quoted_tokens s =
+  let n = String.length s in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else if s.[i] <> '"' then go (i + 1) acc
+    else
+      let j =
+        let rec find k = if k >= n then n else if s.[k] = '"' then k else find (k + 1) in
+        find (i + 1)
+      in
+      go (j + 1) (String.sub s (i + 1) (j - i - 1) :: acc)
+  in
+  go 0 []
+
+(* A name the contract prints is a call somebody defined: an edit/… writer
+   in libs/edit/lib.pp, or a pure rule of the model leaf in film_edit.ml. *)
+let model_names = [ "gen_submit"; "gen_submit_http"; "gen_poll"; "gen_land"; "render" ]
+
+let is_model_name t = List.mem t model_names
+
 let load () =
   let path =
     if Sys.file_exists "lib.pp" then "lib.pp"
@@ -172,6 +194,55 @@ let () =
   check "index creates no rows" (not (has "(create " index));
   check "project page creates no rows" (not (has "(create " project_page));
   check "shot page creates no rows" (not (has "(create " shot_page));
+
+  (* ---- U7: agent-access — pp_eval edit/… is the API ---- *)
+
+  (* The agent-access section sits between the export page and the routes,
+     so the slice runs from its first definition to the route table. *)
+  let agent = body_until src "(define agent/loops" "(route \"/studio\"" in
+  check "export agent/loops" (has "agent/loops" exports);
+  check "export agent/entries" (has "agent/entries" exports);
+  check "export agent/loop-doc" (has "agent/loop-doc" exports);
+  check "export agent/doc" (has "agent/doc" exports);
+  check "the four loops are library, cast, gen, cut"
+    (has "(list \"library\" \"cast\" \"gen\" \"cut\")" agent);
+  check "library loop drives the asset writer"
+    (has "\"edit/asset-upsert\"" agent);
+  check "cast loop drives shot-cast, expand and promote-take"
+    (has "\"edit/shot-cast\"" agent && has "\"edit/expand\"" agent
+    && has "\"edit/promote-take\"" agent);
+  check "gen loop drives submit, poll and land"
+    (has "\"gen_submit\"" agent && has "\"gen_poll\"" agent
+    && has "\"gen_land\"" agent);
+  check "cut loop drives choose, edl-add and render"
+    (has "\"edit/choose\"" agent && has "\"edit/edl-add\"" agent
+    && has "\"render\"" agent);
+  check "the contract names the media-pointer rule"
+    (has "content hash plus a path relative to a media root" agent);
+  check "the contract scopes a cut by project AND cut"
+    (has "scoped by project AND cut" agent);
+  check "the agent section creates no rows" (not (has "(create " agent));
+
+  (* Every name the contract prints is a call somebody defined: an edit/…
+     writer in libs/edit/lib.pp, or a pure rule of film_edit.ml. A name that
+     drifts is a broken loop, not a doc typo. *)
+  let edit_src = collapse (read "../../edit/lib.pp") in
+  let model_src = collapse (read "../film_edit.ml") in
+  let is_edit_name t = String.length t > 5 && String.sub t 0 5 = "edit/" in
+  let undefined =
+    List.filter
+      (fun t -> not (has (Printf.sprintf "(define %s " t) edit_src))
+      (List.filter is_edit_name (quoted_tokens agent))
+  in
+  check "every edit/… name the contract prints is defined in libs/edit"
+    (undefined = []);
+  let missing_model =
+    List.filter
+      (fun n -> not (has (Printf.sprintf "let %s " n) model_src))
+      model_names
+  in
+  check "every model rule the contract prints is defined in film_edit.ml"
+    (missing_model = []);
 
   print_endline "film_edit_ui_test: studio pages pinned";
   Printf.printf "Test Successful in 0.000s. %d tests run.\n" !checks
