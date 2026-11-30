@@ -3549,7 +3549,13 @@
         nid
         (let
           ((ks (outline/kids node)))
-          (if (null? ks) nid (structed/id (car ks)))))))
+          (if
+            (null? ks)
+            (let
+              ((parent
+                (structed/find-parent outline/kids old-tree nid)))
+              (if (null? parent) nid (structed/id parent)))
+            (structed/id (car ks)))))))
   "Selected id after splicing a node (its first former child).")
 
 (define notes/outline/sel-for

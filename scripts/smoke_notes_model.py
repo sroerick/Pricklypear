@@ -233,6 +233,30 @@ def main() -> None:
     )
     assert_true(slit.strip('"') == "2", f"splice lifts kids into the slot ({slit})")
 
+    # splice on a leaf removes the node, so the selection companion must not
+    # return the vanished id: structed/splice selects the parent instead.
+    spl_leaf_sel = ev(
+        f'(car (cdr (notes/outline/apply-op-sel "x" __ol_fx "splice" "b")))'
+    )
+    assert_true(
+        spl_leaf_sel.strip('"') == "root",
+        f"splice on a leaf selects its parent ({spl_leaf_sel})",
+    )
+    spl_leaf_kids = ev(
+        f'(count (outline/kids (notes/outline/apply-op "x" __ol_fx "splice" "b")))'
+    )
+    assert_true(
+        spl_leaf_kids.strip('"') == "2",
+        f"splice on a leaf just drops it ({spl_leaf_kids})",
+    )
+    spl_branch_sel = ev(
+        f'(car (cdr (notes/outline/apply-op-sel "x" __ol_fx "splice" "a")))'
+    )
+    assert_true(
+        spl_branch_sel.strip('"') == "a1",
+        f"splice on a branch selects its first lifted kid ({spl_branch_sel})",
+    )
+
     wrapped = ev(
         f'(outline/title (structed/find-parent outline/kids '
         f'(notes/outline/apply-op "x" __ol_fx "wrap" "a") "a"))'
