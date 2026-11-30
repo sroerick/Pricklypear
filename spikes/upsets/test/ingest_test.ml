@@ -80,6 +80,16 @@ let test_failure_discipline () =
   has "(error";
   has "as-str (dict-get r \"err\")"
 
+(* ---- 4b. budget discipline: each tick is ONE job step ---- *)
+
+let test_step_checkpoints () =
+  (* borge/upsets.borg ingest: "each tick is a single job with step
+     checkpoints ((step \"gamma\" ...) etc.) so a mid-tick failure resumes" —
+     named with-step (job checkpoint boundary; a plain call outside a job). *)
+  has "(with-step \"gamma\"";
+  has "(with-step \"odds\"";
+  has "(with-step \"flow\""
+
 (* ---- 5. idempotency is structural ---- *)
 
 let test_idempotency () =
@@ -231,6 +241,7 @@ let () =
       ("budget", [ Alcotest.test_case "tick caps" `Quick test_caps ]);
       ("schedules", [ Alcotest.test_case "shipped off" `Quick test_schedules ]);
       ("failures", [ Alcotest.test_case "raise, no partial rows" `Quick test_failure_discipline ]);
+      ("steps", [ Alcotest.test_case "one job step per tick" `Quick test_step_checkpoints ]);
       ("idempotency", [ Alcotest.test_case "upsert keys" `Quick test_idempotency ]);
       ("watched", [ Alcotest.test_case "two-price selection" `Quick test_watched ]);
       ("bucket", [ Alcotest.test_case "hourly flow bucket" `Quick test_bucket ]);
