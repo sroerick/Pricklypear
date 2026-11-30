@@ -166,6 +166,18 @@ let () =
     (has "(studio/chosen-take (studio/cut-rows project cut) shot)" src);
   check "shot page shows the takes of the shot"
     (has "(studio/take-picker project cut shot)" shot_page);
+  check "shot page shows the pointer of the chosen take"
+    (has "(studio/chosen-take-line project cut shot)" shot_page);
+  check "the chosen take reads its own edl row"
+    (has "(studio/chosen-take (studio/cut-rows project cut) shot)"
+       (body_until src "(define studio/chosen-take-line" "(define studio/cast-row"));
+  check "a take is looked up by <shot>-<n>"
+    (has "(studio/take-id t) (as-str id)"
+       (body_until src "(define studio/take-by-id" "(define studio/take-pointer"));
+  check "a take pointer is a hash and a relative path, no bytes"
+    (has "(studio/field t \"media_hash\")"
+       (body_until src "(define studio/take-pointer"
+          "(define studio/chosen-take-line"));
 
   (* ---- U4: choosing a take invalidates the render cache visibly ---- *)
   check "render row says stale in the cut's own words"

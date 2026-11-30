@@ -964,6 +964,41 @@ and creates none."
 
 ;; ---------- one shot ----------
 
+(define studio/take-by-id
+  (lambda (shot id)
+    "The take row of SHOT whose id is ID (<shot>-<n>, the id an edl row
+names), or an empty dict."
+    (let
+      ((hit
+        (list/filter
+          (lambda (t) (string-eq (studio/take-id t) (as-str id)))
+          (studio/takes-of-shot shot))))
+      (if (null? hit) (dict-set* "{}" (list)) (car hit)))))
+
+(define studio/take-pointer
+  (lambda (t)
+    "A take's media pointer as text: content hash · path relative to a media
+root. Never bytes, never an absolute path."
+    (string-append
+      (studio/field t "media_hash")
+      " · "
+      (studio/field t "media_path"))))
+
+(define studio/chosen-take-line
+  (lambda (project cut shot)
+    "The take the cut chose for ONE shot as text: its id and its media
+pointer (the file the shot row's chosen take stands for), or a dash when the
+cut names no take of this shot."
+    (let ((id (studio/chosen-take (studio/cut-rows project cut) shot)))
+      (if
+        (string-eq id "")
+        "chosen take: —"
+        (string-append
+          "chosen take: "
+          id
+          " · "
+          (studio/take-pointer (studio/take-by-id shot id)))))))
+
 (define studio/cast-row
   (lambda (c)
     "ONE cast binding as a row: asset, role, wardrobe."
@@ -1026,7 +1061,11 @@ this branch's rows and creates none."
                       (html/h2 "Cast")
                       (studio/cast-table shot)
                       (html/h2 "Takes")
-                      (studio/take-picker project cut shot))))))))))))
+                      (studio/take-picker project cut shot)
+                      (html/p*
+                        (html/attr "class" "muted")
+                        (html/text
+                          (studio/chosen-take-line project cut shot)))))))))))))
 
 (define studio/cast-table
   (lambda (shot)
