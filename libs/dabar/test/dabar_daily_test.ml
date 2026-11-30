@@ -47,6 +47,23 @@ let contains ~needle hay =
 
 let has needle hay = contains ~needle hay
 
+let index_of needle hay =
+  let n = String.length needle and h = String.length hay in
+  let rec go i =
+    if i + n > h then None
+    else if String.sub hay i n = needle then Some i
+    else go (i + 1)
+  in
+  go 0
+
+(* The slice of lib.pp between two anchors, so a pin can talk about ONE
+   definition's body without tripping on the same form elsewhere. *)
+let slice ~after ~before src =
+  match (index_of after src, index_of before src) with
+  | Some i, Some j when j > i ->
+      String.sub src (i + String.length after) (j - i - String.length after)
+  | _ -> ""
+
 let load () =
   let path =
     if Sys.file_exists "lib.pp" then "lib.pp"
@@ -88,7 +105,17 @@ let picker () =
          v >= 1 && v <= verse_count 1 c)
        (List.init 12 (fun i -> epoch_day + i)));
   Alcotest.(check bool) "the cycle repeats with no stored state" true
-    (pick epoch_day = pick (epoch_day + period))
+    (pick epoch_day = pick (epoch_day + period));
+  Alcotest.(check bool) "every day of one canon lap is a distinct ref" true
+    (let refs = List.init canon_books (fun i -> pick (epoch_day + i)) in
+     List.length (List.sort_uniq compare refs) = canon_books);
+  Alcotest.(check bool) "no day is ref-less: book/chapter/verse are all >= 1"
+    true
+    (List.for_all
+       (fun n ->
+         let b, c, v = pick n in
+         b >= 1 && c >= 1 && v >= 1)
+       (List.init 200 (fun i -> epoch_day + i)))
 
 (* --- D2/D3: reference model of the daily-note delivery ------------------ *)
 
@@ -186,7 +213,51 @@ let source_pins src =
           ref-str)"
          src);
   Alcotest.(check bool) "the marker leads the appended node body"
-    true (has "(string-append marker \"\\n\\n\" text \"\\n\")" src)
+    true (has "(string-append marker \"\\n\\n\" text \"\\n\")" src);
+
+  (* D1/D2/D3: the pins above say the forms exist SOMEWHERE in lib.pp. These
+     slice the one definition each behaviour lives in, so a form that drifts
+     into another fn (or the random Surprise control) stops counting. *)
+  (* The slice stops before the trailing doc string: the prose names
+     bible/random-row as the Surprise control, and the pin is about the
+     definition's BODY, not its commentary. *)
+  let ref_body =
+    slice ~after:"(define dabar/daily-ref" ~before:"\"Verse-of-the-day as" src
+  in
+  Alcotest.(check bool) "the picker body is non-empty" true
+    (String.length ref_body > 0);
+  Alcotest.(check bool) "the picker body walks the canon ordinally"
+    true (has "(bible/book-by-ordinal (+ 1 (mod n 66)))" ref_body);
+  (* The docstring names bible/random-row as the Surprise control it is NOT,
+     so pin the CALL form rather than the bare symbol. *)
+  Alcotest.(check bool) "the picker body is the daily cycle, not the random row"
+    false (has "(bible/random-row" ref_body);
+  Alcotest.(check bool) "the picker body stores nothing"
+    false (has "notes/doc/upsert" ref_body);
+
+  let day_body =
+    slice ~after:"(define dabar/day-index" ~before:"(define dabar/inter" src
+  in
+  Alcotest.(check bool) "the day index body is one date-diff over today"
+    true (has "(date-diff-days \"1970-01-01\" (date-today))" day_body);
+
+  let deliver_body =
+    slice ~after:"(define dabar/daily-deliver" ~before:"(define dabar/daily-has-loop" src
+  in
+  Alcotest.(check bool) "the delivery body is non-empty" true
+    (String.length deliver_body > 0);
+  Alcotest.(check bool) "the delivery body resolves the day's ref"
+    true (has "(dabar/daily-ref)" deliver_body);
+  Alcotest.(check bool) "the delivery body reads the verse text"
+    true (has "(bible/verse book c v)" deliver_body);
+  Alcotest.(check bool) "the delivery body dedupes before appending"
+    true (has "(dabar/daily-has? tree marker)" deliver_body);
+  Alcotest.(check bool) "the delivery body appends to the daily note"
+    true (has "(notes/doc/upsert slug day new-tree \"daily\" \"note\" day)" deliver_body);
+  Alcotest.(check bool) "the delivery body pings ntfy with the study Click:"
+    true (has "(ntfy/send/click title text (dabar/daily-click book c v))" deliver_body);
+  Alcotest.(check bool) "a re-fire returns status instead of a second node"
+    true (has "(string-append \"already: \" ref-str)" deliver_body)
 
 let () =
   let src = load () in
