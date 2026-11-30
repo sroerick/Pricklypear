@@ -43,7 +43,11 @@
     studio/cut-print
     studio/take-id
     studio/chosen-take
-    studio/spend-by-backend))
+    studio/spend-by-backend
+    agent/loops
+    agent/entries
+    agent/loop-doc
+    agent/doc))
 
 ;; ---------- row reads (branch order, generic dicts) ----------
 
@@ -1132,6 +1136,91 @@ render job (cut, cache key, output pointer), or one project's when
                       "tbody"
                       ""
                       (html/join (list/map studio/export-row jobs)))))))))))))
+
+;; ---------- agent-access: pp_eval edit/… as the API ----------
+;;
+;; The /studio pages above are the HUMAN view. An AGENT drives the same rows
+;; through pp_eval: one small, named set of calls per loop — library, cast,
+;; gen, cut — so a session is a few documented calls and not a bespoke
+;; script. Every name listed here is either a writer in libs/edit (edit/…)
+;; or a pure rule of libs/film_edit/film_edit.ml, and the agent test pins
+;; each one against its definition: a name that drifts is a broken loop, not
+;; a doc typo.
+;;
+;; PURE: this section prints the contract and creates nothing.
+
+(define agent/loops
+  (lambda ()
+    "The four loops an agent drives through pp_eval: library, cast, gen and
+cut."
+    (list "library" "cast" "gen" "cut")))
+
+(define agent/entries
+  (lambda (loop)
+    "The named pp_eval calls ONE loop drives, in the order an agent makes
+them: edit/… writers from libs/edit and the pure rules of
+libs/film_edit/film_edit.ml. A name listed here must be defined there — a
+loop that names a call nobody defined is a broken loop."
+    (if
+      (string-eq loop "library")
+      (list "edit/asset-upsert" "edit/asset-get" "edit/assets")
+      (if
+        (string-eq loop "cast")
+        (list
+          "edit/shot-cast"
+          "edit/shot-ref"
+          "edit/expand"
+          "edit/promote-take")
+        (if
+          (string-eq loop "gen")
+          (list "gen_submit" "gen_submit_http" "gen_poll" "gen_land")
+          (if
+            (string-eq loop "cut")
+            (list
+              "edit/choose"
+              "edit/edl-add"
+              "edit/line-choose"
+              "edit/cue-add"
+              "edit/export-mlt"
+              "render")
+            (list)))))))
+
+(define agent/join
+  (lambda (names acc)
+    "NAMES joined by \", \" on top of ACC."
+    (if
+      (null? names)
+      acc
+      (agent/join
+        (cdr names)
+        (string-append
+          acc
+          (if (string-eq acc "") "" ", ")
+          (as-str (car names)))))))
+
+(define agent/loop-doc
+  (lambda (loop)
+    "ONE loop as a contract line: its name, then its calls in order."
+    (string-append loop ": " (agent/join (agent/entries loop) ""))))
+
+(define agent/doc
+  (lambda ()
+    "The pp_eval contract an agent reads before driving the studio: the four
+loops and their calls, the media-pointer rule, the project-AND-cut scoping of
+a cut and the smokes an operator runs. PURE: it prints text, creates no rows."
+    (string-append
+      "pp_eval edit/… is the studio API; the /studio pages are a human view of the same rows.\n"
+      "library — an asset row (slug, kind, appearance lock); its media is a content hash plus a path relative to a media root, never bytes and never an absolute path.\n"
+      (agent/loop-doc "library")
+      "\n"
+      "cast — a typed cast/ref row per shot and expand reads those bindings; promote a take into a character primary ref.\n"
+      (agent/loop-doc "cast")
+      "\n"
+      "gen — a pending take snapshots its expanded inputs before any HTTP leaves, and landing freezes that snapshot.\n"
+      (agent/loop-doc "gen")
+      "\n"
+      "cut — fork a cut branch, retarget the cast, swap a take, render; edl rows are scoped by project AND cut and a render is a memoized pure function of them.\n"
+      (agent/loop-doc "cut"))))
 
 ;; ---------------------------------------------------------------------------
 ;; Routes (vault-declared; ride the lib body via the MIRROR boot seed)
