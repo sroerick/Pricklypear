@@ -1834,3 +1834,146 @@ first tone a jazz voicing drops, so it sits late.")
   (lambda (xs)
     "Space-joined numbers."
     (string-join (list/map as-str xs) " ")))
+
+;; ---------- M6: the neighborhood graph (move a shape, ask what it became) ----------
+
+(define uke/all-in?
+  (lambda (frets)
+    "True when every fret is inside the enumerated window."
+    (cond
+      ((null? frets) #t)
+      ((or (< (car frets) 0) (> (car frets) uke/window)) #f)
+      (else (uke/all-in? (cdr frets))))))
+
+(define uke/playable?
+  (lambda (frets)
+    "Neighborhood legality: inside the window and within the span budget."
+    (and (uke/all-in? frets) (<= (uke/span frets) uke/max-span))))
+
+(define uke/pcs-str
+  (lambda (frets)
+    "The pitch-class set a fret vector sounds, as text."
+    (uke/pc-list-str (uke/pcs (uke/midis frets)))))
+
+(define uke/edge
+  (lambda (kind label frets)
+    "One graph edge: (kind label frets span name-set pcs)."
+    (list kind label frets (uke/span frets) (uke/names-text frets)
+          (uke/pcs-str frets))))
+
+(define uke/single-edges
+  (lambda (frets i ds acc)
+    "Single-finger moves: one string changes fret by -2..+2, others fixed."
+    (cond
+      ((>= i 4) (reverse acc))
+      ((null? ds) (uke/single-edges frets (+ i 1) (list -2 -1 1 2) acc))
+      (else
+        (let ((nf (uke/mutate-fret frets i (car ds))))
+          (uke/single-edges frets i (cdr ds)
+            (if (uke/playable? nf)
+              (cons (uke/edge "finger"
+                              (string-append "string " (as-str i) " "
+                                             (uke/signed-str (car ds)))
+                              nf)
+                    acc)
+              acc)))))))
+
+(define uke/slide-deltas
+  (list -4 -3 -2 -1 1 2 3 4)
+  "Slide amounts the graph tries. -2..+2 are the physical hand moves; +/-3
+and +/-4 are included because the symmetric sets repeat under exactly those
+intervals (dim7 under 3, augmented under 4), so the self-loop edges the
+neighborhood section promises are reachable instead of theorized.")
+
+(define uke/slide-frets
+  (lambda (frets s)
+    "Shift every fretted string by s; an open string stays open."
+    (cond
+      ((null? frets) (list))
+      ((= (car frets) 0) (cons 0 (uke/slide-frets (cdr frets) s)))
+      (else (cons (+ (car frets) s) (uke/slide-frets (cdr frets) s))))))
+
+(define uke/slide-edges
+  (lambda (frets ss acc)
+    "Slide edges: every fretted string shifts by the same amount."
+    (if (null? ss)
+      (reverse acc)
+      (let ((nf (uke/slide-frets frets (car ss))))
+        (uke/slide-edges frets (cdr ss)
+          (if (and (uke/playable? nf) (not (equal? nf frets)))
+            (cons (uke/edge "slide"
+                            (string-append "slide " (uke/signed-str (car ss)))
+                            nf)
+                  acc)
+            acc))))))
+
+(define uke/pedal-frets
+  (lambda (frets i s j)
+    "String i returns to open while the other fretted strings shift by s."
+    (cond
+      ((null? frets) (list))
+      ((= j i) (cons 0 (uke/pedal-frets (cdr frets) i s (+ j 1))))
+      ((= (car frets) 0) (cons 0 (uke/pedal-frets (cdr frets) i s (+ j 1))))
+      (else (cons (+ (car frets) s)
+                  (uke/pedal-frets (cdr frets) i s (+ j 1)))))))
+
+(define uke/pedal-string
+  (lambda (frets i ds acc)
+    "Pedal edges for one string."
+    (if (null? ds)
+      acc
+      (let ((nf (uke/pedal-frets frets i (car ds) 0)))
+        (uke/pedal-string frets i (cdr ds)
+          (if (and (uke/playable? nf) (not (equal? nf frets)))
+            (cons (uke/edge "pedal"
+                            (string-append "open string " (as-str i)
+                                           ", others " (uke/signed-str (car ds)))
+                            nf)
+                  acc)
+            acc))))))
+
+(define uke/pedal-edges
+  (lambda (frets i acc)
+    "Pedal edges: one sounding string returns to open."
+    (cond
+      ((>= i 4) (reverse acc))
+      ((= (nth frets i) 0) (uke/pedal-edges frets (+ i 1) acc))
+      (else (uke/pedal-edges frets (+ i 1)
+              (uke/pedal-string frets i (list -2 -1 1 2) acc))))))
+
+(define uke/neighbors
+  (lambda (frets)
+    "Every one-move edge out of a shape: (kind label frets span names pcs).
+Proximity is an edge in a finite, inspectable graph, not a vibe."
+    (let ((f (uke/parse-frets frets)))
+      (append (uke/single-edges f 0 (list -2 -1 1 2) (list))
+              (uke/slide-edges f uke/slide-deltas (list))
+              (uke/pedal-edges f 0 (list))))))
+
+(define uke/self-loop?
+  (lambda (frets edge)
+    "True when an edge returns the same pitch-class set under a new spelling."
+    (equal? (uke/pcs (uke/midis frets)) (uke/pcs (uke/midis (nth edge 2))))))
+
+(define uke/graph-self-loops
+  (lambda (frets acc)
+    "Edges of a shape whose slide keeps the sounding set (dim7 by 3, aug by 4)."
+    (cond
+      ((null? acc) (list))
+      ((uke/self-loop? frets (car acc)) (cons (car acc)
+                                              (uke/graph-self-loops frets (cdr acc))))
+      (else (uke/graph-self-loops frets (cdr acc))))))
+
+(define uke/neighbors-text
+  (lambda (frets)
+    "Neighborhood lines for the REPL."
+    (string-join
+      (list/map
+        (lambda (e)
+          (string-append (nth e 0) "  " (nth e 1) "  ->  "
+                         (uke/frets-str (nth e 2))
+                         "  pcs " (nth e 5)
+                         (if (uke/self-loop? frets e) "  [self-loop]" "")
+                         "  " (string-join (nth e 4) ", ")))
+        (uke/neighbors frets))
+      "\n")))
