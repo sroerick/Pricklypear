@@ -101,9 +101,14 @@ let non_round_trip_sentinel name v =
              name (Reader.pp_value other)) )
 
 let sentinel_tests =
-  [ non_round_trip_sentinel "VLambda" Ast.(VLambda ([ "x" ], Var "x", { bindings = Hashtbl.create 0; parent = None }))
+  (* multi-user/permissions: an env also records per-name AUTHORS, so the
+     throwaway closure envs below carry an (empty) authors table. *)
+  let throwaway_env () : Ast.env =
+    { bindings = Hashtbl.create 0; parent = None; authors = Hashtbl.create 0 }
+  in
+  [ non_round_trip_sentinel "VLambda" (Ast.VLambda ([ "x" ], Var "x", throwaway_env ()))
   ; non_round_trip_sentinel "VPrim" (Ast.VPrim "+")
-  ; non_round_trip_sentinel "VMacro" Ast.(VMacro ([ "x" ], Var "x", { bindings = Hashtbl.create 0; parent = None }))
+  ; non_round_trip_sentinel "VMacro" (Ast.VMacro ([ "x" ], Var "x", throwaway_env ()))
   ]
 
 (* On the wire, JSON strings map to VStr; a VSymbol handed to

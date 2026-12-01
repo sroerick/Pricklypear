@@ -38,12 +38,20 @@ open Pricklypear_lisp.Ast
    the data_rows scaffolding table (residual readers / fork-copy). *)
 let data_rel () = "tree_data_rows"
 
-(** Session username for confinement. Prefer Request_context snapshot
-    (cotenant-safe); fall back to anonymous when unbound (scripts). *)
+(** Session username for confinement. Prefer the eval's CURRENT-AUTHOR
+    (multi-user/permissions, author-runs-as-author): when a function body is
+    executing, its author's permissions — not the caller's — confine reads
+    and stamp writes, exactly like Unix setuid. Outside a call the budget
+    carries no author and this is the request's identity. Prefer
+    Request_context snapshot (cotenant-safe); fall back to anonymous when
+    unbound (scripts). *)
 let session_user () : string =
-  match Request_context.get () with
-  | Some c -> (Request_context.manifest c).username
-  | None -> "anonymous"
+  match Pricklypear_lisp.Budget.current_author_name () with
+  | Some a when a <> "" -> a
+  | _ -> (
+      match Request_context.get () with
+      | Some c -> (Request_context.manifest c).username
+      | None -> "anonymous")
 
 (* Delegated-session actor (migration 039, FED3 gate): on a delegated
     token the manifest.username stays the OWNER (standing law) and

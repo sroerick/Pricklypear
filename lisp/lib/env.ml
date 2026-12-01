@@ -15,7 +15,7 @@ type env = Ast.env
 (** Create a fresh env. [~parent] (default [None]) is the lexical parent
     captured at closure-creation time; lookups walk up this chain. *)
 let create ?(parent = None) () : env =
-  { bindings = Hashtbl.create 16; parent }
+  { bindings = Hashtbl.create 16; parent; authors = Hashtbl.create 16 }
 
 (** Create a child env whose parent is [e]. Bindings defined in the child
     shadow (not mutate) names in [e]. *)
@@ -188,6 +188,33 @@ let rec find_raw (e : env) (name : string) : value option =
 
 let bound_raw (e : env) (name : string) : bool =
   match find_raw e name with Some _ -> true | None -> false
+(** Record [author] as the identity that authored the binding [name]
+    (multi-user/permissions: author-runs-as-author). The image loader
+    fills this from function_defs.author; the evaluator reads it when a
+    named binding is applied and installs it as the eval's current-author
+    for that call. *)
+let set_author (e : env) (name : string) (author : string) : unit =
+  Hashtbl.replace e.authors name author
+
+(** Drop any recorded author for [name] in [e] (local table only). *)
+let clear_author (e : env) (name : string) : unit =
+  Hashtbl.remove e.authors name
+
+(** Author of [name] in [e], if recorded. A NEARER BINDING SHADOWS the
+    author: the walk stops at the first env whose [bindings] holds
+    [name], so a local shadow of a privileged name — [(let ((alice-fn
+    (lambda () ...))) (alice-fn))] — runs as the CALLER instead of
+    inheriting the loaded binding's author (that was a privilege
+    escalation, not author-runs-as-author). Authors recorded on a level
+    with no matching binding (a name removed by a package disable) are
+    inert. *)
+let rec author_of (e : env) (name : string) : string option =
+  match Hashtbl.find_opt e.authors name with
+  | Some a -> Some a
+  | None ->
+      if Hashtbl.mem e.bindings name then None
+      else (match e.parent with Some p -> author_of p name | None -> None)
+
 (** Bind [name] to [v] in [e], replacing any existing binding locally
     (does not touch parents). Mirrors the image-layer [(define ...)]
     which in the IMAGE also persists to the store. *)

@@ -198,7 +198,12 @@ let load_defs (t : t) : unit =
   in
   let _ =
     List.iter
-      (fun (name, body, _author, pkg, branch_id, updated_at) ->
+      (fun (name, body, author, pkg, branch_id, updated_at) ->
+        (* multi-user/permissions (author-runs-as-author): record the row's
+           author so the evaluator installs it as the eval's current-author
+           when the binding is APPLIED. Data prims confine by it. *)
+        if author <> "" then
+          Pricklypear_lisp.Env.set_author t.eval_state.env name author;
         if binding_disabled name pkg then ()
         else if is_kernel_prim name then begin
           Printf.eprintf
@@ -365,10 +370,14 @@ let rehydrate_incremental (t : t) : unit =
          let old = t.eval_state.env in
          let fresh =
            { Pricklypear_lisp.Ast.bindings = Hashtbl.copy old.bindings;
-             parent = old.parent } in
+             parent = old.parent;
+             (* the per-name author map travels with the bindings: a
+                carried-over def keeps executing under its own author *)
+             authors = Hashtbl.copy old.authors } in
          List.iter
            (fun (_b, name) ->
              Hashtbl.remove fresh.bindings name;
+             Hashtbl.remove fresh.authors name;
              Hashtbl.remove t.eval_state.thunk_bodies name)
            rems;
          if ups <> [] then begin
@@ -404,7 +413,12 @@ let rehydrate_incremental (t : t) : unit =
              failwith "incr: body fetch empty"
            else
              List.iter
-               (fun (name, body, _author, pkg) ->
+               (fun (name, body, author, pkg) ->
+                 (* multi-user/permissions: the incremental path records the
+                    row's author too, so a def reloaded by the def journal
+                    still executes as its author, not as the caller. *)
+                 if author <> "" then
+                   Pricklypear_lisp.Env.set_author fresh name author;
                  let disabled =
                    match pkg with
                    | Some p ->

@@ -32,6 +32,11 @@ let note_prim_db = Budget.note_prim_db
 let note_fn_call = Budget.note_fn_call
 let tick = Budget.tick
 
+(** multi-user/permissions (author-runs-as-author): the author installed
+    by the App dispatch for the call currently executing, if any. Data
+    prims consult this instead of the session identity. *)
+let current_author_name = Budget.current_author_name
+
 (** A primitive for pure tests / name registration: sync function.
     Image I/O prims are NOT stored here as Lwt — the rim handler owns those.
     Eval always [perform]s; [run_sync] invokes these sync fns. *)
@@ -310,7 +315,7 @@ let rec eval_step
   | Let (name, val_expr, body) ->
       let v = eval ~budget ~prims env val_expr in
       let env' = Env.child env in
-      Env.define env' name v;
+      define_value env' name val_expr v;
       Cont (env', body)
   | Letrec (bindings, body) ->
       let env' = Env.child env in
@@ -318,7 +323,7 @@ let rec eval_step
       List.iter
         (fun (n, e') ->
           let v = eval ~budget ~prims env' e' in
-          Env.define env' n v)
+          define_value env' n e' v)
         bindings;
       Cont (env', body)
   | Lambda (params, body) -> Done (VLambda (params, body, env))
@@ -340,29 +345,15 @@ let rec eval_step
             | Some (VMacro (params, body, clo_env)) ->
                 expand_and_eval_macro ~budget ~prims env
                   ~name ~params ~body ~clo_env ~arg_exprs:args
-            | _ ->
-                let f = eval ~budget ~prims env head in
-                let arg_vals = List.map (eval ~budget ~prims env) args in
-                let step = apply_step ~budget ~prims f arg_vals in
-                (match f, step with
-                 | VLambda _, Cont _ ->
-                     budget.current_fn <- Some name;
-                     note_fn_call name;
-                     (* debug call tree: bracket the span flat
-                        [current_fn] attributes to this fn *)
-                     Budget.dbg_enter budget name
-                 | VPrim _, Done _ ->
-                     budget.prim_calls <- budget.prim_calls + 1
-                 | _ -> ());
-                step)
+            | _ -> call_step ~budget ~prims env ~name:(Some name) head args)
        | _ ->
-           let f = eval ~budget ~prims env head in
-           let arg_vals = List.map (eval ~budget ~prims env) args in
-           let step = apply_step ~budget ~prims f arg_vals in
-           (match f with
-            | VPrim _ -> budget.prim_calls <- budget.prim_calls + 1
-            | _ -> ());
-           step)
+           (* computed callee — ((if c f g) args), a let-bound / aliased
+              value, a higher-order result: the SAME setuid installation
+              as the named arm, with the author resolved from the callee
+              expression by [author_of_expr], so a call through a VALUE
+              cannot silently run as the caller instead of as its
+              author. *)
+           call_step ~budget ~prims env ~name:None head args)
 
 (** Force evaluation to a value (trampoline driver). *)
 and eval
@@ -372,14 +363,28 @@ and eval
   (e : expr)
   : value =
   let prev_fn = budget.current_fn in
+  let prev_author = budget.current_author in
+  let restore () =
+    budget.current_fn <- prev_fn;
+    budget.current_author <- prev_author
+  in
   let rec loop env e =
     match eval_step ~budget ~prims env e with
-    | Done v ->
-        budget.current_fn <- prev_fn;
-        v
+    | Done v -> v
     | Cont (env', e') -> loop env' e'
   in
-  loop env e
+  (* The author installed for a call unwinds with it (setuid return: the
+     caller sees its own permissions again) — on the ERROR path too. An
+     [Interp_error] / [Budget_exceeded] escaping a callee body used to
+     leave the callee's author installed on the budget, so a handler that
+     (guard)ed the raise went on reading the callee's rows. *)
+  match loop env e with
+  | v ->
+      restore ();
+      v
+  | exception exn ->
+      restore ();
+      raise exn
 
 (** THE macro-expansion engine — one implementation for all four call
     sites (i-1788671219: the App dispatch, the [macroexpand_expr] walker,
@@ -518,7 +523,7 @@ and eval_define
               VMacro (params, body_expr, env)
           | other -> eval ~budget ~prims env other
       in
-      Env.define env name v;
+      define_value env name body v;
       Done v
   | None ->
       raise
@@ -576,7 +581,7 @@ and eval_special_form
                 List.iter
                   (fun (n, val_expr) ->
                     let v = eval ~budget ~prims env val_expr in
-                    Env.define env' n v)
+                    define_value env' n val_expr v)
                   bindings;
                 Cont (env', body))
        | _ -> raise (Interp_error (User_error ("let needs bindings + body", "bad-args"))))
@@ -882,7 +887,7 @@ and eval_special_form
                 List.iter
                   (fun (n, val_expr) ->
                     let v = eval ~budget ~prims env' val_expr in
-                    Env.define env' n v)
+                    define_value env' n val_expr v)
                   bindings;
                 Cont (env', body))
        | _ -> raise (Interp_error (User_error ("letrec needs bindings + body", "bad-args"))))
@@ -892,7 +897,11 @@ and eval_special_form
   | "apply", [ _; f_expr; args_expr ] ->
       let f = eval ~budget ~prims env f_expr in
       let args = value_to_list (eval ~budget ~prims env args_expr) in
-      Done (apply ~budget ~prims f args)
+      (* setuid: the closure's body runs as the author of the binding the
+         caller named, not as the caller (higher-order call). *)
+      Done
+        (with_author ~budget (author_of_expr env f_expr)
+           (fun () -> apply ~budget ~prims f args))
   | "apply", _ -> raise (Interp_error (User_error ("apply needs (f args)", "bad-args")))
   (* list/map, list/filter, list/foldl — OCaml loops + apply.
      One special-form tick total instead of O(n) recursive Lisp frames.
@@ -905,18 +914,22 @@ and eval_special_form
       let p = eval ~budget ~prims env p_expr in
       let xs = value_to_list (eval ~budget ~prims env xs_expr) in
       Done
-        (VList
-           (List.filter
-              (fun x -> truthy (apply ~budget ~prims p [ x ]))
-              xs))
+        (with_author ~budget (author_of_expr env p_expr)
+           (fun () ->
+             VList
+               (List.filter
+                  (fun x -> truthy (apply ~budget ~prims p [ x ]))
+                  xs)))
   | "list/foldl", [ _; f_expr; init_expr; xs_expr ] ->
       let f = eval ~budget ~prims env f_expr in
       let init = eval ~budget ~prims env init_expr in
       let xs = value_to_list (eval ~budget ~prims env xs_expr) in
       Done
-        (List.fold_left
-           (fun acc x -> apply ~budget ~prims f [ acc; x ])
-           init xs)
+        (with_author ~budget (author_of_expr env f_expr)
+           (fun () ->
+             List.fold_left
+               (fun acc x -> apply ~budget ~prims f [ acc; x ])
+               init xs))
   | "list/foldr", [ _; f_expr; init_expr; xs_expr ] ->
       (* Right fold via reverse + left fold with swapped arg order:
          foldr f init [a;b;c] = f a (f b (f c init))
@@ -926,9 +939,11 @@ and eval_special_form
       let init = eval ~budget ~prims env init_expr in
       let xs = value_to_list (eval ~budget ~prims env xs_expr) in
       Done
-        (List.fold_left
-           (fun acc x -> apply ~budget ~prims f [ x; acc ])
-           init (List.rev xs))
+        (with_author ~budget (author_of_expr env f_expr)
+           (fun () ->
+             List.fold_left
+               (fun acc x -> apply ~budget ~prims f [ x; acc ])
+               init (List.rev xs)))
   | "list/map", _ ->
       raise (Interp_error (User_error ("list/map needs (f xs)", "bad-args")))
   | "list/filter", _ ->
@@ -1095,6 +1110,10 @@ and apply_step
         (Interp_error
            (User_error
               ("macro must be applied by name (not as first-class apply)", "bad-args")))
+  (* Value-position HOFs: the callee arrives as a VALUE, so no callee
+     expression names it and no author can be resolved here — the call
+     keeps the enclosing author. Head-position (apply f …) / (list/map f
+     …) DO install the author (setuid), see [author_of_expr]. *)
   | VPrim name when
       name = "apply"
       || name = "list/map"
@@ -1155,6 +1174,104 @@ and apply
   match apply_step ~budget ~prims f args with
   | Done v -> v
   | Cont (env, body) -> eval ~budget ~prims env body
+
+(** Evaluate [head] + [args] and take one [apply_step] — the ONE call
+    path shared by the named-callee and computed-callee App arms
+    (multi-user/permissions). Arguments evaluate as the CALLER (their own
+    code); only the callee's body runs as the author. [name] is the
+    callee's bound name when the call site names one (profiling /
+    call-tree attribution). *)
+and call_step
+  ~(budget : budget)
+  ~(prims : prim_table)
+  (env : env)
+  ~(name : string option)
+  (head : expr)
+  (args : expr list)
+  : step =
+  let f = eval ~budget ~prims env head in
+  let arg_vals = List.map (eval ~budget ~prims env) args in
+  let step = apply_step ~budget ~prims f arg_vals in
+  (match f, step with
+   | VLambda _, Cont _ ->
+       (match name with
+        | Some n ->
+            budget.current_fn <- Some n;
+            note_fn_call n;
+            (* debug call tree: bracket the span flat [current_fn]
+               attributes to this fn *)
+            Budget.dbg_enter budget n
+        | None -> ());
+       (* setuid: the author comes from the EXECUTED binding, never the
+          session user; unresolvable callees (bare lambdas, REPL defines)
+          keep the enclosing author. *)
+       (match author_of_expr env head with
+        | Some a -> budget.current_author <- Some a
+        | None -> ())
+   | VPrim _, Done _ -> budget.prim_calls <- budget.prim_calls + 1
+   | _ -> ());
+  step
+
+(** multi-user/permissions (author-runs-as-author): the author a call must
+    execute under, resolved from the CALLEE EXPRESSION. [Var name] consults
+    the env's per-name author table (filled by the image loader from
+    [function_defs.author] and by alias propagation in [define_value]); a
+    computed head recurses into its own head ([((f) x)]), and [if]/[seq]
+    resolve when every value they can produce agrees. An anonymous
+    [lambda] has no author row and keeps the enclosing author. *)
+and author_of_expr (env : env) (e : expr) : string option =
+  match e with
+  | Var name -> Env.author_of env name
+  | App (Var "if", [ _; a; b ]) | If (_, a, b) -> (
+      match author_of_expr env a, author_of_expr env b with
+      | Some x, Some y when x = y -> Some x
+      | _ -> None)
+  | App (h, _) -> author_of_expr env h
+  | Seq (_, b) -> author_of_expr env b
+  | _ -> None
+
+(** Run [f] as [author] for its whole dynamic extent (setuid call), and
+    restore the previous author on BOTH exits — a raised
+    [Interp_error] / [Budget_exceeded] must not leave the callee's
+    permissions installed for the catcher. *)
+and with_author ~(budget : budget) (author : string option) (f : unit -> 'a)
+    : 'a =
+  match author with
+  | None -> f ()
+  | Some a ->
+      let prev = budget.current_author in
+      budget.current_author <- Some a;
+      (match f () with
+       | v ->
+           budget.current_author <- prev;
+           v
+       | exception exn ->
+           budget.current_author <- prev;
+           raise exn)
+
+(** Bind [name] to [v] in [env] and, when the binding's value expression
+    merely NAMES another binding, carry that binding's author over — alias
+    propagation, so [(let ((f alice-fn)) (f))] and
+    [(define g alice-fn)] still execute as alice instead of as the
+    caller.
+
+    Otherwise the name's author is (re)set to the author IN SCOPE at
+    define time, or cleared when there is none: [Env.set_author] rows from
+    the image loader must never survive a shadowing/redefining body, or a
+    alice-named binding authored by bob would execute with alice's data
+    perms (multi-user/permissions, fail-closed: no author ⇒ the session
+    identity). *)
+and define_value (env : env) (name : string) (src : expr) (v : value) : unit =
+  Env.define env name v;
+  match src with
+  | Var other -> (
+      match Env.author_of env other with
+      | Some a -> Env.set_author env name a
+      | None -> Env.clear_author env name)
+  | _ -> (
+      match current_author_name () with
+      | Some a -> Env.set_author env name a
+      | None -> Env.clear_author env name)
 
 (** Eval one toplevel form read from [s] directly, without any rim —
     the caller owns the [Prim_call] effect. Records the fresh budget in
