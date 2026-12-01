@@ -14,8 +14,13 @@ ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 PLUGINS="$ROOT/plugins"
 PP_ROOT="$ROOT/pp"
 
-fail() { printf 'verify_plugins: FAIL: %s\n' "$*" >&2; exit 1; }
-ok() { printf 'ok   %s\n' "$*"; }
+passed=0
+fail() {
+  printf 'verify_plugins: FAIL: %s\n' "$*" >&2
+  printf 'COUNTS run=%d passed=%d failed=1 skipped=0\n' $((passed + 1)) "$passed"
+  exit 1
+}
+ok() { passed=$((passed + 1)); printf 'ok   %s\n' "$*"; }
 
 [ -d "$PP_ROOT/libs" ] || fail "missing $PP_ROOT/libs (core package root)"
 [ -d "$PLUGINS" ] || fail "missing $PLUGINS (monorepo plugin root)"
@@ -98,3 +103,4 @@ if [ -f "$PLUGINS/pp-borge/drift_card.py" ]; then
 fi
 
 ok "plugins root: $PLUGINS ($n package(s))"
+printf 'COUNTS run=%d passed=%d failed=0 skipped=0\n' "$passed" "$passed"
