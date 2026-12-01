@@ -74,6 +74,14 @@
   (modules auth_password_test)
   (libraries pricklypear-image alcotest mirage-crypto-rng.unix))
 
+;; Spec pin for borge/auth.borg#auth/verification: the four pure functions
+;; (verify / lookup / mint / verify_token) named by the subsection are held
+;; at compile time and their pure encodings round-trip at run time.
+(test
+ (name auth_verification_test)
+ (modules auth_verification_test)
+ (libraries pricklypear-image pricklypear-common alcotest))
+
 (test
  (name tier_limits_test)
  (modules tier_limits_test)
