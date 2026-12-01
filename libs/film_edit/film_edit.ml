@@ -794,23 +794,34 @@ let cue_sheet ~project ~cut ~takes (g : audio_graph) =
     @ line_rows)
   ^ "\n"
 
+(* A cue's placement is frames on the cut's timeline; ffmpeg wants
+   milliseconds, and the project row carries the fps (24 is the model
+   default). *)
+let cue_ms ~fps frames = frames * 1000 / fps
+
 (* The filter graph the bounce script carries: the picture's own audio, one
-   branch per chosen read (unity) and one per cue (the row's own gain_db),
-   mixed with normalize=0 so a row's gain means what it says, then the
-   preset's limiter when the preset has one. *)
-let bounce_filter ~project ~cut ~reads (g : audio_graph) =
+   branch per chosen read (unity) and one per cue (the row's own gain_db).
+   A cue branch is placed where its row says: adelay pads it to tc_start and
+   atrim bounds it to dur, so a hit at frame 96 lands at 4 s and a looped bed
+   stops at its dur instead of mixing forever. Everything is mixed with
+   normalize=0 so a row's gain means what it says, then the preset's limiter
+   when the preset has one. *)
+let bounce_filter ~project ~cut ~reads ?(fps = 24) (g : audio_graph) =
   let p = mix_preset "dailies" in
   let cues = cues_of_cut g.ag_cues ~project ~cut in
   let afmt = "aformat=sample_fmts=fltp:sample_rates=48000" in
+  let cue_chain i c =
+    let n = reads + i + 1 in
+    let start = cue_ms ~fps c.cq_tc_start and dur = cue_ms ~fps c.cq_dur in
+    Printf.sprintf
+      "[%d:a]%s,adelay=%d|%d,atrim=start=%dms:end=%dms,volume=%ddB[b%d]" n afmt
+      start start start (start + dur) c.cq_gain_db n
+  in
   let chains =
     [ Printf.sprintf "[0:a]%s,volume=1.0[b0]" afmt ]
     @ List.init reads (fun i ->
           Printf.sprintf "[%d:a]%s,volume=1.0[b%d]" (i + 1) afmt (i + 1))
-    @ List.mapi
-        (fun i c ->
-          Printf.sprintf "[%d:a]%s,volume=%ddB[b%d]" (reads + i + 1) afmt
-            c.cq_gain_db (reads + i + 1))
-        cues
+    @ List.mapi cue_chain cues
   in
   let n = 1 + reads + List.length cues in
   String.concat ";" chains ^ ";"
@@ -848,6 +859,8 @@ let bounce_script ~project ~cut ~takes (g : audio_graph) =
       (fun c ->
         Printf.sprintf "%s  -i \"$MEDIA/%s\" \\"
           (if c.cq_loop then "-stream_loop -1 " else "")
+          (* a looped bed is still bounded: the filter graph atrims it to
+             cq_dur, so -stream_loop only supplies enough material. *)
           c.cq_asset)
       (cues_of_cut g.ag_cues ~project ~cut)
   in
@@ -864,10 +877,15 @@ let bounce_script ~project ~cut ~takes (g : audio_graph) =
        Printf.sprintf "OUT=\"%s\"" out;
      ]
     @ cue_comments
+    @ [
+        (* The picture is input 0 and the -i flags MUST follow the ffmpeg
+           command word: under set -e a leading "-i ..." line would be run as
+           a command and inputs 1..n of the filter graph would not exist. *)
+        "ffmpeg -y -i \"$MEDIA/picture.mov\" \\";
+      ]
     @ dialogue_inputs
     @ cue_inputs
     @ [
-        "ffmpeg -y -i \"$MEDIA/picture.mov\" \\";
         Printf.sprintf "  -filter_complex \"%s\" \\"
           (bounce_filter ~project ~cut ~reads:(List.length dialogue_inputs) g);
         "  -map 0:v -map \"[aout]\" \\";
