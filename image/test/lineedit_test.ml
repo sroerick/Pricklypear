@@ -10,13 +10,16 @@
       - MULTI-LINE reading: keep reading until the reader says the
         s-expression is complete, one turn = one s-expression, with
         comment-only input a blank turn (not a parse error);
+      - LINE EDITING: cursor movement (Left/Right/Home/End, Ctrl-A/Ctrl-E),
+        backspace, delete and history recall (Up/Down), so the escape
+        sequences a raw-mode terminal sends are keys, never parse errors;
       - HISTORY of completed turns, newest first, bounded;
       - ERROR printing that keeps the reader's line/col and does not
         kill the session;
       - the [:quit] escape recognized before the reader sees it.
 
     These are pure functions over strings (Lineedit takes the prompt
-    writer and the line source as arguments), so the test drives exactly
+    writer and a byte source as arguments), so the test drives exactly
     the code repl_endpoint.ml runs, with no socket. *)
 
 module L = Pricklypear_image_lib.Lineedit
@@ -30,21 +33,36 @@ let check_bool name expected got = Alcotest.(check bool) name expected got
 let check_turn name expected got =
   Alcotest.(check (option string)) name expected got
 
-(** Feed the given lines to [read_turn]; return (prompts, turn). *)
+(** A byte source over a fixed string. *)
+let byte_source (s : string) : unit -> char option =
+  let i = ref 0 in
+  fun () ->
+    if !i >= String.length s then None
+    else begin
+      let c = s.[!i] in
+      incr i;
+      Some c
+    end
+
+(** Feed the given lines to [read_turn] as a terminal would (each line's
+    bytes followed by Enter); return (prompts, turn). *)
 let run ~(le : L.t) (lines : string list) : string list * string option =
   let prompts = ref [] in
-  let pending = ref lines in
-  let read_line () =
-    match !pending with
-    | [] -> None
-    | x :: tl ->
-        pending := tl;
-        Some x
+  let read_char =
+    byte_source (String.concat "" (List.map (fun l -> l ^ "\n") lines))
   in
   let turn =
-    L.read_turn le ~feed:(fun s -> prompts := s :: !prompts) ~read_line
+    L.read_turn le ~feed:(fun s -> prompts := s :: !prompts) ~read_char
   in
   (List.rev !prompts, turn)
+
+(** Feed raw bytes to [edit_line]; return (repaints, line). *)
+let run_bytes ~(le : L.t) (bytes : string) : string list * string option =
+  let out = ref [] in
+  let line =
+    L.edit_line le ~feed:(fun s -> out := s :: !out) ~read_byte:(byte_source bytes)
+  in
+  (List.rev !out, line)
 
 (* --- prompt ------------------------------------------------------- *)
 
@@ -133,6 +151,71 @@ let test_eof_mid_form_abandons_turn () =
   Alcotest.(check (option string)) "abandoned" None turn;
   Alcotest.(check (list string)) "not recorded" [] (L.history le)
 
+(* --- line editing ------------------------------------------------- *)
+
+(* The raw bytes an Up arrow produces must recall the previous turn, not
+   reach the reader as [ESC [ A]. *)
+let test_up_arrow_recalls_history () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  ignore (run ~le [ "(+ 1 2)" ]);
+  let _, line = run_bytes ~le "\027[A\n" in
+  check_turn "recalled turn" (Some "(+ 1 2)") line
+
+(* Up then Down comes back to the line that was being typed. *)
+let test_up_down_restores_draft () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  ignore (run ~le [ "(+ 1 2)" ]);
+  let _, line = run_bytes ~le "x\027[A\027[B\n" in
+  check_turn "draft restored" (Some "x") line
+
+(* A bare escape sequence is a key, never text: with no history, Up leaves
+   the line empty instead of inserting "A". *)
+let test_escape_sequence_is_not_text () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  let _, line = run_bytes ~le "\027[A\027[D\n" in
+  check_turn "no stray bytes" (Some "") line
+
+(* Left arrow moves the cursor; the next byte inserts there. *)
+let test_left_arrow_moves_cursor () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  let _, line = run_bytes ~le "ac\027[Db\n" in
+  check_turn "insert at cursor" (Some "abc") line
+
+(* Ctrl-A / Ctrl-E: home then insert, end then append. *)
+let test_ctrl_a_and_ctrl_e () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  let _, line = run_bytes ~le "bc\001a\005d\n" in
+  check_turn "home + end" (Some "abcd") line
+
+(* Backspace removes behind the cursor; Delete removes under it. *)
+let test_backspace_and_delete () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  let _, line = run_bytes ~le "ab\127\n" in
+  check_turn "backspace" (Some "a") line;
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  let _, line = run_bytes ~le "ab\001\027[3~\n" in
+  check_turn "delete at home" (Some "b") line
+
+(* Ctrl-U clears the line without ending the session. *)
+let test_ctrl_u_clears_line () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  let _, line = run_bytes ~le "junk\021(+ 1 2)\n" in
+  check_turn "cleared then retyped" (Some "(+ 1 2)") line
+
+(* Cursor moves repaint the prompt; plain typing echoes through the
+   operator's terminal and repaints nothing. *)
+let test_repaint_only_when_cursor_moves () =
+  let le = L.create ~username:"alice" ~branch:"alice/main" in
+  ignore (run ~le [ "(+ 1 2)" ]);
+  let repaints, _ = run_bytes ~le "ab\027[D\027[A\n" in
+  Alcotest.(check bool) "repaint on move/recall" true (repaints <> []);
+  Alcotest.(check string) "repaint repaints the prompt" "alice/main> "
+    (match repaints with r :: _ -> (
+       match String.index_opt r '\r' with
+       | Some i -> String.sub r (i + 1) 11
+       | None -> r)
+     | [] -> "")
+
 (* --- history ------------------------------------------------------ *)
 
 let test_history_newest_first_and_bounded () =
@@ -203,6 +286,18 @@ let () =
         ; Alcotest.test_case "quit" `Quick test_quit_escape
         ; Alcotest.test_case "eof mid form" `Quick
             test_eof_mid_form_abandons_turn ] )
+    ; ( "editing"
+      , [ Alcotest.test_case "up recalls" `Quick test_up_arrow_recalls_history
+        ; Alcotest.test_case "up/down draft" `Quick test_up_down_restores_draft
+        ; Alcotest.test_case "escape is a key" `Quick
+            test_escape_sequence_is_not_text
+        ; Alcotest.test_case "left arrow" `Quick test_left_arrow_moves_cursor
+        ; Alcotest.test_case "ctrl-a/ctrl-e" `Quick test_ctrl_a_and_ctrl_e
+        ; Alcotest.test_case "backspace/delete" `Quick
+            test_backspace_and_delete
+        ; Alcotest.test_case "ctrl-u" `Quick test_ctrl_u_clears_line
+        ; Alcotest.test_case "repaint" `Quick
+            test_repaint_only_when_cursor_moves ] )
     ; ( "history"
       , [ Alcotest.test_case "bounded, newest first" `Quick
             test_history_newest_first_and_bounded

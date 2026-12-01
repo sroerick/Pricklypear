@@ -30,12 +30,19 @@ let write_str oc (s : string) : unit =
    for REPL turns). Returns false on EOF / :quit.
 
    spec.pp.borge.image#image/repl-experience: the line shaping lives in
-   lineedit.ml — prompt ([user/branch>]), multi-line accumulation until
-   Reader.is_complete, per-connection history, and error printing. This
-   function only wires the socket to it and evaluates the completed turn. *)
-let repl_line (br : Eio.Buf_read.t) : string option =
-  match Eio.Buf_read.line br with
-  | line -> Some line
+   lineedit.ml — prompt ([user/branch>]), line editing (cursor movement,
+   history up/down, Ctrl-A/E, backspace, delete), multi-line accumulation
+   until Reader.is_complete, per-connection history, and error printing.
+   This function only wires the socket to it and evaluates the completed
+   turn.
+
+   The socket feeds the editor ONE BYTE at a time: key-at-a-time is what
+   lets lineedit.ml see [ESC [ A] as an up arrow instead of a whole line
+   that already contains the escape bytes. *)
+let repl_char (br : Eio.Buf_read.t) : char option =
+  match Eio.Buf_read.take 1 br with
+  | s when String.length s = 1 -> Some s.[0]
+  | _ -> Some '\n'
   | exception End_of_file -> None
   | exception Sys.Break -> None
 
@@ -43,7 +50,7 @@ let repl_turn ~(session : Session.t) ~(le : Lineedit.t)
     ~(br : Eio.Buf_read.t) ~oc : bool =
   match
     Lineedit.read_turn le ~feed:(fun s -> write_str oc s)
-      ~read_line:(fun () -> repl_line br)
+      ~read_char:(fun () -> repl_char br)
   with
   | None -> false
   | Some "" -> true
