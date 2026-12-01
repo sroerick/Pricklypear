@@ -794,6 +794,31 @@ let cue_sheet ~project ~cut ~takes (g : audio_graph) =
     @ line_rows)
   ^ "\n"
 
+(* The filter graph the bounce script carries: the picture's own audio, one
+   branch per chosen read (unity) and one per cue (the row's own gain_db),
+   mixed with normalize=0 so a row's gain means what it says, then the
+   preset's limiter when the preset has one. *)
+let bounce_filter ~project ~cut ~reads (g : audio_graph) =
+  let p = mix_preset "dailies" in
+  let cues = cues_of_cut g.ag_cues ~project ~cut in
+  let afmt = "aformat=sample_fmts=fltp:sample_rates=48000" in
+  let chains =
+    [ Printf.sprintf "[0:a]%s,volume=1.0[b0]" afmt ]
+    @ List.init reads (fun i ->
+          Printf.sprintf "[%d:a]%s,volume=1.0[b%d]" (i + 1) afmt (i + 1))
+    @ List.mapi
+        (fun i c ->
+          Printf.sprintf "[%d:a]%s,volume=%ddB[b%d]" (reads + i + 1) afmt
+            c.cq_gain_db (reads + i + 1))
+        cues
+  in
+  let n = 1 + reads + List.length cues in
+  String.concat ";" chains ^ ";"
+  ^ String.concat "" (List.init n (fun i -> Printf.sprintf "[b%d]" i))
+  ^ Printf.sprintf "amix=inputs=%d:normalize=0" n
+  ^ (if p.mp_limiter then ",alimiter=limit=0.95" else "")
+  ^ "[aout]"
+
 (* A shell script the operator reviews and runs: chosen picture (MEDIA root)
    plus the dialogue takes and the cue bed/hits, dailies preset encode. *)
 let bounce_script ~project ~cut ~takes (g : audio_graph) =
@@ -815,6 +840,17 @@ let bounce_script ~project ~cut ~takes (g : audio_graph) =
           c.cq_gain_db c.cq_loop)
       (cues_of_cut g.ag_cues ~project ~cut)
   in
+  (* The cue beds and hits are inputs too: the filter graph folds them in
+     after the reads, in cue order, so the input index the filter names and
+     the -i line here stay in step. *)
+  let cue_inputs =
+    List.map
+      (fun c ->
+        Printf.sprintf "%s  -i \"$MEDIA/%s\" \\"
+          (if c.cq_loop then "-stream_loop -1 " else "")
+          c.cq_asset)
+      (cues_of_cut g.ag_cues ~project ~cut)
+  in
   String.concat "\n"
     ([
        "#!/bin/sh";
@@ -829,9 +865,11 @@ let bounce_script ~project ~cut ~takes (g : audio_graph) =
      ]
     @ cue_comments
     @ dialogue_inputs
+    @ cue_inputs
     @ [
         "ffmpeg -y -i \"$MEDIA/picture.mov\" \\";
-        "  -filter_complex \"[0:a]volume=1.0[aout]\" \\";
+        Printf.sprintf "  -filter_complex \"%s\" \\"
+          (bounce_filter ~project ~cut ~reads:(List.length dialogue_inputs) g);
         "  -map 0:v -map \"[aout]\" \\";
         "  -c:v libx264 -preset " ^ p.mp_encode ^ " -crf 23 \\";
         "  -c:a aac -b:a 160k \"$OUT\"";

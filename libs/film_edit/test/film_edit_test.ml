@@ -484,7 +484,18 @@ let test_sound () =
   let script_txt = read_file script in
   Alcotest.(check bool) "the script is an ffmpeg bounce of the cut" true
     (contains script_txt "ffmpeg"
-    && contains script_txt "dailies-short-01-cut-a.mp4")
+    && contains script_txt "dailies-short-01-cut-a.mp4");
+  Alcotest.(check bool) "the script carries the chosen read as an input" true
+    (contains script_txt "-i \"$MEDIA/takes/mara-at-window-1.wav\"");
+  Alcotest.(check bool) "the script carries each cue asset as an input" true
+    (contains script_txt "-i \"$MEDIA/theme-A\""
+    && contains script_txt "-i \"$MEDIA/door-slam\"");
+  Alcotest.(check bool) "the script applies the cue's gain_db" true
+    (contains script_txt "volume=-3dB");
+  Alcotest.(check bool) "the graph mixes picture + one read + two cues" true
+    (contains script_txt "amix=inputs=4:normalize=0");
+  Alcotest.(check bool) "the dailies preset's limiter is in the graph" true
+    (contains script_txt "alimiter=limit=0.95")
 
 (* 9. edl-and-export: identical rows hash identically, the MLT XML and the
    Blender VSE script land on disk, and re-importing GUI edits rebuilds the
