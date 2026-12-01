@@ -102,5 +102,18 @@ if [ -f "$PLUGINS/pp-borge/drift_card.py" ]; then
   ok "pp-borge drift self-test"
 fi
 
+# borge/local-first.borg#local-first/client-packages: libs/sync and
+# libs/replication are seeded stubs of the client-sync surface. Each must
+# keep declaring an importable name on system/main; neither carries
+# behavior until the client-sync make lands (the subsection flips
+# implemented then).
+for seed in sync replication; do
+  lib="$PP_ROOT/libs/$seed/lib.pp"
+  [ -f "$lib" ] || fail "missing client-packages seed $PP_ROOT/libs/$seed/lib.pp"
+  grep -Eq "^\(define[[:space:]]+$seed/[A-Za-z0-9_/?!<>=*+-]+" "$lib" \
+    || fail "libs/$seed/lib.pp declares no importable ($seed/...) name"
+  ok "client-packages seed $seed"
+done
+
 ok "plugins root: $PLUGINS ($n package(s))"
 printf 'COUNTS run=%d passed=%d failed=0 skipped=0\n' "$passed" "$passed"
