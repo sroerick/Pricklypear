@@ -212,7 +212,7 @@ let test_repaint_only_when_cursor_moves () =
   Alcotest.(check string) "repaint repaints the prompt" "alice/main> "
     (match repaints with r :: _ -> (
        match String.index_opt r '\r' with
-       | Some i -> String.sub r (i + 1) 11
+       | Some i -> String.sub r (i + 1) (String.length (L.prompt le))
        | None -> r)
      | [] -> "")
 
