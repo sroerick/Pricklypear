@@ -2756,6 +2756,42 @@ let test_rp_policy () =
   Alcotest.(check bool) "POLICY-3 non-review column" false
     (Supervisor.noverdict_column "CODE")
 
+(* spec-book reconcile (pricklypear.borg#run-primitive, 2026-12 note): the
+   section's status note names the supervisor API that proves the chapter
+   shipped, plus the claim cases that pin it. The names in the note are only
+   honest while the API answers to them, so wire the executable half here: a
+   rename on either side turns the note provably stale instead of quietly
+   wrong. *)
+let test_rp_spec_book () =
+  let cfg = Supervisor.config () in
+  Alcotest.(check bool) "note: run rows" true
+    (Supervisor.contains_sub "workstreams/run-new"
+       (Supervisor.run_new_expr cfg ~card:"c" ~list_id:"l"
+          ~from_state:"TODO"));
+  Alcotest.(check bool) "note: guarded claim" true
+    (Supervisor.contains_sub "workstreams/run-claim"
+       (Supervisor.run_claim_expr cfg "run-1"));
+  Alcotest.(check int) "note: ttl floor" 600
+    (Supervisor.ttl_s
+       { cfg with Supervisor.step_wall_s = 1; Supervisor.tick_s = 1 });
+  Alcotest.(check bool) "note: one step" true
+    (Yojson.Safe.from_string (Supervisor.steps_initial cfg)
+     |> Yojson.Safe.Util.to_list
+     |> function [] -> false | _ :: _ -> true);
+  Alcotest.(check bool) "note: failure ladder" true
+    (Supervisor.failure_action cfg ~wall_exceeded:false ~transient:false
+       ~attempts:1
+    = Supervisor.Dead);
+  Alcotest.(check string) "note: derived evidence kind" "cited"
+    (match
+       Supervisor.evidence_entry
+         (Supervisor.evidence_caller ~identity:"pp-supervisor" ~asserting:""
+            ~probes:[] ())
+         ~ref:"logs/pp-flow-1.log" ~note:"suite" ()
+     with
+     | Ok j -> rp_member "kind" (rp_json j) |> Yojson.Safe.Util.to_string
+     | Error e -> Alcotest.fail (Supervisor.evidence_error_message e))
+
 let () =
   Eio_main.run @@ fun env ->
   let rt = Runtime.make () in

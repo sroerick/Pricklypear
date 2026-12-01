@@ -825,8 +825,10 @@
      run-usage-set, run-result, run-save, run-all, run-reap), the phase-2
      supervisor contract in glochid/pp/supervisor.ml (run_new_expr,
      run_claim_expr, ttl_s, steps_initial, failure_action,
-     evidence_kind derivation), and the glochid run-primitive-claims /
-     run-primitive-supervisor / evidence-kind-derived alcotest cases. The
+     evidence_kind derivation), and the glochid run-primitive-claims
+     (project/run-row/lifecycle/resume-semantics/supervisor-tick/
+     budget-accounting/evidence/evidence-kind-derived/identity-row-attribution/
+     policy-register-defaults) and run-supervisor alcotest suites. The
      identity and policy-register subsections remain (status planned) inside
      the chapter — they are tracked there, not by this section's status. The
      section was also re-indented to the file's two-space sibling style so
