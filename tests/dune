@@ -69,6 +69,18 @@
  (modules pp_book_out_of_scope)
  (deps ../borge/habitat-book.borg ../image/lib/http_core.ml))
 
+; bumpers#chapter-boundaries (borge/bumpers.borg) names the chapter's explicit
+; non-homes so drift has a file to point at: the notices WIRE FIELD belongs to
+; prim-seam's shared-codec section, eval semantics to lisp-interpreter, route
+; legality to image.borg, the ui catalog to the habitat note, and tree-time is
+; the record layer beneath staleness notices.  The pins hold those sentences
+; plus the define-contract freeze they lean on, so a bumpers make that edits
+; define's return contract reddens the build instead of drifting silently.
+(test
+ (name pp_bumpers_pins)
+ (modules pp_bumpers_pins)
+ (deps ../borge/bumpers.borg ../borge/lisp-interpreter.borg))
+
 ; MR4: the monorepo merge must be described in-tree, and its records (deploy
 ; manifest, cutover log, factory repo config) must name the path-filtered
 ; deploy law and the one-repo resolution.  Depending on the root promote
