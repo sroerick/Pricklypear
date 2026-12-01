@@ -78,4 +78,26 @@ let () =
      with every field supplied (no empty placeholder in the new entry). *)
   check "libs/todo/lib.pp" todo_lib
     "(todo/nav-link view \"doasq\" \"doasq\" \"approvals\")";
+  (* (h) spec.pp.borge.security#laws/high-level/cactus: the cactus doctrine
+     is the stated answer to "infinite attackers" — cheap idle metabolism,
+     spiny traversal, no honey pot, replaceability, and the immune-system
+     split between cheap reversible measures and human-queued irreversible
+     ones. It is doctrine, so the guard is that the chapter still SAYS it
+     and still binds it to the mechanisms that make it structural. *)
+  let security = read "../borge/security.borg" in
+  check "borge/security.borg" security "(subsection cactus";
+  check "borge/security.borg" security "become unworth biting";
+  check "borge/security.borg" security "metabolically cheap";
+  check "borge/security.borg" security "no honey pot";
+  check "borge/security.borg" security "LLM keys sealed per user";
+  check "borge/security.borg" security
+    "content-addressed, hash-domained, versioned, RLS-floored data";
+  check "borge/security.borg" security "identity is a key that outlives any body";
+  check "borge/security.borg" security
+    "every irreversible measure queues for a human";
+  check "borge/security.borg" security
+    "the cactus does not defeat the desert; it becomes so cheap, so spiny, \
+     and so unproductive to eat that the desert stops trying.";
+  check "borge/security.borg" security
+    "Spec section pp/borge/security.borg#laws/high-level/cactus is implemented";
   if !failures > 0 then exit 1
