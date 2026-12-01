@@ -212,6 +212,26 @@ let test_ledger () =
   has "(find-rows (quote upsets-rule) \"live\" \"true\"";
   has "phone-in-hand"
 
+let test_face_wiring () =
+  (* each face is wired to its listed parts: the drill reads the trailing mid
+     param and renders all three panels, the board refreshes in place, the
+     rules face reads the rule rows, and the ledger renders open + settled +
+     equity + the band strip beside its metric. *)
+  has "(request-param \"mid\")";
+  has "(upsets/cs/flow-table mid)";
+  has "(upsets/cs/related mid)";
+  has "(html/attr \"hx-swap\" \"innerHTML\")";
+  has "(upsets/cs/cluster-table";
+  has "(upsets/cs/rule-rows (rows (quote upsets-rule) 200)";
+  has "(upsets/cs/orders-table open-orders";
+  has "(upsets/cs/orders-table settled";
+  has "(upsets/cs/band-strip (rows (quote upsets-tax) 20) \"\")";
+  (* settle runs as a shipped-off schedule over the resolved set *)
+  has "(list \"upsets-settle\" \"*/10 * * * *\" \"upsets/settle\")";
+  (* one take: the order row first, then the alert — an alert never fires
+     except on a take of an existing signal *)
+  has "(upsets/alert sig-id mid side size)"
+
 let test_band_discipline () =
   (* L-1 in the UI: no metric cell ships without its base-rate band *)
   has "(define upsets/cs/cell";
@@ -265,6 +285,7 @@ let () =
       ("board", [ Alcotest.test_case "ranked + evidence + htmx" `Quick test_board ]);
       ("drill", [ Alcotest.test_case "sparkline + flow + cooc" `Quick test_drill ]);
       ("ledger", [ Alcotest.test_case "take -> settle -> positions" `Quick test_ledger ]);
+      ("faces", [ Alcotest.test_case "face wiring" `Quick test_face_wiring ]);
       ("band", [ Alcotest.test_case "L-1 band beside metrics" `Quick test_band_discipline ]);
       ("band-label", [ Alcotest.test_case "band label" `Quick test_band_label ]);
       ("paper-math", [ Alcotest.test_case "fill/settle parity" `Quick test_paper_math ]);
