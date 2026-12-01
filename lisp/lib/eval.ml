@@ -32,6 +32,11 @@ let note_prim_db = Budget.note_prim_db
 let note_fn_call = Budget.note_fn_call
 let tick = Budget.tick
 
+(** multi-user/permissions (author-runs-as-author): the author installed
+    by the App dispatch for the call currently executing, if any. Data
+    prims consult this instead of the session identity. *)
+let current_author_name = Budget.current_author_name
+
 (** A primitive for pure tests / name registration: sync function.
     Image I/O prims are NOT stored here as Lwt — the rim handler owns those.
     Eval always [perform]s; [run_sync] invokes these sync fns. *)
@@ -347,6 +352,14 @@ let rec eval_step
                 (match f, step with
                  | VLambda _, Cont _ ->
                      budget.current_fn <- Some name;
+                     (* multi-user/permissions (setuid): a function
+                        executes with ITS AUTHOR's data permissions. The
+                        author comes from the EXECUTED binding, never the
+                        session user; unrecorded names (let-locals, REPL
+                        defines) keep the enclosing author. *)
+                     (match Env.author_of env name with
+                      | Some a -> budget.current_author <- Some a
+                      | None -> ());
                      note_fn_call name;
                      (* debug call tree: bracket the span flat
                         [current_fn] attributes to this fn *)
@@ -372,10 +385,14 @@ and eval
   (e : expr)
   : value =
   let prev_fn = budget.current_fn in
+  let prev_author = budget.current_author in
   let rec loop env e =
     match eval_step ~budget ~prims env e with
     | Done v ->
         budget.current_fn <- prev_fn;
+        (* the author installed for the call unwinds with it (setuid
+           return: the caller sees its own permissions again) *)
+        budget.current_author <- prev_author;
         v
     | Cont (env', e') -> loop env' e'
   in

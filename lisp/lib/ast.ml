@@ -74,10 +74,17 @@ and thunk_payload = {
 }
 
 (** Lexical environment: a local binding table plus an optional parent
-    closure chain; lookup walks toward the root. *)
+    closure chain; lookup walks toward the root. [authors] records, per
+    bound NAME, the identity that authored it (multi-user/permissions:
+    author-runs-as-author). The image loader fills it from
+    function_defs.author at load time; the evaluator reads it when a
+    named binding is APPLIED and installs that author as the eval's
+    current-author for the call. Names absent here (let-locals, REPL
+    defines) fall back to the session identity. *)
 and env = {
   bindings : (string, value) Hashtbl.t;
   parent : env option;
+  authors : (string, string) Hashtbl.t;
 }
 
 (** Raised on interpreter errors. The REPL catches these, prints them

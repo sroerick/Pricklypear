@@ -25,6 +25,14 @@ type budget = {
   mutable steps : int;
   limit : int;
   mutable current_fn : string option;
+  (* multi-user/permissions (author-runs-as-author): the author of the
+     binding currently EXECUTING, set by the evaluator's App dispatch
+     from the callee's recorded author, not from the session identity.
+     Data prims consult this for permission filtering, so a call into
+     alice's function reads alice's rows whatever the caller is. [None]
+     outside a call, or for bindings with no recorded author — prims
+     then fall back to the session user (pre-setuid behavior). *)
+  mutable current_author : string option;
   mutable prim_calls : int;
   mutable db_hits : int;
   mutable db_ms : float;
@@ -71,6 +79,7 @@ let make_budget ?(limit = default_limit) () : budget =
     steps = 0;
     limit;
     current_fn = None;
+    current_author = None;
     prim_calls = 0;
     db_hits = 0;
     db_ms = 0.;
@@ -165,6 +174,13 @@ let current () : budget option =
     "the request that forces pays". *)
 let current_or_fresh () : budget =
   match current () with Some b -> b | None -> make_budget ()
+
+(** The author of the binding currently executing on the calling fiber
+    (multi-user/permissions: author-runs-as-author). [None] when no call
+    is in flight or the callee has no recorded author — data prims then
+    fall back to the session identity (pre-setuid behavior). *)
+let current_author_name () : string option =
+  match current () with Some b -> b.current_author | None -> None
 
 (** Remaining steps on the current budget (0 if none active). *)
 let budget_remaining_steps () : int =

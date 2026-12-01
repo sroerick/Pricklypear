@@ -103,12 +103,18 @@ let dispatch (t : t) (name : string) (args : value list) : prim_result =
 let prim_whoami_fn ~(username_fn : unit -> string) (_ : value list) : value =
   VStr (username_fn ())
 
-(* (current-author) -> VStr. Same as whoami for now; reserved for
-   the multi-user permission model where (current-author) consults
-   the binding being executed rather than the session. *)
+(* (current-author) -> VStr. multi-user/permissions (author-runs-as-author):
+   the author of the binding being EXECUTED, not the session user. The
+   evaluator installs that author on the eval budget when a named binding
+   whose author the loader recorded is applied (lisp/lib/eval.ml); data
+   prims confine by the same value (crud.ml session_user). Outside a call
+   — or for a binding with no recorded author (let-locals, REPL defines) —
+   this is the session identity, which IS the author there. *)
 let prim_current_author_fn ~(username_fn : unit -> string)
     (_ : value list) : value =
-  VStr (username_fn ())
+  match Pricklypear_lisp.Budget.current_author_name () with
+  | Some a when a <> "" -> VStr a
+  | _ -> VStr (username_fn ())
 
 (* (list-bindings) -> VList of binding-name VStrs. Lists all names
    currently visible in the session env. *)
