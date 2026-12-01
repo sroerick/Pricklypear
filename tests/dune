@@ -25,6 +25,14 @@
  (libraries filmstrip filmstrip_shared)
  (deps ../libs/filmstrip/filmstrip.ml))
 
+; The ukulele chapter is a pure Nopales package (libs/uke/lib.pp), so the
+; regression surface an OCaml test can hold is the package file plus the
+; chapter's own neighborhood section: move a shape, ask what it became.
+(test
+ (name pp_uke_mechanism)
+ (modules pp_uke_mechanism)
+ (deps ../libs/uke/lib.pp ../borge/ukulele.borg))
+
 (test
  (name pp_clean_build_pins)
  (modules pp_clean_build_pins)

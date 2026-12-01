@@ -51,7 +51,7 @@
 
  (section neighborhood
   (doc "The uke-native discovery surface: move a SHAPE, then ask what it became. Build a graph over generated shapes with edges for single-finger moves (one string changes fret by -2..+2, others fixed), slides (all fretted strings shift by the same amount), and open-string pedals (one string returns to 0 while others move). Each node exposes its name set from the naming section, so the graph is simultaneously a chord-finding tool and a voice-leading map. Symmetry becomes visible rather than mystical: sliding a dim7 shape by 3 frets returns the SAME pc set under a different root name, and sliding an aug shape by 4 does the same; the neck repeats. This section is the formal answer to 'I can operate completely off string proximity' — proximity is an edge in a finite, inspectable graph, not a vibe.")
-  (status planned)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
