@@ -378,7 +378,7 @@
 
 (define upsets/flow-agg
   (lambda
-    (trades tok-yes agg)
+    (trades tok-yes since agg)
     (if
       (null? trades)
       agg
@@ -389,12 +389,14 @@
             (usd
               (*
                 (upsets/num-or (dict-get t "size") 0)
-                (upsets/num-or (dict-get t "price") 0))))
+                (upsets/num-or (dict-get t "price") 0)))
+            (ts (floor (upsets/num-or (dict-get t "timestamp") 0))))
           (if
             (or
               (not (string-eq side-raw "BUY"))
-              (< usd upsets/min-trade-usd))
-            (upsets/flow-agg rest tok-yes agg)
+              (< usd upsets/min-trade-usd)
+              (<= ts since))
+            (upsets/flow-agg rest tok-yes since agg)
             (let
               ((oside
                   (if
@@ -406,11 +408,11 @@
                 (wallet
                   (upsets/str-or
                     (dict-get t "pseudonym")
-                    (upsets/str-or (dict-get t "proxyWallet") "?")))
-                (ts (floor (upsets/num-or (dict-get t "timestamp") 0))))
+                    (upsets/str-or (dict-get t "proxyWallet") "?"))))
               (upsets/flow-agg
                 rest
                 tok-yes
+                since
                 (upsets/flow-agg-add
                   agg
                   (string-append wallet "|" oside)
@@ -456,12 +458,28 @@
         (create (quote wallet-flow) (upsets/flow-row-json mid (car agg)))
         (upsets/flow-write mid (cdr agg) (+ written 1))))))
 
+(define upsets/flow-max-ts
+  (lambda
+    (trades acc)
+    (if
+      (null? trades)
+      acc
+      (upsets/flow-max-ts
+        (cdr trades)
+        (upsets/max2
+          acc
+          (floor (upsets/num-or (dict-get (car trades) "timestamp") 0))))))
+  "Newest print timestamp on one data-api page; the flow watermark advance.")
+
 (define upsets/flow-market
   (lambda
     (row)
     (let
-      ((mid (as-str (dict-get (cdr row) "condition-id")))
-        (tok (as-str (dict-get (cdr row) "token-yes"))))
+      ((rid (car row))
+        (fields (cdr row))
+        (mid (as-str (dict-get (cdr row) "condition-id")))
+        (tok (as-str (dict-get (cdr row) "token-yes")))
+        (since (upsets/num-or (dict-get (cdr row) "last-flow-ts") 0)))
       (let
         ((trades
           (upsets/fetch-json
@@ -471,10 +489,35 @@
               mid
               "&limit="
               (as-str upsets/flow-chunk)))))
-        (upsets/flow-write
-          mid
-          (upsets/flow-agg trades tok (list))
-          0)))))
+        (let
+          ((written
+            (upsets/flow-write
+              mid
+              (upsets/flow-agg trades tok since (list))
+              0)))
+          (begin
+            (if
+              (> written 0)
+              (update
+                (quote pm-market)
+                rid
+                (upsets/market-json
+                  (upsets/str-or (dict-get fields "question") "")
+                  (upsets/str-or (dict-get fields "slug") "")
+                  mid
+                  tok
+                  (upsets/str-or (dict-get fields "token-no") "")
+                  (upsets/num-or (dict-get fields "vol") 0)
+                  (upsets/str-or (dict-get fields "end") "")
+                  "open"
+                  (upsets/num-or (dict-get fields "last-odds") 1)
+                  (upsets/num-or (dict-get fields "observed-at") 0)
+                  (string-eq (as-str (dict-get fields "watched")) "true")
+                  (upsets/num-or (dict-get fields "last-odds-ts") 0)
+                  (upsets/flow-max-ts trades since)))
+              ())
+            written))))))
+  "Fetch one watched market's prints, fold only the ones newer than last-flow-ts, then bump that watermark; an immediate re-run therefore writes no rows (no duplicate wallet-flow state)."
 
 (define upsets/poll-flow
   (lambda () (with-step "flow" (lambda () (upsets/flow-loop (upsets/watched-rows) 0 0))))
