@@ -76,6 +76,9 @@
   (subsection tree-model
    (doc "The tree: one root, typed nodes, path addressing")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/tree_store.ml migrations/009_tree.sql
     migrations/016_seed_single_source.sql migrations/027_hash_domain.sql)
    (details
@@ -345,6 +348,9 @@
   (subsection typed-nodes
    (doc "Every node has a type; types are the data-modelling layer")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/tree_store.ml image/lib/crud.ml image/lib/session.ml)
    (details
     (doc (|
@@ -431,6 +437,9 @@
   (subsection tree-datum-prims
    (doc "Tree prims are a complete data API: tree/upsert, tree/move, tree/delete operate on datum nodes, not only hierarchical kinds")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml)
    (details
     (doc (|
@@ -544,6 +553,9 @@
   (subsection tree-read-prims
    (doc "Explicit read prims over the one tree: tree/children-of for one level, tree/subtree for a capped all-descendants payload")  
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml)
    (details
     (doc (|
@@ -606,6 +618,9 @@
   (subsection sibling-order
    (doc "Children have a user-controlled order; the tree answers next/prev/first/last")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/025_sibling_order.sql image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml)
    (details
     (doc (|
@@ -665,6 +680,9 @@
   (subsection tree-path-prims
    (doc "Kernel path algebra: one canonical set, replacing per-package string hacks")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml)
    (details
     (doc (|
@@ -705,7 +723,10 @@
     (smoke "notes/tree/parent-of and kernel tree/parent agree on the notes corpus")))
   (subsection tree-edges
    (doc "Links between nodes are first-class typed nodes — the graph is nodes AND edges")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/026_tree_edges.sql image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml)
    (* agent note (|2026-08-28 make pass (tree-traversal branch): edges +
       prims implemented and smoked (link/unlink/out-links/backlinks,
@@ -804,6 +825,9 @@
   (subsection tree-browser
    (doc "Generic /tree face over tree_nodes: navigate any subtree on the session lens")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/http_tree.ml image/lib/http.ml image/lib/http_core.ml image/lib/tree_store.ml)
    (details
     (doc (|
@@ -850,6 +874,9 @@
   (subsection projections
    (doc "SQL over the tree: relational rows are derived, not truth")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/009_tree.sql)
    (details
     (doc (|
@@ -916,6 +943,9 @@
   (subsection branching-interaction
    (doc "Branches as tree lenses; the /data question; merge as tree-diff")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
    (* agent note (|2026-09-04 /data gains a THIRD compartment (planned): data.s.<space>.* member-gated shared spaces for multi-identity collaboration (a human + their agent users on shared projects; full spec + rejected alternatives at branching.shared-data-spaces). NOT org-level branches — branches stay code-only; a space is single-head, multi-writer on the server, and inherits data.shared's local-first sync policy (pull + propose, server-authoritative) for client lenses. The 'deliberate grants mechanism' phrase in the DECISION text below was the placeholder this fills. The 2026-08-02 isolation rule and the 2026-08-14 single-head stance are PRESERVED: spaces are single-head; the versioning axis stays data.l.*; fork/merge/promote still never touch a datum node of any compartment.|) *)
    (* agent note (|2026-08-02 /data DECISION revised to USER-OWNED data (resolves BORGE-1785693032): datum under data.u.<user>.* + data.shared.*, RLS floor keyed on user. An earlier branch-keyed draft (b.<branch>.data.*) was rejected as a leaky abstraction — encoded user ownership in a branch path, then needed fork/merge carve-outs. Three-way tree-diff merge / promote-as-pointer-move still incomplete vs scaffolding promote. Code still on the old shared pile — spec leads code here.|) *)
    (* agent note (|2026-08-14 DATA-BRANCHING BOUNDARY (design discussion, with local-first): single-head, user-keyed data STANDS — but it is a current-shape decision, not a hard no forever. Split MECHANISM from CONCEPT: (1) MECHANISM is SHARED — the 3-way tree-diff merge (subtree/node hashes) is one generic tool for both code lenses AND local-first data sync; do not build two merge algorithms. (2) CONCEPT is NOT branchable — data has no user-facing branch concept (no checkout, no 'dev copy of your todos', no lens-walking data). A device lens snapshot (admin/laptop) is SYN/MERGE-BASE METADATA — a replication convenience — not a sibling world; data is SPATIAL (which copy of one datum), not TEMPORAL (which version of the world). Local-first sync gets its merge base from (branch, generation) snapshot pins + node hashes, NOT from making data semantically branchable. REOPEN TRIGGER (falsifies the boundary): a real feature where a USER forks their OWN data to experiment and later merges it back (e.g. clone my notes, rewrite offline over a week, reintegrate). If that use case becomes real, user-keyed flat data creaks and this boundary gets a plan-phase re-look — with the branch-keyed rejection above as the explicit prior to beat. Near-term evidence single-head is right: local-first's first payloads (transcript appends, memory LWW) are deliberately single-head.|) *)
@@ -1096,7 +1126,10 @@
     (smoke "RLS floor: SET LOCAL pp.user=bob; direct SQL SELECT of data.u.alice.* returns zero rows")))
   (subsection migration-plan
    (doc "Phased cutover: shadow tree → flip reads → projections derive → retire tables")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02 confirm: 009_tree + mirrors + tree_store + verify_one_tree.sh (P0–P2 territory). Phase 3 retire scaffolding tables not done; PP_TREE_* knobs remain. Added Phase 2b (data user-scoping backfill keyed off author + RLS on user) per the /data revision.|) *)
    (implements migrations/009_tree.sql image/lib/store.ml image/lib/crud.ml)
    (details
@@ -1186,6 +1219,11 @@
   (subsection non-goals
    (doc "What one-tree is NOT")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/one-tree.borg#one-tree/non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          - NOT a new database. Postgres is A physical substrate

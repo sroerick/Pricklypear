@@ -18,6 +18,11 @@
   (subsection positioning
    (doc "What the agent is and is not — the PRODUCT, against prim-seam (the capability) and the image (the authority)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/glochid.borg#agent/positioning is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          IS:
@@ -91,7 +96,10 @@
 
   (subsection nopales-embed
    (doc "Embedding pricklypear-lisp as the host of the plugin environment")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/control.ml lisp/lib/eval.ml glochid/lib/runtime.ml)
    (verify
     (test "a .pp plugin file defining an event handler is loaded at startup and its handler fires on the agent loop's tool_call event")
@@ -159,7 +167,10 @@
 
   (subsection agent-loop
    (doc "The minimal agent turn loop and tool registry")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
     (implements llm/lib/loop.ml llm/lib/provider.ml llm/lib/tools.ml llm/lib/default_host.ml llm/test/loop_test.ml common/lib/llm_codec.ml llm/lib/envcfg.ml llm/lib/harness.ml llm/lib/mock.ml httpc/pp_http.ml)
    (verify
     (test "a mock provider emitting one tool call round-trips: tool executes, result message is appended, loop makes exactly one follow-up model call")
@@ -215,7 +226,10 @@
 
   (subsection plugin-model
    (doc "Nopales plugin API: events, custom tools, commands, session REPL")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (implements glochid/lib/plugins.ml glochid/test/glochid_test.ml glochid/bin/main.ml)
    (verify
     (test "loading order: global plugins then project plugins; a project plugin can redefine a global binding")
@@ -271,6 +285,9 @@
   (subsection agent-route-table
    (doc "The Nopales route table: route, route/lookup, route/dispatch — THE HOST SEAM between the agent and the image (hypermedia-harness.request-runner). Identical Nopales signatures, host-local backing. Routes bind a path to a Nopales render handler the same way the image's (route ...) does.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements glochid/lib/runtime.ml hostkit/host_seam.ml hostkit/http_kit.ml hostkit/multipart_emitter.ml)
    (verify
     (test "glochid-route-table / register-and-render: a (route \"/chat\" \"chat/render\") registered by a plugin makes /chat resolvable via route/lookup and renderable via route/dispatch (which invokes the handler through Runtime.apply_value under the eval rim and returns the rendered raw-HTML VStr)")
@@ -324,6 +341,9 @@
   (subsection surfaces
    (doc "Interaction surfaces: HTML primary, line REPL secondary. The chat/agent surface is NOPALES-AUTHORED htmx fragments + multipart streaming; the stream is emitted by OCaml, the fragments by Nopales.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements glochid/lib/http_ui.ml glochid/lib/lifecycle.ml glochid/lib/runtime.ml glochid/lib/surface.ml libs/html/lib.pp libs/hyper/lib.pp scripts/probe_glochid_clear.mjs scripts/probe_glochid_input.mjs scripts/smoke_glochid_cdp.mjs scripts/smoke_glochid_surface.sh)
    (verify
     (smoke "surfaces / nopales-routes: agent boots and serves the NOPALES-authored chat + code pages on the route table (/ and /code), redefinable from the session REPL without restart")
@@ -406,6 +426,9 @@
   (subsection filmstrip-shell
    (doc "The glochid shell IS a filmstrip (filmstrip.borg, working on the agent host): a LEFT-RAIL sidebar shell — the cascade strip and the AXIS toggle are retired on this host (operator decisions 2026-09-19/2026-09-20). The rail's first controlbox word is a zero-JS <details> START MENU (entries POST /filmstrip/open, open-or-focus) in place of the old separate cascade/launchbar column; the start menu reads the agent's OWN surfaces (chat/code/bindings/sessions/settings, all leaves). The FOCUSED main pane is lifted into the main window (position:fixed — open-or-focus jumps it there). The shell axis is pinned to col (sidebar); glochid/axis returns col unconditionally and the #fs-axis sentinel stays inert (CSS :has keys the sidebar layout off it). Same seam as the habitat shell — Nopales fragments on the agent route table — with two host seams swapped: the workspace row persists to a LOCAL file (fs prims), and the app list is the agent's own surfaces, not by todo/notes/calendar. SCOPE GUARD: glochid HOST only — the habitat shell keeps its axis toggle and cascade unless a separate decision removes them there.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements glochid/lib/surface.ml glochid/lib/http_ui.ml libs/filmstrip/lib.pp libs/css/lib.pp)
    (verify
     (smoke "GET / renders the sidebar shell: #fs-content + rail tabs (with the START MENU as the first controlbox word) + tree boxes + key sentinels, zero <script> tags")
@@ -560,7 +583,12 @@
 
   (subsection generated-surface-artifacts
    (doc "The dune-generated agent surface modules (Assets, Libs_source) — build slices produced into _build by dune rules, not authored source. Recorded so borge's module cross-reference is covered.")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/glochid.borg#agent/generated-surface-artifacts is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements glochid/lib/assets.ml glochid/lib/libs_source.ml)
    (details
     (doc (|
@@ -587,6 +615,11 @@
   (subsection llm-config
    (doc "Provider key/base arrive via sync round metadata (__config.json); model is a per-surface dial from the provider ABI; /settings surface + chat-header dropdown")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/glochid.borg#agent/llm-config is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements glochid/lib/config.ml glochid/lib/http_ui.ml glochid/lib/surface.ml glochid/bin/main.ml llm/lib/provider.ml)
    (details
     (doc (|
@@ -628,6 +661,9 @@
   (subsection sessions-persist
    (doc "Persistent sessions: append-only JSONL transcripts in the local pp store (.agent/sessions/), one file per session; list/resume prims + REPL commands; /sessions surface; transcript backfill on resume")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements glochid/lib/sessions.ml glochid/lib/http_ui.ml glochid/lib/surface.ml glochid/bin/main.ml llm/lib/loop.ml hostkit/chat_stream.ml)
    (verify
     (test "sessions-persist roundtrip: new/append/list/resume in an overridden GLOCHID_SESSIONS_DIR (legacy AGENT_SESSIONS_DIR) — message JSON (incl. tool_calls) survives write+read; appending CONTINUES the resumed file; resume refuses path escapes; session/name + session/data prims resolve through the runtime")
@@ -676,6 +712,9 @@
   (subsection memory-bridge
    (doc "glochid shares the habitat agent-memory store across residences: gregor's libs/memory (mem/remember / get / search / replace / forget) over POST /api/eval, shared store type gregor-memory in space cactus-ops")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements glochid/lib/habitat.ml libs/memory/lib.pp llm/lib/tools.ml glochid/bin/main.ml)
    (verify
     (test "memory-bridge expr-builders: remote expr construction matches the libs/memory contract (TYPE first, tags default to [], quote/newline content survives the Nopales reader escaping)")
@@ -730,6 +769,11 @@
   (subsection v0-non-goals
    (doc "Explicit exclusions for the first working version")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/glochid.borg#agent/v0-non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          OUT for v0, even though pi has them:

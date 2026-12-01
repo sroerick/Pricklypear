@@ -43,6 +43,11 @@
    )
    (implements libs/filmstrip/lib.pp scripts/smoke_filmstrip.py)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/filmstrip.borg#filmstrip-shell/workspace-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection cascade-protocol
@@ -77,6 +82,11 @@
     |))
    )
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/filmstrip.borg#filmstrip-shell/cascade-protocol is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection pane-protocol
@@ -103,6 +113,11 @@
     |))
    )
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/filmstrip.borg#filmstrip-shell/pane-protocol is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection shell-events
@@ -120,6 +135,9 @@
     (smoke "workspace row round-trip: reload restores strip order/widths/focus")
     (smoke "cascade: packages -> todo -> today opens the today pane; truncation re-walks"))
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection window-controlbox-v2
@@ -135,6 +153,9 @@
     (smoke "semantic probe (scripts/probe_shell_sem.mjs): I1 visible-focused-always · I2 shelved-click unshelves (no 0x0 focused pane) · I3 winbox freshness · I4 launcher names only real host routes · I5 every fragment anchor pane-local · I6 /code dir walk inside the pane · I7 fresh panes stamp the current desktop — ALL GREEN")
     (smoke "open-or-focus on a shelved route UNSHELVES it (acme Get); launcher placeholder + no-route message list only routes the host has"))
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection window-controlbox-v3
@@ -150,6 +171,9 @@
    )
    (* agent note (|2026-09-14 MAKE (window-controlbox-v3) DONE via the plan loop (archive/plans/window-controlbox-v3.md REPORT, commits 476f4db..55619a5 + ca7a9d8): region is a first-class pane state (records + data-region + native-scene); POST /filmstrip/pin flips it with the width-grammar OOBs; pin words in pane-head + win-row; rail-region panes render their LIVE BODY in the rail at flex rail-share (the cascade 16rem cap never touches them), desktop-GLOBAL (exempt from the desk :has hiding — dock semantics); focus/open/cascade never lift a rail pane (in-place live-DOM ring; a focused rail pane satisfies the visible-focus invariant when no main pane is live); healing (render heal-focus AND a new lib close-heal — the loop's probe caught v2's first-live-index healing onto HIDDEN 0x0 main panes when a pinned pane was closed on a foreign desktop) prefers main-on-current-desk, then dock-visible rail panes, never shelved. /code walks pane-locally at rail height. probe_shell_sem.mjs extended to the v3 block: 82 assertions ALL GREEN (default + final passes); geometry probe matches the v2 baseline with pinned bands as flex shares; chat smoke green; lisp/common runtest green; borge drift 0. Zero inline styles. Weak points deferred: rail focus ring is live-DOM state (server can re-derive on reload); shelved-DOM stream pause still open budget.|) *)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection rail-trees-v4
@@ -168,6 +192,9 @@
    (* agent note (|2026-09-16 SESSION (pane-trees: ONE template for rail + pane; the amendment): goal set by the operator -- the /code pane face and the rail's code tree use the SAME template, because "nothing in this tree display wouldn't work on both faces". AMENDMENT (node contract, additive): a node dict MAY carry "kids" -- a JSON string of a pre-walked child level; tree-node-li renders an eager dir INLINE (no toggle-once pull; the fold is pure <details>, zero XHRs) and keeps the v4 lazy GET when kids are absent/empty. The threshold is HOST policy, never lib state -- glochid's fs lewelfn rides glochid/tree-kids-max (12 visible entries per child level) and glochid/tree-kids-depth (1 level), CALIBRATED TO THE 400K STEP BUDGET (Measurements: root walk 16k lazy / 60k eager; the eager /code page render ~250k: fits a page, but the boot SHELL stacks chrome + windows box + prims box + code box). Therefore the materialization point differs per face: filmstrip/tree-box + tree-oob (boot/head renders) strip kids via filmstrip/tree-lazy -- the rail stays level-0-only with one-GET folding, while the splice endpoint and the pane face honor kids (a GET can answer a small subtree; the pane fold pulls nothing below threshold). SAME rows, same grammar, same endpoint; where the eager walk materializes is the budget's call. BUDGET INSTRUMENTS used: Budget.fn_step_counts via Eval.last_budget (the per-fn step profiler), budget-remaining in pipe mode (-p), and the boot fail line -- read all three before tuning anything. FOUR make discoveries: (1) label-word hx-vals were url-enc'd -- a LATENT V4 BUG: filmstrip/open route-matches via split-query, so an encoded %3F reads as literal text and EVERY query-bearing route (the fs face's /code?path=...) could never open from a tree label; vals are now RAW (url-enc stays for GET URLs only), fixed and probe-verified in a real browser. (2) filmstrip/url-enc gained a string-contains? fast path -- the per-char Nopales walk cost ~10 steps/char and the eager trees multiplied it to 141k steps; the OCaml prim probe settles the no-escapee case in one call. (3) Nopales define sugar: (define (f x) body "doc") makes the DOCSTRING the return value (doc must precede the body, or ride (define name (lambda ...) "doc")); the /code page initially rendered the docstring as its body. (4) (count) rejects cons pairs -- (length) accepts pairs (the glochid make-note was right). Verification: dune runtest lisp/common/agent all green (agent 22 incl new eager-kids assertions); smoke_glochid_surface.sh PASS (code-face assertion updated to tree rows); probe_shell_sem.mjs ALL GREEN 115 OK incl two new invariants (deep dir renders EAGER with zero XHRs; leaf acme-Get focuses the file pane); boot shell in the repo root renders (repo cwd is the honest worst case: node_modules + 49 root entries); borge drift clean.|) *)
    (* agent note (|2026-09-20 OPERATOR MAKE (default-open desks + the move verb): two operator notes drove a small cross-stanza batch. (a) DESKTOP TREE EXPANDED BY DEFAULT: the node contract gains an optional "expand" field ("true" renders the <details> already open); it RIDES kids -- a parsed-open details never fires its "toggle once" pull, so expand without kids would hang open-empty, hosts pair them (lib docstring + tree-roots contract note). tree-lazy now PRESERVES eager kids on expand-marked nodes (the boot head AND the mutation OOB re-render open desks with their rows; everything else stays level-0-only, budget policy unchanged); the collapse-all pressure valve answers a NEW tree-closed projection (kids emptied AND expand cleared) so the one sanctioned server touch of expansion state still folds everything. glochid's windows tree pre-walks desk/0..2 kid rows + the expand seed (the shelf dir stays lazy-closed) -- the windows subtree is tiny, the budget gate was always the fs tree. (b) CROSS-DESKTOP MOVE (window-controlbox-v2's desktop int finally has a verb): POST /filmstrip/move-to (id + optional d) re-desks a pane record; without d the pane-head move glyph ("⇢", posts id only) CYCLES the declared ring (filmstrip/desk-count = 3, host-redefinable); the windows tree rows carry explicit to0/to1/to2 words for every desktop except the pane's own (rail panes carry none -- dock semantics are desktop-global, and the route refuses them with a status line). A FOCUSED pane leaving the operator's desktop heals focus first (close-heal's nearest-visible rule -- a hidden pane never holds the ring, I1); the answer is always winbox OOB (the row moved desk subtrees) + the whole strip OOB (show on arrival / refresh focus classes on leave), bodies preserved -- the pin grammar. Gates: agent_test rail-trees extended (open seeds + collapse-closed render) + NEW move-to-desktop test (record re-desked + persisted, head glyph, to-words skip the current desk), probe_shell_sem.mjs batch M (M0 default-open desks with zero pull attrs, M1 explicit to-words, M2 persisted desktop=1, M3 ring never stays on the moved-away pane, M4 head glyph) -- 168 OK, and the v5-era I3 assert was MADE HONEST by the same change: an eager desk never refetches its level, so the probe's out-of-band POST no longer updates the DOM -- the open now rides the page's own htmx.ajax like every other driver; probe + smoke + runtest ALL GREEN, borge drift clean.|) *)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection sidebar-main-dichotomy
@@ -210,6 +237,9 @@
     (smoke "an unfocused main pane is absent from the col rail; focusing its tree row (or a shelf restore) lifts or shows it -- AMENDED by main-strip-v5: in niri mode there is no lift; a tree-row focus scrolls the pane's column into stage")
     (smoke "HABITAT shell: the axis toggle renders as a word on the rail tabs row and persists through reload; GLOCHID shell: axis is pinned col (toggle retired 2026-09-19) and POST /filmstrip/orient is absent"))
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection main-strip-v5
@@ -274,6 +304,9 @@
    (* agent note (|2026-09-16 MAKE (main-strip-v5) IN PROGRESS: lib + glochid + probe landed in the working tree; agent tests 22/22 green, probe_shell_sem ALL GREEN against a budget-healthy build (my files + HEAD libs). FOCUS AS SCROLL: OOB autofocus on the pane section (tabindex=-1, autofocus only on the pane TAKING focus — htmx focuses the first) + scroll-margin-inline peeks (3rem/1.5rem/0 by width) so neighbors peek; NO JS; exact centering not promised, per the stanza. ONE-UP: pane field single (MUST read THROUGH — the accessor checks as-str = "false", not key presence, or unstaging can't turn it off); verb glyph on head + windows-tree rows; css gate = :has(.fs-pane.fs-single:not(.shelved)) so any live single stages the strip, a shelved one releases it. REGION MOVES: pin answers filmstrip/oob-content-strip (in-place section swaps cannot cross containers); glochid splits the inventory into #fs-content (main strip) + #fs-rail (docked bodies + railtabs + trees) under one #fs-surface wrapper the override OOB-re-renders (bodies hx-preserve — live DOM survives the move). FOCUS DISCIPLINE: focus-step + close-heal share one visibility rule (live AND not :has-hidden; dock-visible rail panes everywhere; left neighbor wins a tied distance) — cutting the 0x0 focus arithmetic off at the source (an alt+arrow onto a shelved/foreign-desktop pane used to land the ring on a display:none section). BLOCKER RECORDED: the main-repo build cannot boot the scratch agent — the boot shell render exceeds the 400k budget with the same-day in-flight, uncommitted edits to libs/html + layout + std + pure (measured: tree-boxes ~94k on c184b00 vs ~224k working tree; ~112k with those files reverted at HEAD even with the v5 lib) — habitat issue i-1789591788-8d507ea1-4455-4421-97bd-ae8e9a3705b2; status stays planned until the gate re-runs green on the main tree.|) *)
    (* agent note (|2026-10-02 SHIP (main-strip-v5) on main: the gate re-ran ALL GREEN on the main tree, so planned -> implemented. The recorded i-1789591788 boot-budget blocker was already dead — its 2026-09-16 cause was the same-day uncommitted libs/html+layout+std+pure edits, long since committed; the scratch-glochid boot render now fits the 400k budget with no change to the limit. VERIFICATION: probe_shell_sem.mjs ALL GREEN (168 OK, S1..S4 strip invariants + v3/v4 + one-up + region-move); dune runtest lisp/common green; dune runtest agent 27/27 green; geometry probe on a scratch instance shows two live main panes side by side as columns (508px third + 761px half) with the shelved pane 0x0 and no position:fixed lift; live habitat (dev stack) renders the v5 sheet (scroll-margin-inline 3rem/1.5rem/0 + .fs-pane.fs-single), post-login lands on /filmstrip, zero inline styles. TWO FIXES shipped with the gate: (a) libs/filmstrip/tree-node-li — an expand-marked dir with EMPTY kids now renders eager (an empty kids ul, no lazy pull) instead of carrying an hx-get="toggle once" that a parsed-open details can never fire; the desktop tree's empty desks (desk/1, desk/2 on a single-desktop workspace) were the live case, caught by probe_shell_sem M0b + the agent rail-trees test. (b) agent_test rail-trees' lazy-pull needle now searches hx-get, not any hx-trigger — 750b494 added hx-trigger="click" to the desk switch buttons, making the old bare-needle probe stale; the assertion INTENT (no lazy pull before the shelf) is unchanged, only the marker is corrected. NOTE FOR PROMOTE: prod's /filmstrip is still the pre-v5 shell on admin/personal (rules=22, no fs-single/scroll-margin) even though the v5 single/restore helpers are present — promote/reseed lands the strip there; not done in this ship pass.|) *)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection narrow-shell
@@ -324,6 +357,9 @@
     (smoke "tree rows and verb glyphs meet ~2rem touch floors at phone width; the shell sizes to 100dvh and never overflows under mobile browser chrome")
     (smoke "past 48rem nothing changed but the tree-box chrome: sidebar shell, preset column widths, scroll-margin peeks, inline glyphs (the tree-verb demotion now lives at the 48rem query)"))
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
   (subsection action-glyphs
    (doc "THE UI VOCABULARY IS GLYPHS, and the word is metadata. An
@@ -373,6 +409,9 @@
     (smoke "probe_shell_sem.mjs T7 green: glyph + data-verb + aria-label + tooltip on every action button, no visible duplicate fold at rail width"))
    (* agent note (|2026-09-16 SESSION (glochid rail): began as a bug report -- the windows tree rendered each pane's verbs TWICE (inline 'focus pin width close' in the row AND an always-present '... actions' nested details re-listing them; the nested fold was a sibling <li> INSIDE the dir's kids ul, so an expanded desktop showed its 'switch' verb inline on the parent summary and again at child depth). Root cause: the narrow-viewport demotion rule was half-implemented -- CSS hid .fs-tr-verb under max-width:40rem but the fold was ALWAYS emitted. Operator pushed past the bug to the real question: the verb words themselves ('pin'/'width'/'close'/'focus') are implementation vocabulary that means nothing in a UI. RESOLUTION: glyphs, NOT words, with the word surviving as tooltip + accessible name + queryable identity. Implemented: filmstrip/act-glyphs + filmstrip/act-glyph + filmstrip/verb-hint in the lib; tree-node-li renders glyph buttons (title/aria-label/data-verb) and the actions fold became a plain ul child of the node's <details> (CSS: hidden at rail width, revealed past 40rem where the inline glyphs hide instead); pane-head converted to the same trio; collapse-all -> a glyph; axis toggle -> a glyph (title names the axis, the glyph names the action after the flip). glochid's tree rows carry the glyph explicitly (4th tuple slot) via filmstrip/act-glyph, so its region-dependent pin/unpin label agrees with the pane head. Tests moved to data-verb selectors (probe_shell_sem.mjs had 6 textContent lookups + agent_test) and T7 was ADDED as the regression gate for both halves (glyph contract + no duplicate fold). MAKE GOTCHA (recorded): `(filmstrip/act-glyphs)` parses as a CALL on the list -- passing a table VALUE needs the bare symbol `filmstrip/act-glyphs`; Nopales is a Lisp-1 with no 'function value' paren convention, so parenthesizing a value is always a call form.|) *)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection lookbook
@@ -459,6 +498,9 @@
    session memory + dune rebuild may apply on boot after the embed
    rule changes.|) *)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
 
   (subsection roadmap-tiers
@@ -477,6 +519,11 @@
  (* agent note (|2026-09-11 HOST VARIATION (glochid shell, see glochid.borg filmstrip-shell): the filmstrip lib now boots on the AGENT host too, as glochid's surface — the harness's request-runner seam makes this a load, not a port. Two seams are intentionally HOST-PROVIDED and this note records the allowed variation: (1) WORKSPACE BACKING — filmstrip/ws-node / ws-save are the persistence seam; the habitat uses tree/get + tree/upsert (one-tree, per-identity row), glochid redefines them over fs prims into .agent/workspace.json. Per-workspace state on a laptop is local-first state, NOT habitat content — retaining tree backing as the image default is right; a lens-backed row (same workspace following the operator across devices) is the deferred unification. (2) THE CASCADE INVENTORY — filmstrip/browse / pkg-browse / filmstrip/apps are the app list; the habitat lists todo/notes/calendar, glochid lists its own surfaces (chat/code/bindings/sessions/settings, with a filesystem cascade for code). The BINDINGS app (2026-09-14, BORGE-1789352277) is the AST browser: /bindings route (bind/page over packages -> fns -> doc+source) + bind/packages + bind/list + bind/get bridge prims in glochid/lib/habitat.ml; bindings data still rides POST /api/eval (lens-local defs are the deferred unification, same host-seam seam as ws). Everything else (strips, OOB swap grammar, zero-JS keys, open-or-focus, width presets) is the LIB's and stays shared. status here stays; glochid's stanza lives in glochid.borg.|) *)
  (* agent note (|2026-10-18 OPTIMISTIC LOADER (card c7be7174, laptop repo master, no promote): strip mutations apply instantly with the node semi-faded — the declared filmstrip/optimistic-attrs verb attrs (data-optimistic mark; the keyboard move sentinel also gets hx-on::before-request that transposes the focused pane NOW and hx-on::after-request that clears fs-optimistic) ride pane-head width/close, app-link open, and the move key rows; the pending fade itself is CSS in filmstrip/css ([data-optimistic].htmx-request, .fs-pane:has([data-optimistic].htmx-request), .fs-pane.fs-optimistic + an opacity transition), driven by htmx's own htmx-request class, so the server's OOB response (the source of truth) lands already unfaded. Verified in glochid/test/glochid_test.ml "optimistic-loader" (attr + css + hyper/expect roundtrip over /filmstrip/close).|) *)
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/filmstrip.borg#filmstrip-shell/roadmap-tiers is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
  )
 )

@@ -89,6 +89,9 @@
   (subsection export-projection
    (doc "borge-side render stream: ordered inline-tree walk, reader/workshop modes, JSON/sexp export artifact — the habitat's feed and the paper's spine")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements scripts/verify_book_inline.sh scripts/verify_borg_parse.sh)
    (verify
     (smoke "`borge book export .` writes <stem>.book.json with chapters in inline order")
@@ -125,6 +128,9 @@
   (subsection habitat-loader
    (doc "seed the export into the one tree: chapters as typed nodes, refresh on release — reads then inherit branch/lens semantics for free")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/book/lib.pp scripts/load-book.sh scripts/load_book.py)
    (verify
     (smoke "scripts/load-book.sh <stem>.book.json upserts book chapters without clobbering hand edits elsewhere")
@@ -149,6 +155,9 @@
   (subsection web-renderer
    (doc "Nopales package `book`: /book index of borg chapters + package specs; /book/chapter/<slug> pretty-printed with references, example blocks, reader/workshop toggle")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-30 all four smokes verified. Loops 17+20:
        /book index lists the 34 borg chapters in export order + the
        spec + code corpora; chapter pages render headings/prose/sections
@@ -189,6 +198,9 @@
    (doc "notes and Borge as typed subtypes of one document family: shared
          reading abstractions, distinct authorities and write surfaces")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "a NoteDocument and a BorgeDocument both render the shared title/prose/children view without dropping Borge status or provenance")
     (smoke "the generic notes save path refuses BorgeDocument and creates no claim or projection version")
@@ -258,6 +270,9 @@
   (subsection eval-examples
    (doc "read-time eval of nopales example blocks in the reader's session; restricted prim table; (book/verify) as the book's self-test")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/example_eval.ml libs/waves/lib.pp scripts/smoke_book.py)
    (implements image/lib/example_eval.ml)
    (* agent note (|2026-08-30 all three smokes verified: POST
@@ -298,6 +313,9 @@
   (subsection course-documents
    (doc "courses as typed outline documents over chapters: front matter, ordered chapters, lab nodes — compose, never copy")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-31 both smokes verified by scripts/
        smoke_book.py section 8 on the local dev image: course doc
        course/cs-interpreters renders /book/course/cs-interpreters
@@ -332,6 +350,11 @@
   (subsection out-of-scope-v1
    (doc "what this chapter does NOT attempt in v1")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/habitat-book.borg#habitat-book/out-of-scope-v1 is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details (doc (|
         - Editing borg chapters from the habitat (write-path; v2
           question alongside the deferred two-books-merge).

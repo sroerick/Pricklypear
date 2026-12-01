@@ -43,6 +43,11 @@
    )
    (implements scripts/smoke_soil_mb.py)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/soil.borg#soil-contract/river-split is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection binding-path
@@ -60,6 +65,11 @@
        felt. Security follows the REPL rule: loopback only, no
        application auth in the shim channel v1.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/soil.borg#soil-contract/binding-path is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection native-rendering
@@ -74,6 +84,11 @@
        are v2 concerns, stated so nobody gold-plates the blitter.")
    (implements libs/pads/lib.pp scripts/smoke_soil_ma.py)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/soil.borg#soil-contract/native-rendering is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection milestones
@@ -94,6 +109,9 @@
     (smoke "M-B: foot maps into the strip, alt+arrows focus it, close event removes the pane record")
     (test "policy latency: p95 manage-event -> layout-reply eval under event budget, measured on the thin shim"))
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
   )
  )
 )

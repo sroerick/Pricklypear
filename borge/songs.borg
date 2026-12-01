@@ -7,6 +7,9 @@
  (section representation
   (doc "The one-way pipeline every feature hangs off: L0 pitch algebra (spelled pitch, key, chord-as-degree-map — pure math) < L1 chart DSL+parser (typed text -> song AST) < L2 analysis (roman numerals, key-fit, transposition — pure reads) < L3 renderings (HTML chart face, transposed view, instrument diagrams) < L4 renderings (score -> performance + sound -> manifest -> renderers across the modality x tier matrix; see section rendering) — and, above the whole stack, the composition PROGRAM (see program-authority: code owns authority, data is projected). TWO INVARIANTS carry all the weight: (1) SPELL PITCHES — the canonical chord form is a spelled root pitch-class plus a degree->semitones map, never a bare integer and never a display string; MIDI numbers are derived; enharmonic spelling follows the KEY'S accidental preference. (2) TIME IS EXPLICIT — every chord event carries exact start/duration in integer ticks (12 per beat: divisible by 2/3/4/6, covers 4/4, 6/8, triplets); 'chords floating over lyrics' is a RENDERING, not a model. (3) WELL-FORMED LISTS — the composition IR uses PROPER LISTS ONLY. Nopales' reader rejects dotted notation by design (lisp/lib/reader.ml), so (cons a b) makes an improper list that can be CONSTRUCTED but never written down or re-read; any model built on (degree . semitones) is therefore unround-trippable. The degree map is a two-element list (degree semitones), and the reader/print pair is the honesty check: (equal? (read-string (str score)) score). Derived forms (roman, transposed, events, MIDI) are memoized reads keyed on content (same pattern as the book parse memo), never rows.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a chordsong row round-trips through the native reader with identical score values: (equal? (read-string (str (songs/parse body))) (songs/parse body))")
    (test "a score prints and re-reads identically through the native reader: (equal? (read-string (str score)) score); no dotted-pair value exists anywhere in a score")
@@ -15,6 +18,9 @@
  (section program-authority
   (doc "Songs are PROGRAMS; scores are PROJECTIONS. The same resolution as workout M3 (fluid programs own authority; standardized facts are projected from them), the book (.borg source -> AST -> print/export), and the vault-def pipeline: the recipe is CODE — authored, branched, promoted, content-hashed by the tree machinery you already get for free; the artifact is DATA — derived at read/render time, memoized on content hash, never a row. A chordsong body is SOURCE TEXT with a front-end directive: form chart (the default; the L1 chart DSL — formally a degenerate CONSTANT program) or form program (Nopales source, evaluated through an example-eval-class sandbox: restricted, read-only, budget-capped, same profile as the book faces). HONESTY TEST parse(chart(p)) == eval(p): a chart and the literal program of the same song must yield identical score values; one song, two front ends, one IR. WELL-FORMED-LIST MIGRATION (found in contact with the runtime, admin/dev 2026-10-03): the original chord model used dotted pairs for the degree map ((degree . semitones)). Nopales' reader REJECTS dotted notation, so that form could never be written down or re-read, and the first honesty bridge had to normalize through JSON. DECIDED 2026-10-03 (roerick + pi): the IR is PROPER LISTS ONLY — degrees are the two-element list (degree semitones). The native reader is now the round-trip authority ((read-string (str score)) == score) and songs/score canonicalizes both front ends to the same value decidable with (equal?). JSON remains the WIRE serialization for engines and manifests ((json-emit)/(json-parse)); it is no longer a normalization workaround. The front-end directive is the first non-blank, non-comment line: form chart (default) | form program [:nondet]. DETERMINISM CONTRACT: render twice from one seeded body -> identical manifests and bytes, or the bug is found; every random/groove/humanization source takes an explicit seed; genuinely non-deterministic programs are marked (:nondet) and excluded from identity tests, the reason on record. LAZINESS: generative scores are pulled window-wise (delay/force thunks), never materialized whole; every face and manifest declares its window (finite bars, never the infinite piece). NO static analysis of programs is ever the contract — analysis consumes evaluated score data. Compositions are first-class definitions: (define kadosh ...) in the package vault is exactly as valid a song as a chordsong row — a song can BE a name, and a song-of-programs is just a program calling programs, no reference schema needed.")
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a literal chart and the equivalent constant program produce identical score values (parse(chart(p)) == eval(p))")
    (test "two renders of one seeded program body produce byte-identical manifests; a :nondet-marked body is excluded from identity checks with the reason recorded")
@@ -24,6 +30,9 @@
  (section algebra
   (doc "L0, pure Nopales, no DB, REPL-testable via pp-local lens. Values are lists (Nopales has no records): a spelled pitch is ((letter alter octave)) with alter in semitones (letter symbol, ints); a pitch-CLASS drops the octave ((e 0) = E-natural). A chord is ((root class) (bass class or ()) (degrees list)) where degrees is an ORDERED list of (degree semitones-above-root) proper 2-lists — e.g. minor 7 flat 5 = ((3 3) (5 6) (7 10)); dotted pairs are never used (invariant 3). A key is ((tonic class) (mode major|minor)) and carries the scale's spelled degrees (natural-minor scale for analysis spelling; harmonic-minor V is the classic borrowed case the analyzer must name). The QUALITY TABLE is the finite morpheme set: (blank)=maj, m, 7, maj7, m7, 6, 9, dim, m7b5, aug, sus2, sus4, add9, dim7 — every suffix maps to ONE degree map; suffixes outside the table are parse errors with the accepted list named (the borge/review lesson: fail fast naming the legal values). Key functions: (songs/parse-chord \"Esus/A\") -> chord value (bass present); (songs/chord-tones chord) -> spelled pitch classes; (songs/pitch-midi pitch) -> int; (songs/key-scale key) -> spelled scale; (songs/transpose-chord chord key-a key-b) -> respelled chord (transposition follows the TARGET key's accidental set — the respelling table is the piece naive apps get wrong: Bb not A# in F); (songs/roman chord key) -> numeral string; (songs/fit chord key) -> diatonic|borrowed|chromatic|pivot.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "(songs/roman Dm. (key Am)) -> i; (songs/fit A-major-triad Am) matches the C# chromatic test (the pivot case Kadosh actually uses)")
    (test "transpose +3 then -3 on every chord of the Kadosh chart returns the original spelling in the original key")
@@ -80,6 +89,9 @@ book/verify). The PRINTER (songs/chart ast) emits canonical text — the round-t
 is the format's honesty check.|))
   )
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "parse of the Kadosh chart yields toggles: verse sections key Am, chorus section key A, 24 bars total, 4 events per line")
    (test "(songs/chart (songs/parse body)) == canonical body for the seed chart (whitespace-bar-level normalization documented)")
@@ -88,6 +100,9 @@ is the format's honesty check.|))
  (section model
   (doc "Storage follows the notes-doc pattern exactly. (deftype 'chordsong 'slug 'title 'body 'tags 'day). ONE row per song; body is the chart DSL text and the ONLY authority for key/meter/tempo/sections (no denormalized key field — an out-of-sync label is a drift class we refuse to create; the index face just parses cheaply). Editing is the read-modify-upsert convention from notes: GET the row, POST the new body. Songs are branch-shared data like every data_rows type: your charts on your garden branch, promote to system/main to publish the songbook.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (smoke "(deftype 'chordsong 'slug 'title 'body 'tags 'day) + upsert of the Kadosh chart on admin/dev, then /songs?slug=kadosh renders it")
    (test "update changing only the body never rewrites title/slug; deleting the row deletes nothing else")))
@@ -95,6 +110,9 @@ is the format's honesty check.|))
  (section faces
   (doc "GET-query-driven, zero extra state — every view of a song is a pure function of (row, query): /songs (index: title, parsed key, bars, sections); /songs?slug=kadosh (the chart rendered as a per-section CSS-grid of bar cells with chord glyphs, lyric lines under their bars, key/meter/tempo header); &key=G (TRANSPOSED VIEW — no row mutation, the transpose buttons walk the circle of fifths); &roman=1 (roman numeral under each chord cell + fit coloring: diatonic plain, borrowed amber, chromatic/pivot marked — the analysis ANSWERS the question 'is this chart legal' the way book/verify answers drift); &inst=uke (diagram strip: one small fret grid above the chart for each DISTINCT chord object in the song — the ultimate-guitar feel). Editor: /songs?slug=x&edit=1 textarea POST upserts the body; parse errors list inline under the editor with line numbers. All faces are htmx fragments first (filmstrip pane citizens).")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (smoke "/songs?slug=kadosh renders all three sections with 6 distinct chord cells; &inst=uke shows 7 diagram grids (Esus/A included)")
    (test "&key=C is byte-identical across two GETs an hour apart (a pure read, no writes anywhere)")
@@ -103,6 +121,9 @@ is the format's honesty check.|))
  (section melody
   (doc "L1/L2 melody voice — the m: line. A section's melody is a MONO note list, spelled and tick-positioned exactly like chord events (invariants 1 and 2), stored as the section tuple's trailing element. Parsing: whitespace-separated notes at the section's tick cursor; a note is LETTER[accidentals][octave] (Bb4) or r/- (rest), optional :N duration in beats (default 1 beat = 12 ticks). Because chords and melody share one tick grid, alignment is free and analysis is uniform: songs/melody-key-names spells each note in the section key (reusing songs/spell-in-key), songs/melody-midi gives semitones, and the performance layer emits a 'melody' voice whose events carry (pitch spelled) (start tick) (dur ticks) just like chords. Inbound extractors (scripts/pp-transcribe.py --melody) and human authors write the same line; nothing downstream can tell them apart. No per-note velocity or articulation in v1 — that is the performance layer's job and will attach the same way chord events grow fields.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a chart with m: Bb4 C5 D5 parses to a section whose melody is three spelled notes at ticks 0/12/24")
    (test "songs/melody-midi agrees with songs/pitch-midi of the same spelled pitches, and melody notes transpose under &key= like chord events")
@@ -118,6 +139,9 @@ A 2,1,0,0     D 2,2,2,0     Esus4 4,4,0,0   (Esus/A renders as Esus4)
 |))
   )
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (smoke "&inst=uke resolves every distinct chord of Kadosh to a voicing; an unknown chord degrades to a name chip, never a blank cell")
    (test "removing the Esus4 row makes the face substitute nothing silently — a diagram miss is visible (dots render, wrong fingers don't)")))
@@ -125,6 +149,9 @@ A 2,1,0,0     D 2,2,2,0     Esus4 4,4,0,0   (Esus/A renders as Esus4)
  (section analysis
   (doc "L2 — the theory face, pure. Given the song AST: per-section key resolution (inherit, override); roman numerals via the L0 algebra; key-fit classification with a four-word vocabulary: diatonic (all chord tones in the section key's scale), borrowed (in the mode's modal-interchange family — natural-minor VII and harmonic-minor V are the common worship pair), chromatic (tones outside both), pivot (a chord containing the NEXT section's key's tonic color — Kadosh's final Spanish-verse A-major-over-Am is the flag case: its C# launches the chorus key). This vocabulary is deliberately small and NAMEABLE — every label must be arguable from first principles (a chord is not 'wrong', it is classified), which is the formalism. Transposition composes with analysis: roman view of a transposed chart is IDENTICAL to the original (key-relative math proves spelling correctness end-to-end).")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "&roman=1&key=G on Kadosh shows the same numerals as &roman=1 — the invariance IS the test")
    (test "fit never returns an untagged error: Esus/A in Am is borrowed+Vsus (harmonic V suspension), G in A-major is bVII borrowed, Dm in Am is diatonic iv")))
@@ -182,6 +209,9 @@ ultimate-guitar style rendering).
 |))
   )
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "(songs/manifest body) for the Kadosh chart: chorus entries spell G-naturals (mixolydian borrow survives to the sink), verse Esus/A carries the A-bass; two builds of the seeded body are byte-identical")
    (smoke "engine/pp-render (SHIPPED 2026-10-03): manifest JSON on stdin -> 16-bit mono WAV on stdout; scripts/pp-render.sh kadosh --upload --music-track T brings it back as a media_blob and a music-track row; /media/<id> serves it with Range/206 and the bytes are identical to the engine output")
@@ -193,13 +223,19 @@ ultimate-guitar style rendering).
  (section non-goals
   (doc "v1 ships NO: lyric-to-beat time alignment (annotations carry no time — a later voice problem); NO DATA PLANE IN THE HABITAT PROCESS — the image authors and compiles (control plane) but never synthesizes, transports, or rasterizes; engines run outside it (browser asset, native binary); the image never becomes a DAW; NO projections as rows (score/performance/manifests are derived and memoized on content hash, never data_rows); NO filmstrip/CDP frames as a video medium (rejected 2026-10-03); NO MIDI-first anything (MIDI is the LAST sink, a projection labelled with what it drops); NO static-analysis guarantees over composition programs (analysis consumes evaluated scores); NO PDF/print styling beyond browser print; NO voice-leading optimizer (only the voicing storage seam); NO per-user sharing model beyond branches; NO capo emulation (transpose covers it); NO import from ultimate-guitar or ChordPro (though the DSL is deliberately adjacent to both — an importer is a face on the parser, cheap later).")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "after any songs make, borge drift: no kernel audio-playback substance added — sinks stay file/asset exports")))
 
  (section sequencing
   (doc "M1 (SHIPPED 2026-10-03, commit 144d156): algebra + parser + chart/roman/transpose/uke/editor faces + model + Kadosh seed — the original M2/M3 folded into the M1 make pass. M4-prime program-authority + the rendering ground floor: form chart|program on chordsong + the sandboxed evaluator; songs/score, songs/perform (+directives), the patch registry generalizing chordsvoicing; the Zig engine/ subtree with NATIVE OFFLINE RENDER FIRST (Kadosh -> media_blob -> plays through /music — a render being indistinguishable from a recording IS the acceptance test). M5 manifest + WASM AudioWorklet host + quantized hot-swap (loop/bar commits; REPL re-definition IS live coding). M6 video tiers: visualprog rows + canvas host + the ground-truth sync track. M7 vidgen (the LLM-video sibling; suno already covers LLM audio) and MIDI export LAST, SMF writer carrying its loss report — it ships only once nothing can be shaped by it. Kernel asks stay additive (binary-safe VStr byte concat + audio/midi whitelist when the MIDI sink lands; the Zig engine needs NOTHING from the image — it never runs in-image). Workstream cards per milestone (borge/workstreams.borg); branches follow the garden ritual: define on admin/dev, promote, snapshot.")
   ; status partial — M1 implemented live; the 2026-10-02 plan extended by the 2026-10-03 program-authority + rendering plan pass.
-  (status partial)
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "borge report after each milestone pass: songs sections flip planned->implemented one at a time; report planned-count decreases monotonically")))
 )

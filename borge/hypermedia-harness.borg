@@ -23,6 +23,11 @@
        fixi is the most compact correct statement; it does not move when
        the production client changes.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/hypermedia-harness.borg#hypermedia-harness/contract is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection supported-subset
@@ -53,6 +58,11 @@
     |))
    )
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/hypermedia-harness.borg#hypermedia-harness/supported-subset is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection unsupported-boundary
@@ -84,6 +94,11 @@
     |))
    )
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/hypermedia-harness.borg#hypermedia-harness/unsupported-boundary is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection kernel-prims
@@ -149,6 +164,9 @@
     |))
    )
    (status verified)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (test "soup/parse + soup/select round-trips a server-rendered /notes page")
@@ -208,6 +226,9 @@
     |))
    )
    (status verified)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "route/dispatch on a routed page handler with a synthetic GET context (Request_context bound) returns the same HTML the HTTP gate returns for the corresponding GET")
@@ -269,6 +290,9 @@
     |))
    )
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "hyper/visit on a notes fixture returns a page whose ol-node count matches the server-rendered page")
@@ -292,6 +316,9 @@
        is correctly the unsupported-feature boundary, not a fidelity target).")
    (implements scripts/smoke_hyper_fidelity.mjs)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "drive GET /notes?slug=ui-fixture via CDP and via hyper; assert byte-identical #outline DOM text at the visit step"))

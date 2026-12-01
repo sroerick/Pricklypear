@@ -316,7 +316,12 @@
    (checkout, forks/merges, promote, auth/session; agent-native.borg:44) is
    the floor. Keys and transcripts live in mode-600 env files, never in
    rows, logs, or chat.")
-  (status planned))
+  (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/run-primitive.borg#identity is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section policy-register
   (doc "NAMED POLICY DECISIONS - the register of SET / PROPOSED / OPEN.
@@ -360,7 +365,12 @@
    Q7 BUDGET DEFAULTS: OPEN - blocked on pp-bench FINDINGS (~/pp-bench
      lives on the vultr/wyo box, not the laptop). Until then POLICY-1's
      proposed numbers apply.")
-  (status planned))
+  (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/run-primitive.borg#policy-register is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (verify
   (test "a run row created queued, claimed, stepped, and parked survives a supervisor restart and is TAKEN OVER, not restarted"

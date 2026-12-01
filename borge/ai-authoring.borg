@@ -56,6 +56,9 @@
    (doc "How an AI proposes or patches functions into the store")
    (implements image/lib/agent_tools.ml image/lib/llm_client.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "POST /api/ai/propose ai-double then (ai-double 21) => 42"))
@@ -92,6 +95,9 @@
   (subsection agent-portal
    (doc "One durable agent: sessions + messages in Postgres, one tool-capable loop, full history resubmitted each provider call")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/ai_store.ml image/lib/llm_client.ml image/lib/session.ml image/lib/http_agent.ml image/lib/agent_discovery.ml image/lib/agent_tools.ml migrations/005_ai_sessions.sql libs/ai/lib.pp)
    (verify
     (build "dune build image")
@@ -282,6 +288,9 @@
   (subsection ast-rewrite
    (doc "Surgical coding tools: llm-inner / llm-outer / llm-rewrite with freeze-on-accept into stored AST")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "llm-inner on a binding rewrites body AST and survives reload")
@@ -389,6 +398,9 @@
   (subsection growth-seed
    (doc "llm-seed: recursive bottom-up growth via smallest core + repeated llm-outer until requirements satisfied")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "llm-seed on a tiny goal produces >=1 frozen function on a branch")
@@ -497,6 +509,11 @@
   (subsection review-merge
    (doc "Human gate: inspect AI changes, then merge with existing policy")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/ai-authoring.borg#ai-authoring/review-merge is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02: workflow uses /bindings inspect + /branches promote/merge + REPL — no separate AI merge. Matches "merge politics stay in branching.merge".|) *)
    (details
     (doc (|
@@ -519,6 +536,11 @@
   (subsection provenance
    (doc "Attribution, audit, and trust labels for machine-authored code")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/ai-authoring.borg#ai-authoring/provenance is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02: v1 as written in details — author agent:<model> on propose-function/AI writes; inspect shows author. Optional metadata/badge/audit table remain deferred non-blockers.|) *)
    (details
     (doc (|

@@ -71,6 +71,11 @@
   (subsection in-habitat-feed
    (doc "DEFERRED next surface: a (notify title body link) fn + per-user notification rows + an unread-count badge in the layout chrome that hx-polls. The pull-side 'inbox flow' generalization — every package (todo due-soon, flashcards due, chat mentions) gets a uniform in-image feed before any push adapter runs.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/notify.borg#notify/in-habitat-feed is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          DESIGN (named, deliberately unbuilt): one package-owned type
@@ -95,6 +100,11 @@
   (subsection non-goals
    (doc "Delivery paths considered and rejected/deferred, with reasons (recorded 2026-12 discussion)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/notify.borg#notify/non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          - XMPP — rejected. A send-only client is still a protocol

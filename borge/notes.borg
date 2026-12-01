@@ -142,6 +142,9 @@
   (subsection outline-model
    (doc "Sexp outline ADT: node tree with stable ids — org structure as data")
    (status verified)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/outline/lib.pp)
    (verify
     (smoke "outline/node constructors and outline/html produce nested details")
@@ -215,6 +218,9 @@
   (subsection storage
    (doc "Notes as one-tree nodes: folders, note leaves, heading children; notes/* façade")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: notes/doc/* façade on tree (libs/notes/doc + lib.pp); live (notes/doc/get "agents") returns uuid/slug/title/outline; tree/garden-root path grammar in tree_store.ml.|) *)
    (implements libs/notes/lib.pp image/lib/tree_store.ml image/lib/crud.ml)
    (verify
@@ -390,6 +396,9 @@
   (subsection links-and-roam
    (doc "Wiki links [[slug]] as UUID edges; bible sexps → dabar; media embeds")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: libs/roam (parse-links via extract-links prim, reindex note-link from_uuid/to_uuid, backlinks, render-body/media); live roam/backlinks on agents. Refile still ad-hoc package not op-protocol — tracked under outline-actions.|) *)
    (verify
     (smoke "body with [[other]] creates note-link UUID edge on save")
@@ -525,6 +534,9 @@
   (subsection budget-scale
    (doc "Per-call eval budget: stress contracts for notes/roam/outline so large trees and bodies never Budget_exceeded on ordinary UI/agent paths")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     lisp/lib/eval.ml
     pure/prims_pure.ml
@@ -728,6 +740,9 @@
   (subsection wiki-llm-loop
    (doc "LLM-maintained wiki over the notes corpus — ingest, query, lint as Nopales ops")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: libs/wiki/lib.pp — wiki/ingest-from-source, wiki/query, wiki/lint, wiki/events, wiki/schema, wiki-event rows; live wiki/schema ok.|) *)
    (implements libs/wiki/lib.pp libs/notes/lib.pp)
    (verify
@@ -864,6 +879,9 @@
   (subsection dailies-and-capture
    (doc "Daily outlines and quick capture (org-roam-dailies / org-capture shaped)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "(notes/daily) returns same slug for same day on second call")
     (smoke "(notes/capture title body) creates inbox-tagged note or appends")
@@ -894,6 +912,9 @@
   (subsection hypermedia-ui
    (doc "Routes, partials, structure-edit via htmx; menu entry")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/notes/lib.pp image/lib/http.ml)
    (verify
     (smoke "GET /notes lists recent notes")
@@ -967,6 +988,9 @@
   (subsection note-path-resolution
    (doc "Addressing an existing note resolves its live tree path; note-path is a constructor for new notes, never a slug lookup; writes refuse absent note parents")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
    (implements libs/notes/lib.pp)
    (verify
     (smoke "the agents note (folder wiki) resolves to its stored path: notes/doc/path returns data.note.u.admin.wiki.agents and (notes/tree/folder-of-path path) = \"wiki\"")
@@ -1068,6 +1092,9 @@
   (subsection index-read-path
    (doc "Notes index reads resolve to the tree store exactly once; legacy data_rows fallback retired; interim read-layers removed")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     libs/notes/lib.pp
     image/lib/tree_store.ml)
@@ -1197,6 +1224,9 @@
   (subsection outline-read-path
    (doc "Single-doc outline reads fold ONE subtree snapshot in Nopales as the LIVE path (never the per-node recursive walk); the /issues register renders inline from live data and the notes-cache HTML apparatus is deleted")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12 make record: notes/tree/heading-kids IS the one-snapshot fold now (recursive walk deleted, obituary in its docstring); heading-kids-snap folded into it; notes/issues-fast-tree rides the same binding. /issues: notes/issues/register-html (extracted from the refresh job) + cards-section render INLINE from live data; notes/cache-fresh?/get/put/request/row + notes/issues-cache-refresh DELETED; handle-post just redirects (next GET renders live). notes-cache type rows on the habitat are inert leftovers for a habitat-side cleanup. MEASURED on the dev image (seeded 156-heading note, then deleted): notes/doc/get = 105ms wall / 223k ticks (budget.ml default is 400k — the spec's '100k' was stale; the old walk was 155 queries + ~380k ticks job-only), /issues = 7ms avg / 6 db hits per /timing, zero cache rows, zero job submissions. The '155-query walk per render' docstring trail is gone from list-html too. todo/notes-cache-* untouched — the surviving SWR consumer per the spec.|) *)
    (implements libs/notes/lib.pp image/lib/tree_store.ml)
    (verify
@@ -1257,6 +1287,9 @@
   (subsection agent-access
    (doc "Agents use notes via eval — no separate notes HTTP API")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "pp_eval notes/list and notes/get")
     (smoke "agent-task tool list may include notes_search later"))
@@ -1284,6 +1317,9 @@
   (subsection personal-garden
    (doc "Garden notes are personal content — not system/main; path+author isolation")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: tree_store garden root data.note.u.<user>; notes/garden-root → tree/garden-root; notes/* list scoped via tree index not system/main seed.|) *)
    (verify
     (smoke "notes created while on <user>/personal land under data.note.u.<user>")
@@ -1396,7 +1432,10 @@
 
   (subsection tree-cutover
    (doc "Phased delivery: kernel tree prims → façade → UUID links → M0 PP migrate → M1 vault")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02 confirm: K0–N1/M0/I* largely done (index-read-path implemented). Open: M1 pass-2 links, F finish-cutover slices (legacy light/* residue, heading explode polish, legacy row delete).|) *)
    (implements libs/notes/lib.pp image/lib/tree_store.ml libs/tree/lib.pp)
    (verify
@@ -1481,6 +1520,11 @@
   (doc "Migrate the notes path grammar from legacy data.note.u.<user>.* to
    the unified data.u.<user>.note.*")
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/notes.borg#notes/notes-path-migration is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (implements "image/lib/tree_store.ml note_path_root (still emits the legacy form)")
   (details
    (doc (|
@@ -1524,7 +1568,10 @@
         |))))
   (subsection unified-todos
    (doc "Basecamp lists + org node todos; unified /todos with smart views")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/todo/lib.pp libs/outline/lib.pp libs/notes/lib.pp)
    (* agent note (|2026-10-01 RECONCILE (todo-shared-spaces audit). The
       'implemented' status was WRONG: the note half never landed. What
@@ -1594,6 +1641,9 @@
   (subsection kanban
    (doc "Board view over todos: one todo-list as a board with its own columns (per-list state set), cards draggable via tree actions")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|2026-12 campaign 9.0: flipped to implemented. BORGE-1786336755
         closed - the per-list state-cycle threading is live: todo/item/cycle
@@ -1734,6 +1784,9 @@
   (subsection search-modal
    (doc "Typeahead find modal: one server search feeds open-note and refile; flat grouped results down to header level")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: notes/search + notes/ui/search-partial; route /partials/notes-search; live GET ?q=agents → 200 grouped hits.|) *)
    (implements libs/notes/lib.pp)
    (verify

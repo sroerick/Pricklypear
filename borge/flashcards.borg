@@ -243,6 +243,9 @@
   (subsection model
    (doc "flash-deck + flash-card data_rows; FSRS scheduling fields on card")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/flashcards/lib.pp)
    (verify
     (smoke "(deftype …) via load; (flash/add) creates flash-card row")
@@ -252,6 +255,9 @@
   (subsection srs
    (doc "Nopales scheduler flash/apply-rating; ratings again|hard|good|easy")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/flashcards/lib.pp)
    (verify
     (smoke "new card good → due tomorrow or +1 day")
@@ -261,6 +267,9 @@
   (subsection ui
    (doc "Routes /flashcards, deck, study; form POST ratings")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/flashcards/lib.pp)
    (verify
     (smoke "GET /flashcards 200 after load-library")
@@ -269,6 +278,9 @@
   (subsection agent-access
    (doc "pp_eval flash/… as the API")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "pp_eval flash/decks and flash/due"))
 

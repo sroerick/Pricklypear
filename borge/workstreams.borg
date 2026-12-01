@@ -65,7 +65,12 @@
   (implements "libs/todo/lib.pp (card detail v2 + recipes)" "libs/standup/lib.pp (v2)"
               "libs/workstreams/lib.pp (face + claim/probe helpers, planned)"
               "scripts/pp-flow.sh (local executor, planned)")
-  (status planned))
+  (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#scope is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  ;; ---------------------------------------------------------------------------
  ;; THE DATA MODEL (all Nopales, no kernel changes)
@@ -123,6 +128,9 @@
   (implements "migrations/029_data_spaces.sql" "migrations/030_open_spaces.sql"
               "libs/todo/lib.pp (space adoption + ensure)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "todo-list/todo-item/todo-comment/todo-event are admitted to the open `todo` space"
          "two distinct identities each see every card and every list the other created"
@@ -143,7 +151,10 @@
    identity is dropped as a concept here — there is one board. The named
    list ids in this chapter (Board, glochid, the AUTO lane) therefore
    refer to rows in the space and resolve for every identity.")
-  (status implemented)  ;; lists exist; relocated to the space by shared-store
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))  ;; lists exist; relocated to the space by shared-store
   (verify
    (test "each workstream list carries the same column set as Board"
          "every open board card sits in a named column"
@@ -166,6 +177,9 @@
               "libs/notes/lib.pp (notes/issues/board-list-id pair, notes/issues/add shared write)"
               "image/test/shared_register_test.ml")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (* agent note (|2026-10-02 marcus codex test: with the register garden-scoped, a guest filing an issue writes their own garden Inbox — operator queue never sees it; gregor's 09-02 card documented the same semantic ("writes always persisted to the caller's garden"). Empirics from the test: marcus was asked to have his agent file; zero marcus-authored datums exist store-wide; the attempt is untraceable with today's observability. Filed as 2026-10-02 DESIGN card; spec'd here instead of patching lib.pp in place.|) *)
   (* agent note (|2026-10-03 evidence correction (additive; semantics untouched): the note above was written BEFORE the agent's filing window — the codex agent DID file; all 9 issues landed 17:25-19:17 UTC in marcus's own garden Inbox (data.u.bWFyY3Vz0.dG9kby1pdGVt0.*), invisible to the operator register because every todo pool is caller-prefix-scoped (todo/tree/rows -> node-path(caller)). All 9 imported to the Board 2026-10-03 with provenance fields; one was eaten by a deferred-mirror (type,id) collision during the cross-garden move (Board card 8887656c, recovered by recreate). Reinforces the section: operator register blindness across gardens is the actual outage; the shared-space fix is the durable answer.|) *)
   (verify
@@ -231,6 +245,9 @@
               "libs/workstreams/lib.pp (/pulse stale flags + HUMAN-REVIEW rollup)"
               "work-triage triage-pass (read-plan-act loop; stream placement rule)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a filed issue is ONE object on the Board TODO column in the shared space, visible in the operator register"
          "a triaged issue carries kind, stream, priority, and an owner; the stream matches its kind + blast radius"
@@ -285,6 +302,9 @@
   (implements "libs/todo/lib.pp (columns + recipes — both exist; per-stream config is data)"
               "work-triage triage pass (placement rule)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a faces-stream card, a kernel-stream card, and an auto-stream card resolve DIFFERENT effective pipelines from their lists' columns fields"
          "the triage pass places a new intake card in the stream its kind calls for"
@@ -362,6 +382,9 @@
      deliberately not listed under `implements`: nothing in the repo ships it,
      and a reader who greps this chapter for the file will not find it here.|) *)
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "the /pulse factory block reports reclaimable (expired AND non-terminal) separately from terminal rows whose deadline has merely passed — 2026-10-25: 1118 total, 0 open, 0 reclaimable, 88 failed"
          "the block renders from ONE precomputed run-row scan; collapsing it back to run-open + run-reap + run-all re-introduces 'budget exceeded'"
@@ -423,6 +446,9 @@
   (implements "libs/todo/lib.pp todo/state/list"
               "libs/todo/lib.pp todo/state/todo-next-in (cycle order)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "todo/state/list equals TODO SPEC CODE LOGIC-REVIEW UI-REVIEW HUMAN-REVIEW DONE PARKED"
          "a card on a columns-less list can be set to every work-triage state and stays in that list's pipeline (no other-bucket)"
@@ -518,6 +544,9 @@
               "libs/notes/lib.pp (unpromoted section + back-links)"
               "libs/kanban/lib.pp ('from-notes' as a card filter)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "setting a node's todo keyword writes only that node (no card, no space row) and does not publish it"
          "todo/promote-node creates ONE shared card whose origin_ref is <slug>#<nid>, and re-promoting returns that same card"
@@ -546,7 +575,10 @@
    auto-scope; never hardcode a shared data.<type> path.")
   (implements "libs/todo/lib.pp deftype todo-comment todo-event"
               "libs/todo/lib.pp card detail v2")
-  (status implemented)  ;; orchestration tasks 2+3 (2026-09-25: comments/events/feed, transition events)
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))  ;; orchestration tasks 2+3 (2026-09-25: comments/events/feed, transition events)
   (verify
    (test "a comment on a card appears on its detail page thread"
          "a state transition appends a todo-event row"
@@ -559,7 +591,12 @@
    card cold' because the card names the deliverable, the target, and the
    done-test.")
   (implements "libs/todo/lib.pp")
-  (status implemented))  ;; orchestration task 4 (2026-09-25: acceptance + branch fields)
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#acceptance is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))  ;; orchestration task 4 (2026-09-25: acceptance + branch fields)
 
  (section branch-domain
   (doc "A card's `branch` field names a branch in ONE OF TWO branch systems,
@@ -595,6 +632,9 @@
               "libs/todo/lib.pp todo/flow-brief (BRANCH DOMAIN block)"
               "libs/todo/lib.pp todo/detail-html + todo/ui/detail (domain badge)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a card with branch but no branch_kind renders [DOMAIN UNSET] + the ask-instead-of-guess instruction in its brief"
          "a card with branch_kind=git renders branch + [git] + 'commit to this branch in the laptop repo'"
@@ -627,7 +667,12 @@
    the card's title/acceptance/branch/state), so every list gets actionable
    instructions before anyone configures a per-list override.")
   (implements "libs/todo/lib.pp (todo/recipes-*)" "libs/todo/lib.pp flow/brief")
-  (status implemented))  ;; orchestration task 6 (2026-09-27: todo/recipes-* + default family)
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#column-recipes is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))  ;; orchestration task 6 (2026-09-27: todo/recipes-* + default family)
 
  (section session-is-the-run
   (doc "The RUN RECORD IS THE GLOCHID SESSION — no run datum type. A glochid
@@ -663,6 +708,9 @@
   (implements "glochid/lib/sessions.ml (session header card key + terminal marker, planned)"
               "scripts/pp-flow.sh (lease references session id, planned)")
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a run's session header carries its card id and the session tail carries a terminal status marker"
          "the claim lease is glochid:<session-id>@<ts> and reclaim triggers on feed inactivity, not a pid probe"
@@ -756,7 +804,10 @@
    third-party process and has no business holding the habitat password);
    `PP_FLOW_DELEGATE_CREDS=1` opts a flow out when it genuinely needs them.")
   (implements "scripts/pp-flow.sh" "libs/todo/lib.pp todo/flow-brief")
-  (status implemented)  ;; orchestration tasks 7+8 (2026-09-27: todo/flow-brief + scripts/pp-flow.sh)
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))  ;; orchestration tasks 7+8 (2026-09-27: todo/flow-brief + scripts/pp-flow.sh)
   (verify
    (test "executor claim → brief contains title+acceptance+column recipe"
          "write-back lands an event + comment and advances exactly one column"
@@ -935,7 +986,10 @@
      runner for unattended `--drain` loops — the declared fallback is what
      runs headless today, which is exactly why the hardening above matters.")
    (implements "scripts/pp-flow-autolith.sh" "scripts/pp-flow.sh (PP_FLOW_PI hook)")
-   (status implemented)  ;; autolith runner exercised end-to-end by the orchestration TEST card (2026-09-25)
+   (status implemented)
+   (execution
+    (scope m1)
+    (kind code))  ;; autolith runner exercised end-to-end by the orchestration TEST card (2026-09-25)
    (verify
     (test "PP_FLOW_PI=scripts/pp-flow-autolith.sh runs a brief and prints the :RESULT transcript on stdout"
           "a SUCCEEDED job exits 0 and pp-flow scrapes EVIDENCE / DESTINATION from the transcript"
@@ -995,7 +1049,10 @@
    `/workstreams` renders before and after.")
   (implements "libs/todo/lib.pp (legacy layer removal + export manifest sync)"
               scripts/verify_todo_exports.sh)
-  (status implemented)  ;; T4 lib-hygiene (2026-10-01): 41 legacy defines deleted, export manifest synced 64->88, scripts/verify_todo_exports.sh guards it
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))  ;; T4 lib-hygiene (2026-10-01): 41 legacy defines deleted, export manifest synced 64->88, scripts/verify_todo_exports.sh guards it
   (verify
    (test "no define named todo/db/* or todo/main-html|detail-html|nav-html|items-html|handle-post|list-item-li|item-li|partial remains"
          "no duplicate-alias pairs remain (one canonical name per body)"
@@ -1035,6 +1092,9 @@
   (implements "glochid/lib (run submission via the session seam, planned)"
               "scripts/pp-flow.sh (--runner glochid, planned)")
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
   (verify
    (test "a brief submitted to resident glochid opens a session with the card id in its header, streams progress comments, and ends with a terminal status marker"
          "a crashed run resumes from its session JSONL"
@@ -1047,7 +1107,10 @@
    /kanban?list=<id> + card detail. Retires the cron 'workstreams' note; the
    note is replaced by a pointer to the live face.")
   (implements libs/workstreams/lib.pp)  ;; ATOM path (not a string) so the lib binds as declared in the book manifest
-  (status implemented)  ;; orchestration task 9 (2026-09-27: /workstreams live face)
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))  ;; orchestration task 9 (2026-09-27: /workstreams live face)
   (verify
    (test "each stream shows live counts matching kanban"
          "HUMAN-REVIEW rollup lists every card in that column across streams")))
@@ -1058,7 +1121,12 @@
    gregor's 09:00 brief says 'here's where each stream is, here's what moved,
    here's what's ready for you' — from the live store, not a static mirror.")
   (implements "libs/standup/lib.pp v2")
-  (status implemented))  ;; orchestration task 10 (2026-09-27: per-stream counts + review rollup + moved-yesterday, guarded)
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#standup-v2 is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))  ;; orchestration task 10 (2026-09-27: per-stream counts + review rollup + moved-yesterday, guarded)
 
  (section landing-gregors-assignment-work
   (doc "Requires porting 0f1b9a4+b7059e6+133b228+89e5ddf (assignment/priority/
@@ -1069,7 +1137,12 @@
    layout. Provides assignee (claim) + priority (queue) that this chapter's
    protocol depends on.")
   ;; orchestration task 1 (2026-09-27: 286360d; kanban half already merged in libs/kanban)
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#landing-gregors-assignment-work is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  ;; ---------------------------------------------------------------------------
  ;; THE PIPELINE MODEL (2026-09-25, roerick) — the unifying status machine
@@ -1125,6 +1198,9 @@
               "libs/notes/lib.pp issues lens reads pipeline"
               "libs/workstreams/lib.pp pulse face reads the same columns")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   (* agent note (|2026-09-25 roerick: 'we should basically describe the state
      pipeline/status machine as a list. a todo should be able to define its own
      state pipeline. everything in our todo list and our issues log should use
@@ -1189,7 +1265,12 @@
    above is replaced by: one VOCABULARY for indicators, native machines
    for work.")
   (implements "libs/workstreams/lib.pp pulse-* defines + workstreams/status-map-set + /pulse route")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#pulse-projection is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
 
  (section projects-plan
@@ -1204,6 +1285,11 @@
     denormalized identity: typos mint phantom projects, no metadata home,
     rename = N list writes.")
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workstreams.borg#projects-plan is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (doc "DATUM — the exact store envelope (no new machinery; a new type value):
     { type: project,
       path: data.s.<space>.<b64(project)>.<hash>,

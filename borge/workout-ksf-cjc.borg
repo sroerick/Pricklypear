@@ -4,6 +4,12 @@
  (convention ocaml-dune)
  (section workout-ksf-cjc
   (doc "The spec text, preserved unchanged from the pre-migration specs/workout-ksf-cjc.md.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/workout-ksf-cjc.borg#workout-ksf-cjc is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (details
    (doc (|# Spec: workout-ksf-cjc — the first program-as-sub-module
 

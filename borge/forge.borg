@@ -312,6 +312,9 @@
   (subsection graph-model
    (doc "forge-node / forge-flag / forge-graph typed nodes: data.shared placement, denormalized children index, status enum, constraints accumulation; target + test-fn fields anchor modify-existing nodes")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build @all")
     (test "image/test: forge node create/update; children index stays consistent with parent links across edits")
@@ -320,6 +323,9 @@
   (subsection frontier
    (doc "free-vars over parsed bodies; unresolved filter; frontier query; stub-children on unknown refs; cycle detection flags loops")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build @all")
     (test "image/test: free-vars of (lambda (x) (+ x y)) is {y}; frontier excludes nodes with unresolved deps")
@@ -329,6 +335,9 @@
   (subsection mechanical-flags
    (doc "capability escalation via forge-effects prim, missing victory, dangling refs, cycles, orphans, size heuristic — each a small fn over the graph; judgment is the human escape hatch")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build @all")
     (test "image/test: forge-effects prim returns badge for a named binding (pure for +, write-db for create)")
@@ -338,6 +347,9 @@
   (subsection loop-and-gates
    (doc "forge/step state machine (blocked→flagged→draft→descend); forge/run as a job; tri-state LLM review with separate reviewer session; reroll-with-note constraint accumulation; level-gate semantics; verify-node evaluates the victory expression on the current branch session")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          VERIFY EXECUTION SEMANTICS
@@ -376,6 +388,9 @@
   (subsection existing-app-bridge
    (doc "Bootstrapping and modifying existing code: forge/import-function reads a binding's source (function-source) and creates a node status=implemented body=source verify=(begin #t); the target field names an existing binding a node modifies, and forge/draft-prompt branches to include the current source as context; test-fn enables regression verify per loop-and-gates")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build @all")
     (test "image/test: forge/import-function on a live binding creates a node status=implemented with the binding's source as body")
@@ -385,6 +400,9 @@
   (subsection human-surface
    (doc "/forge list + /forge/<name> anomaly-first approval page (approve/reroll-with-note/veto per node, approve-all-clean); judgment flags also land in log/issues; NO graph-viz, NO autonomous promote")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build @all")
     (test "image/test: approval page groups nodes by flag type; clean nodes render one-line")
@@ -394,6 +412,9 @@
   (subsection non-goals
    (doc "no graph-viz UI v1; no autonomous promote; no drafter-is-reviewer; max-depth hard stop; borge CLI untouched — forge is for product code, .borg stays kernel truth")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (test "conformance: no forge binding calls promote or merge (surface lint over the package)")
     (test "conformance: reviewer session id ≠ drafter session id on every tri-state review")))

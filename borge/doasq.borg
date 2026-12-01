@@ -23,6 +23,11 @@
   so an approval covers exactly what will run, and any later edit is a
   sha mismatch that all three sides (approve, exec, show) refuse.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/doasq.borg#model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "approve as hollis refused; exec without approval refused; edited request refused"))
 
  (section ops
@@ -35,7 +40,12 @@
     writes approvals/ID.ok {approved-by, approved-at, sha256}
   doasq run ID                  — doas /usr/local/bin/doasq-exec ID
   doasq log [ID]                — audit tail / captured output")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/doasq.borg#ops is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section runner
   (doc "doasq-exec (root, via the single doas rule — permit nopass hollis
@@ -48,6 +58,11 @@
     security — the approval gate is; nopass is what makes phone/ssh
     approval flows viable.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/doasq.borg#runner is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "one-shot: second run dies at the claim; audit line carries full text"))
 
  (section bootstrap
@@ -58,7 +73,12 @@
     first), and migrates any staged requests. First queued request:
     R1 20261006T215728-hollis-4f47 — run the deploy hook for master
     (projects face + boot activation).")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/doasq.borg#bootstrap is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section phase-2
   (doc "The pp surface: the habitat runs on the runtime host and cannot
@@ -68,7 +88,12 @@
     phone-friendly; the habitat face links to it. The queue itself stays
     file-based here; the CGI is just another writer to approvals/ with
     the same sha discipline.")
-  (status partial))
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/doasq.borg#phase-2 is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section threat-model
   (doc "hollis cannot self-approve (approvals dir is roerick-only).
@@ -81,5 +106,10 @@
     approver reads the command as text (a command can still DO anything
     root can — the queue gates WHO, not WHAT root can do; that is the
     point: every privileged action has a name on it).")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/doasq.borg#threat-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
  (status partial))

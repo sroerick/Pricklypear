@@ -16,6 +16,11 @@
   (subsection premise
    (doc "The research premise + recon evidence + the honesty laws the build must obey. Nothing below ships until this section's constraints are respected everywhere.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/upsets.borg#upsets/premise is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          =========================================================
@@ -124,6 +129,11 @@
   (subsection data-model
    (doc "The typed tree rows that are the whole domain store. Everything else in the chapter reads or writes these six types.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/upsets.borg#upsets/data-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          Six deftype types, all placed under data.upsets.* on the
@@ -301,6 +311,9 @@
   (subsection parity-contract
    (doc "Two implementations, one contract — the borge-drift discipline applied to strategy code: the Nopales replay engine (rules as evaluated live in the habitat) must produce the same metrics as the OCaml simulator over the same snapshot, within float tolerance. The drift check between research code and live code is a test, not a hope.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "scripts/smoke_upsets_parity.sh: export snapshot from habitat -> upsets-sim metrics A; (load-library \"upsets/sim\") (upsets/replay-snapshot ...) -> metrics B; assert |A-B| < 1e-6 per metric; REQUIRED to pass before any rule is promoted from validate to live trading"))
    (details
@@ -365,6 +378,11 @@
   (subsection execution
    (doc "PLANNED KERNEL CHANGE, gated: capability-gated signing prims so route/handler Nopales can place real orders through the venues' signed APIs. Deliberately deferred behind L-4's paper-proof gate; landing any of this is its own borge issue -> plan pass, not part of v1 make scope.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/upsets.borg#upsets/execution is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          GATED ENTRY CONDITION (test before make scope opens): paper

@@ -385,6 +385,9 @@
   (subsection model
    (doc "Hybrid: workout-session + workout-exercise facts; session.doc fluid tree")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "load-library defines workout-session and workout-exercise")
@@ -395,6 +398,9 @@
   (subsection document-and-capture
    (doc "Fluid doc envelope + idempotent projection to exercise facts")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "structured session retains doc through run updates")
@@ -404,6 +410,9 @@
   (subsection programs
    (doc "plan/run/capture triplets; free first; ksk/qd optional structured")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "workout/programs lists at least free")
@@ -413,6 +422,9 @@
   (subsection ui
    (doc "Routes /workout, session, run, log; resume in_progress")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "GET /workout 200 after load-library")
@@ -422,6 +434,9 @@
   (subsection agent-access
    (doc "pp_eval workout/… as the API")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "pp_eval workout/session-list and workout/volume"))
   )
@@ -429,6 +444,9 @@
   (subsection nutrition
    (doc "libs/food — daily meal templates + calorie/macros logging: the body-format sibling of the workout session doc (same day-living family, weight alongside food/calories)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/food/lib.pp)
    (verify
     (smoke "(load-library \"food\") defines food/* helpers; food/add-template logs a meal row keyed by day-type + meal"))
@@ -448,6 +466,9 @@
   (subsection ksf
    (doc "Kettlebells StrongFirst C&J (Pavel) built on the gating machinery. Plan A: single-bell long-cycle both days, sets every 30s (weak arm on top of the minute), rep ladder CJ -> CJC -> CJCJ -> CJCJC -> CJCJCJ. A cleared session (Duration fact >= 30 min) advances one +clean/+jerk step; the ladder end hands off to Plan B; 6 short sessions in a row flip to Plan B (RM-retest doctrine). Plan B: cleans day / jerks day (Fri = C, Sun = J under the 2-day variant), sets of 3 -> 4 -> 5 per 30s capped at P5. Clock rail: every 8 completed sessions a 2-session deload (one bell lighter, -4kg/-9lb) holds the pattern. workout/ksf-configure after the LC RM test (weaker arm 6-12RM; targets men 40% BW / women 30% BW max 24kg). Started sessions carry today's suggestion doc so deload/pattern flags ride into gates. Get-ups are side dishes: v1 users log them as facts (LC C&J L/R split + Duration are the recognized exercises).")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "ksf-configure seeds state; suggest renders LCCJ docs on Fri/Sun, OFF otherwise; Plan B suggests C on Fri and J on Sun")
@@ -460,6 +481,9 @@
   (subsection run5k
    (doc "Run-to-5K walk/run builder on the gating machinery. Week table (18 weeks): Friday = ratio session (shifting jog:walk ratio in a fixed box), Sunday = long session (box grows 20 to ~45 min, w18 = RACE). Deload weeks are table-encoded repeats. Gates: each completed session ticks in_week; after 2 the week turns over - unless a sore gate was asserted mid-week, which repeats the week. Sore asserts are consumed via a monotonic ledger marker (sore_mark) so a mid-week flag survives the intervening session's eval. Talk test (conversational) is the intensity ceiling; maps to workout/gate-assert for the human flow.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "run5k-configure seeds week 1; suggest renders A goal Fri, B goal Sun, OFF otherwise")
@@ -470,6 +494,9 @@
   (subsection sct
    (doc "Systematic Core Training (Geoff Neupert) on the gating machinery. Three sequential phase sub-cursors - stability (12 session columns) -> strength (9) -> power (12) - driven by the session tables (dead bug columns, hollow hold seconds, leg-raise reps, tuck/L-sit hold seconds, hanging reps, ground holds, kickstand->SL deadlifts). Friday = floor work, Sunday = floor + supported/hanging (bar + 16-32kg bells available, hanging selectable straightaway); ground-based enters at strength S7; power = Sunday carry blocks (24kg / 2x24kg, rotating suitcase -> rack -> overhead -> bottoms-up -> farmers -> double rack -> double overhead, minutes 7 -> 10, RPE waves 7/8/9). Micro-dose on OFF days (breathing + dead bugs + neck drills; submax floor set in strength phase) - the daily practice, never the progressing surface. Session columns advance on every completed sct session, capped at the phase benchmark column; promotion is EXPLICIT: benchmark day renders benchmark_due, then (workout/sct-promote) asserts the ledger (stability-exit / strength-exit) and moves the phase.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "sct-configure seeds stability s1; suggest renders session-table content per phase and day")
@@ -480,6 +507,9 @@
   (subsection stretch
    (doc "Quicksilver leapfrog on the gating machinery. Cycle A advances the Front Split (light: reverse hamstring + kneeling lunge prying; medium: pulses+holds to 10/30s; heavy: extended isometric) while the Loaded Straddle holds at Cossack pulses; Cycle B flips. Rhythm rail: Sunday = advancing slot (Pulses+Holds, or Extended Isometric on alternating Sundays once the range is owned - upgrade-only iso_unlocked), Wednesday = medium maintenance slot, everything else prying only. Promotion: own-the-range asserts unlock the iso tool (monotonic ledger marker); (workout/stretch-flip) is explicit when the advancing goal is achieved. Journaling is sparse by design - Sunday/Wednesday slots journaled, daily prying is day-activity. Scene family: all four sct/ksf/run5k/stretch programs + the natively-seeded ksk1-3 live in one journal with shared volume queries (LC C&J, Snatch L/R, Dead Bug reps, Duration minutes ...).")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/workout/lib.pp)
    (verify
     (smoke "stretch-configure seeds cycle A; suggest renders Front Split pulses on Sunday (extended iso only after own-the-range), Cossack maintenance on Wednesday, light prying otherwise")

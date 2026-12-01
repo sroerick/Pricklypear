@@ -73,6 +73,11 @@
    (subsection labs
     (doc "The labs are habitat objects: routes on the running image, graded by whether the thing exists and works")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
+    (verify
+     (test "Spec section pp/course/cs-interpreters.borg#front-matter/readings/labs is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
     (details
      (doc (|
           LAB 1 — extend the language (after reading 1). Add one

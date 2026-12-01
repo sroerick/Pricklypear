@@ -10,6 +10,9 @@
   (subsection language-roadmap
    (doc "Nopales trajectory phases 1–3: code-as-data law, dialect ergonomics, production capabilities")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "phase exit criteria listed per phase; phases 1–2 and public-route half of 3 are green")
     (test "conformance suite pins phase 1–2 surface"))
@@ -60,6 +63,9 @@
   (subsection core-freeze
    (doc "Nopales core 1.0 freeze: the frozen language contract and the slow-change rule that produces long-term stability")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/test/conformance_test.ml borge/lisp-interpreter.borg)
    (verify
     (smoke "core 1.0 frozen-surface list is enumerated and matches the reader, value, special-form, primitive, effect, and error chapters")
@@ -131,6 +137,9 @@
   (subsection conformance
    (doc "Conformance suite: real Nopales programs with expected eval results, run on every core change as the semantic gate of the freeze")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind test))
    (implements lisp/test/conformance_test.ml lisp/test/dune lisp/conformance/conformance.ml)
    (verify
     (test "suite loads and evaluates each program against its expected value with no services")
@@ -173,6 +182,11 @@
   (subsection ast
    (doc "The expr and value types")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/lisp-interpreter.borg#lisp-interpreter/ast is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          type expr =
@@ -232,6 +246,9 @@
   (subsection ast-diff
    (doc "Pure structural diff over expr trees (consumer: branching.diff). Not the surface prim — the pure walker.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/ast_diff.ml lisp/test/ast_diff_test.ml)
    (* agent note (|2026-08-16 ralph loop 19: implemented + verified (lisp/lib/ast_diff.ml, 27/27 ast_diff tests green, full runtest exit 0). Pure module, no I/O, tests with no services (dune runtest lisp). Depends on the frozen expr type (core-freeze) and analyze.ast_hash for the equality fast-path. Semantics authority: branching.diff — this subsection is the module home, not the semantics.|) *)
    (verify
@@ -273,6 +290,9 @@
   (subsection symbols
    (doc "Distinguish symbols from strings at the value layer (undo v1 collapse)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/ast.ml lisp/lib/eval.ml lisp/lib/reader.ml pure/prims_pure.ml pure/prims_json.ml lisp/lib/quote_value.ml image/lib/primitives.ml)
    (verify
     (test "quote hello is symbol; quote \"hello\" is string; not equal")
@@ -339,6 +359,9 @@
   (subsection errors-and-locations
    (doc "Structured interpreter errors with source locations; catch surface for packages")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/ast.ml lisp/lib/eval.ml lisp/lib/reader.ml image/lib/http_pages.ml image/lib/agent_tools.ml)
    (verify
     (test "parse error includes line:col")
@@ -420,6 +443,9 @@
   (subsection reader
    (doc "The reader turns source text into AST; the AST is the source of truth (homoiconic, persisted as JSONB); read/print roundtrip fidelity is what makes stored code trustworthy.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/reader.ml lisp/test/conformance_test.ml)
    (verify
     (build "dune build lisp")
@@ -519,6 +545,9 @@
    (doc "The evaluator: env * expr -> value")
    (implements lisp/lib/env.ml lisp/lib/eval.ml lisp/lib/budget.ml lisp/lib/pattern.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: trampoline TCO, budget steps, pure eval+Prim_call; lisp tests green. define persist no longer Lwt.async.|) *)
    (verify
     (build "dune build lisp")
@@ -631,6 +660,9 @@
   (subsection macros
    (doc "User-defined syntactic macros: defmacro, quasiquote, value<->expr bridge, expand-at-define")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: VMacro, defmacro, quasiquote/unquote, macroexpand-1/macroexpand, gensym; persist as __macro__ wrapper; gate tests cover macro hiding create.|) *)
    (implements lisp/lib/eval.ml lisp/lib/reader.ml lisp/lib/ast.ml lisp/lib/special_forms.ml)
    (verify
@@ -991,6 +1023,11 @@
   (subsection primitives
    (doc "Primitives are the boundary between the pure interpreter and the outside world. Post-H1 the core is direct-style: prim_fn = value list -> value (lisp/lib/control.ml), and DB-touching prims are invoked via Control.perform_prim with the rim handler owning I/O — no Lwt.t in the prim ABI. The impure functions the interpreter calls into")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/lisp-interpreter.borg#lisp-interpreter/primitives is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements image/lib/primitives.ml lisp/lib/eval.ml lisp/lib/route_gate.ml)
    (details
     (doc (|
@@ -1049,6 +1086,9 @@
         (hypermedia-harness.kernel-prims).")
    (implements pure/prims_common.ml pure/prims_num.ml pure/prims_list.ml pure/prims_string.ml pure/prims_json.ml pure/prims_html.ml pure/prims_mime.ml pure/wire_codec.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build pure lisp image")
     (test "lisp/test + pure/test suites green (coercion, wire codec round-trips)"))
@@ -1090,6 +1130,9 @@
   (subsection json-values-alist
    (doc "JSON objects decode to ALISTS (VList of VPair key . value), not re-serialized VStr JSON: parsed data crosses the prim boundary walkable, dict-* prims go polymorphic, and the parse/re-serialize/re-extract boundary tax dies")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12 make record: prims_json.ml carries it — json_to_value `Assoc case decodes to alists, is_alist/alist_of predicates, value_to_json's guarded VList clause emits objects (dotted pairs keep the list wire form, codec_test updated), dict-get/set/keys polymorphic over alist | legacy VStr JSON. lisp/test/prims_pure_test.ml json-alist group (12 cases) + codec_test round-trip updated. The VStr-as-object re-serialization is dead: the parse→re-emit→re-extract tax was measured at ~2430 ticks/node on the 156-node issues fold; the fold now runs 223k ticks total (within the 400k route budget, budget.ml default_limit) — notes.outline-read-path made the live read path possible. Call-site migration was TWO shapes: libs/lookbook/lib.pp (the one package fed end-to-end by json-parse — lb/val/lb/field-list/lb/html-attrs/lb/attr-sum shape-agnostic + lb/attr-text re-emits structured attr values) and libs/filmstrip/lib.pp tree-node-li (node normalization + verb-vals re-emit; kids native-or-text). The 156-node single-doc read measured 105ms wall / 223k ticks on the dev image. agent surfaces suite green (move-to-desktop + keyboard-shortcuts regressions from the double-structured vals convention fixed in the same pass; rail-trees fails identically on HEAD — pre-existing).|) *)
    (implements pure/prims_json.ml lisp/lib/ast.ml)
    (verify
@@ -1197,6 +1240,9 @@
    (doc "Capability effects for Nopales programs: classify pure vs DB vs AI vs publish; infer; gate; display. Separate from OCaml 5 host effects and from Lwt async plumbing.")
    (implements lisp/lib/effect.ml lisp/lib/eval.ml pure/prims_pure.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build lisp image")
     (test "effect inference pure vs db vs ai on sample ASTs")
@@ -1470,6 +1516,9 @@
   (subsection binding-sugar
    (doc "Define and body ergonomics: function define, begin/multi-body")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/eval.ml lisp/lib/special_forms.ml)
    (verify
     (test "(define (f x) (+ x 1)) installs lambda; (f 2) => 3")
@@ -1517,6 +1566,9 @@
    (doc "Optional and rest lambda parameters: &optional with defaults, &rest collection. Backward compatible with fixed arity.")
    (implements lisp/lib/eval.ml lisp/lib/special_forms.ml lisp/lib/reader.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-05: implemented &optional (default "") and &rest markers in apply_step. No &optional defaults yet (BORGE-1785965096). 8 new eval tests pass; 136 total green. dune build clean.|) *)
    (verify
     (build "dune build lisp")
@@ -1590,6 +1642,9 @@
    (doc "Optional docstring on define; persist to function_defs.doc; (function-doc name)")
    (implements lisp/lib/eval.ml lisp/lib/special_forms.ml image/lib/session.ml image/lib/store.ml image/lib/agent_tools.ml image/lib/primitives.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build && dune runtest")
     (test "(define d1 1 \"one\") binds 1; (function-doc \"d1\") => \"one\"")
@@ -1717,6 +1772,9 @@
   (subsection match
    (doc "Pattern match / destructuring for lists and code-as-data trees")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/eval.ml lisp/lib/pattern.ml)
    (verify
     (test "match list pattern binds vars")
@@ -1760,6 +1818,9 @@
   (subsection math
    (doc "Numeric tower beyond the four operations: expt/sqrt/trig/log, numeric predicates, integer division aliases, seeded RNG")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements pure/prims_pure.ml image/lib/primitives.ml image/lib/session.ml lisp/lib/effect.ml image/test/primitives_test.ml lisp/test/effect_test.ml)
    (verify
     (build "dune build lisp image")
@@ -1860,6 +1921,9 @@
   (subsection std-library
    (doc "Blessed std list/string helpers: freeze surface for packages and agents")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/eval.ml pure/prims_pure.ml libs/std/lib.pp lisp/test/conformance_test.ml)
    (verify
     (test "conformance covers list/map filter foldl foldr")
@@ -1901,6 +1965,9 @@
   (subsection capability-enforcement
    (doc "Hard gates: public routes and agent sessions obey effect allowlists")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib/route_gate.ml lisp/lib/effect.ml image/lib/session.ml)
    (verify
     (test "pure and read-db public handlers allowed")
@@ -1951,6 +2018,9 @@
   (subsection package-surface
    (doc "Blessed package exports and stability rules for system/main")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     migrations/011_package_registry.sql
     image/lib/store.ml
@@ -2104,7 +2174,10 @@
 
   (subsection package-vendor
    (doc "External Nopales packages as a second root: a pinned vendor lock, materialized libs/<pkg>-shaped trees, and a loader/seed search path")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     image/lib/loader.ml
     image/lib/boot_seed.ml
@@ -2190,6 +2263,9 @@
   (subsection package-manifest
    (doc "The (package …) form is the package manifest: name, version,\n    requires, provides, export and contributes. The boot seed reads it and\n    topologically sorts; a missing or cyclic requirement is excluded\n    loudly instead of seeding a caller without its dependency.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     lisp/lib/package_manifest.ml
     lisp/test/package_manifest_test.ml
@@ -2278,6 +2354,9 @@
   (subsection function-observability
    (doc "Inspect functions: recursion/tail highlight, step counts, DB cost, big-O heuristic, on-demand LLM analysis, inside-out peel")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     lisp/lib/recursion.ml
     lisp/lib/complexity.ml
@@ -2451,6 +2530,9 @@
   (subsection lazy-env-thunks
    (doc "VThunk: memoized lazy bindings; env LOAD stores recipes, first reference cooks them; explicit (delay)/(force) surface. VALUE and DETERMINISTIC failures memoize; Budget_exceeded does NOT (2026-10-05 audit: budget exhaustion is context-dependent — a force that failed near a request's budget end must stay retryable, or the binding is poisoned for the whole session; every later full-budget render replayed the failure until rehydrate).")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     lisp/lib/ast.ml
     lisp/lib/env.ml

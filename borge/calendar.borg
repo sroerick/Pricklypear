@@ -10,6 +10,9 @@
   (subsection model
    (doc "Naive local dates; shared data_rows; Nopales package")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/calendar/lib.pp image/lib/primitives.ml)
    (details
     (doc (|

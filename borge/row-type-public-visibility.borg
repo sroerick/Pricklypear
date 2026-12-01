@@ -3,6 +3,12 @@
  (status partial)
  (section spec
   (doc "The spec text, preserved unchanged from the pre-migration specs/row-type-public-visibility.md.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/row-type-public-visibility.borg#spec is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (details
    (doc (|
 # Row-type public visibility (card 806d582c) — design decision

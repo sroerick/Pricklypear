@@ -11,6 +11,9 @@
    (doc "Core tables (in migrations/001_branches.sql)")
    (implements image/lib/store.ml image/lib/store_db.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          -- The shared code store
@@ -99,6 +102,9 @@
   (subsection no-inheritance
    (doc "Why we do NOT use Postgres INHERITS")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          Postgres table inheritance (INHERITS) is the
@@ -153,6 +159,9 @@
   (subsection transactions
    (doc "Transaction isolation: SERIALIZABLE by default")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          All Nopales-driven mutations run in SERIALIZABLE
@@ -200,6 +209,9 @@
   (subsection with-transaction
    (doc "Dynamic transaction scoping: (with-transaction (lambda () body))")
    (status verified)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          Dynamic transaction scope: all DB prims called inside the
@@ -233,6 +245,9 @@
   (subsection media
    (doc "Binary media blobs in Postgres: agent upload + authenticated serve")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/media.ml image/lib/http_media.ml
                migrations/007_media.sql scripts/pp_media.py)
    (details
@@ -419,6 +434,9 @@
   (subsection file-lens
    (doc "Personal file sync: path-addressed envelopes OVER the blob store (dropbox-shaped, habitat-shaped)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/media.ml image/lib/http_media.ml image/lib/http.ml
                scripts/pp_files.py)
    (details
@@ -555,6 +573,9 @@
     (subsection files-at-scale
      (doc "Make workstream: retire the file-lens v0 limits. Chunked/resumable upload + content-addressed chunk store, live watcher, metadata fidelity, tombstones + GC, paged manifest at 10^5-10^6 files")
      (status planned)
+     (execution
+      (scope m1)
+      (kind code))
      (implements image/lib/media.ml image/lib/http_media.ml scripts/pp_files.py)
      (details
       (doc (|
@@ -601,6 +622,11 @@
     (subsection files-backend
      (doc "Where the bytes physically live once 'everything' is TB-scale: image-local bytea vs an S3-compatible object store, with rsync.net as the offsite mirror. Decision open")
      (status planned)
+     (execution
+      (scope m1)
+      (kind code))
+     (verify
+      (test "Spec section pp/borge/storage.borg#storage/files-backend is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
      (details
       (doc (|
            THE FORCING QUESTION: media_blobs stores bytes as bytea in the

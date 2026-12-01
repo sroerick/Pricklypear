@@ -10,6 +10,9 @@
    (doc "One route response streams N MIME parts; each part is one htmx swap")
    (implements image/lib/http_core.ml image/lib/http_multipart.ml pure/prims_pure.ml image/lib/primitives.ml lisp/lib/eval.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (test "part / json-part / multipart prims build tagged values")
@@ -73,6 +76,9 @@
    (doc "Vendor htmx hx-multipart extension; static asset, no CDN dependency")
    (implements image/static/hx-multipart.js image/lib/http_code.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "GET /assets/hx-multipart.js returns 200 with the extension source"))
@@ -95,6 +101,9 @@
    (doc "Advanced browser REPL: one input, streamed multipart output — LLM answers, slash commands, live eval")
    (implements libs/repl/lib.pp image/lib/session.ml image/lib/control_rim.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "(+ 20 22) as input => 42 multipart part")
@@ -152,6 +161,9 @@
    (doc "Token-level streaming: LLM deltas and long-running evals appear incrementally in the transcript, not as one final part")
    (implements image/lib/http_core.ml pure/prims_pure.ml libs/repl/lib.pp libs/ai/lib.pp)
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "LLM question in repl-v2: first token appears in <1s, subsequent tokens append live, final part completes the bubble")
@@ -220,6 +232,9 @@
    (doc "REPL transcript polish: echo user input, clear form on send, distinct styling per message kind")
    (implements libs/repl/lib.pp image/lib/http_agent.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "user input appears in transcript before response")

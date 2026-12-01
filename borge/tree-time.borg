@@ -12,6 +12,11 @@
    (subsection geometry
     (doc "Three overlaid trees; apps see a 2D slice")
     (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (verify
+     (test "Spec section pp/borge/tree-time.borg#tree-time/geometry is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
     (details
      (doc (|
           THREE OVERLAID TREES. The habitat's storage geometry is
@@ -65,6 +70,9 @@
    (subsection versioned-leaves
     (doc "The storage change: tree leaves keyed (branch, path, gen); writes are append")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
     (implements image/lib/tree_store.ml
                 migrations/018_tree_versions.sql
                 migrations/019_tree_version_shadow.sql
@@ -133,6 +141,11 @@
    (subsection migration-018
     (doc "The 018_tree_versions.sql schema contract (design, plan pass)")
     (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (verify
+     (test "Spec section pp/borge/tree-time.borg#tree-time/migration-018 is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
     (implements migrations/018_tree_versions.sql)
     (details
      (doc (|
@@ -263,6 +276,9 @@
    (subsection projections
     (doc "Head-shaped scaffolding stays bit-identical: views gain one predicate; mirrors gain one filter")
     (status planned)
+    (execution
+     (scope m1)
+     (kind code))
     (implements image/lib/prims_db.ml image/lib/crud.ml migrations/009_tree.sql)
     (verify
      (smoke "image/test/code_history_tree_test: code-history/code-diff read from tree_versions (below-head before-images, newest-first; rel function_defs / op UPDATE / author; code-diff vs nth-newest; in-range/out-of-range)")
@@ -338,6 +354,9 @@
    (subsection reads-as-of-gen
     (doc "The new prim surface: optional gen coordinate + four new prims")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
     (implements image/lib/prims_db.ml image/lib/primitives.ml
                 image/lib/crud.ml image/lib/tree_store.ml)
     (verify
@@ -422,6 +441,9 @@
    (subsection consumers
     (doc "What this subsumes or feeds, in dependency order")
     (status planned)
+    (execution
+     (scope m1)
+     (kind code))
     (implements image/lib/store.ml image/lib/prims_db.ml)
     (verify
      (smoke "(code-restore name [n] [owner/branch]) re-writes a code node (fn/type/route) at head-n as a NEW write at head+1 through the code write surface (upsert_fn / upsert_type / upsert_route): reverse mirror re-populates function_defs / type_defs / view_bindings, the restore is itself versioned + redoable (restores the value BEFORE the latest change; n is row-count steps back, not gen arithmetic)")
@@ -499,6 +521,9 @@
    (subsection gc
     (doc "Retention: gen-range partitions, jobs-runner rollup, policy as habitat data")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
     (implements image/lib/jobs.ml image/lib/boot.ml image/lib/store.ml image/lib/crud.ml image/lib/prims_db.ml migrations/022_tree_retention.sql)
     (verify
      (smoke "migration 022_tree_retention.sql applies clean + idempotent on a dev PG with 018-021 already applied (image-applied, version 22 in schema_migrations): creates tree_retention_policy (path_class CHECK code|data, type_name NULL= whole class, keep_windows >= 1, UNIQUE(path_class,type_name)) and tree_versions_retain(path_class, keep_windows) — an idempotent, conservative rollup+drop worker that computes a whole-class floor = GREATEST(head_gen - keep_windows*1000, 1000), CHECKPOINTs the newest in-retained-past state of every fully-retired path (whole history < floor) to a row at gen=floor, then DROP PARTITIONs every lazy gen-window entirely below the floor (never the base gen_0 window).")
@@ -565,6 +590,11 @@
    (subsection coexistence-plan
     (doc "Phased, additive-only, flag-guarded; nothing existing is rewritten in place")
     (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (verify
+     (test "Spec section pp/borge/tree-time.borg#tree-time/coexistence-plan is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
     (details
      (doc (|
           PHASE 0 (this chapter): spec. No code.
@@ -643,6 +673,11 @@
    (subsection non-goals
     (doc "What tree-time is NOT")
     (status planned)
+    (execution
+     (scope m1)
+     (kind code))
+    (verify
+     (test "Spec section pp/borge/tree-time.borg#tree-time/non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
     (details
      (doc (|
           - NOT branching data. The one-tree /data DECISION

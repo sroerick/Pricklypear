@@ -76,6 +76,9 @@
   (subsection fork
    (doc "Forking a branch")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          (fork 'main 'alice/experiment)
@@ -110,6 +113,9 @@
   (subsection merge
    (doc "Merging a branch into its parent")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          (merge 'alice/experiment 'alice/main)
@@ -165,6 +171,9 @@
   (subsection diff
    (doc "Structural divergence between two branches (AST-aware, not textual)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/store.ml image/lib/prims_db.ml image/lib/http_branches.ml lisp/lib/ast_diff.ml lisp/test/ast_diff_test.ml)
    (* agent note (|2026-08-16 ralph loop 19: implemented + verified. Store.diff_branches (store.ml), (diff from to) prim (prims_db.ml), GET /diff?from=&to= private page (http_branches.ml, http.ml route) wired; ast_diff 27/27 green, full dune build @all + runtest exit 0. 2026-08-14: gap surfaced testing personal-vs-main divergence. merge_branch is naive full-copy with explicit TODOs (diff-based merge, conflict detection); diff is the primitive those TODOs consume. AST-awareness chosen because function_defs.body is ONE expr node (not a statement list), JSONB-tagged structurally - see lisp-interpreter.ast-diff.|) *)
    (verify
@@ -335,6 +344,9 @@
   (subsection branch-status
    (doc "Git-style clean/ahead/behind/diverged status as ONE derived read of the tree-time substrate")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/024_branch_base_gen.sql image/test/branch_status_test.ml)
    (* agent note (|2026-08-28: implemented + verified same-day as the plan pass. Migration 024 (branches.base_gen + backfill-to-parent-current-gen approximation); fork/ensure write it; Store.branch_status (store.ml, one round trip, all three kinds, chain-walk over tree_versions + live-pin EXISTS on the scaffolding tables); classify_status decision table; /branches dirty+synced columns, branch detail status table (unbind hint on synced pins), /changes + (branch-changes) class = status; list_overrides DELETED (4 call sites); merge_branch status-driven (upserts only ahead-new/ahead/diverged; conflict report = the diverged set; base advance post-commit) + head-vs-head fallback for non-parent targets. TWO make-phase findings recorded in the details: (1) HASH DOMAIN - the stored tree_versions.hash column is NOT comparable across write paths (tree-first Tree_store.hash_body compact-JSON digests vs 009-mirror digest(jsonb::text) spaced-canonical digests: identical bodies, different hashes - 020 itself calls the stored hash "a consistency artifact, not content"), so status computes digest((body->'body')::text) AT QUERY TIME, one domain regardless of writer; a global rehash is tree-time scope, and gen-diff has the same latent cross-domain hazard when the two compared gens were written through different paths. (2) MERGE BASE ADVANCE MUST RUN POST-COMMIT - the 017/019 gen-bump triggers are deferred, so reading branch_generations inside the merge tx sees the pre-merge counter; the advance is a separate statement after with_transaction returns. Verified: image/test/branch_status_test (lifecycle: fork base_gen = parent head gen, empty fork clean, ahead-new, diverged, behind, post-promote synced, merge advances base_gen + post-merge synced; identical-pin-synced + unbind-returns-clean) + live smoke on the dev habitat (fork -> define -> ahead-new -> promote -> synced -> redefine -> diverged -> merge reports the conflict by name -> synced). Full dune runtest green; borge drift: none.|) *)
    (details
@@ -539,6 +551,9 @@
   (subsection store-split
    (doc "The store split: store.ml was a ~2,700-line monolith mixing five domains and the conn/tx substrate into ONE module")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-09 split i-1788671083-c, pinned by scripts/verify_store_split.sh: store.ml became a composition facade over store_common (rel names + the ONE branch-chain CTE + staleness stamp), store_defs (def lookups/counts/fingerprints), store_branch (branch status/persist/promote/merge/diff/fork), store_packages (package registry), store_history (code history/diff/restore), store_retention (tree-time.gc retention worker). Two structural decisions the script pins: (1) the facade does NOT re-export the substrate wholesale — explicit accessors instead of 'include Store_db'; (2) the whole family stores OPAQUE jsonb bodies — no store_*.ml module references the Lisp interpreter (the AST codec lives at the eval boundary: Pricklypear_lisp.Ast.expr_of_body_json). row.ml is the shared sibling: ONE pgx row-cell codec that previously existed as byte-identical copies inside ai_store/jobs/media/auth_store (i-1788671505).|) *)
    (implements
     image/lib/store.ml
@@ -560,6 +575,9 @@
   (subsection db-prim-split
    (doc "The DB-prim split: prims_db registered 137 prims across unrelated domains; the families now live in per-domain modules with prims_db as composition root")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-09 split i-1788671048/1035, pinned by scripts/verify_prims_db_split.sh: the old single-closure prims_db.register registered 137 prims across unrelated domains; the families now live in prims_data / prims_sync / prims_jobs / prims_auth / prims_code / prims_agent / prims_llm / prims_ops, with prims_db as composition root (registers NOTHING) over shared helpers in prims_db_common. The script pins the full 137-name list (no drops/renames/duplicates), the server-only set of exactly 7 names (remote-eval classification stays registry-derived per prim-seam.server-endpoint), and that every family module exposes 'let register'. Each family's BEHAVIOR is owned by its domain chapter (data -> one-tree; sync -> local-first; jobs -> jobs.borg; auth -> auth.borg; code history -> branching.code-history; agent/llm -> glochid.borg); this stanza declares the MODULE decomposition so the drift surface has a home.|) *)
    (implements
     image/lib/prims_db_common.ml
@@ -581,6 +599,11 @@
   (subsection agent-promote
    (doc "Agent promotes from its workshop into the parent human's personal")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/branching.borg#branching/agent-promote is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02: promote_to_personal + allow_agent_promote user toggle + set-allow-agent-promote prim; agent boots parent/agent workshop.|) *)
    (details
     (doc (|
@@ -605,7 +628,12 @@
   )
   (subsection schema-authority
    (doc "Types in main, branches read against main's schema")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/branching.borg#branching/schema-authority is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02 confirm partial: shared data_rows + additive migrations; type_defs merge still not implemented (details admit).|) *)
    (details
     (doc (|
@@ -632,6 +660,11 @@
   (subsection personal-workspace
    (doc "Boot on empty <user>/personal; seed package defaults only onto system/main")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/branching.borg#branching/personal-workspace is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          MODEL:
@@ -676,6 +709,9 @@
   (subsection shared-data-spaces
    (doc "Multi-identity collaboration on the data plane: named, membership-gated shared compartments data.s.<space>.* — NOT org-level branches")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/029_data_spaces.sql migrations/030_open_spaces.sql image/lib/crud.ml image/lib/prims_db.ml image/lib/tree_store.ml image/lib/http_data.ml image/test/data_spaces_test.ml libs/chat/lib.pp)
    (* agent note (|2026-09-06 OPEN SPACES + FIRST CONSUMER (branch chat-lobby-repair). DECISION: open spaces — data_spaces.open (migration 030) relaxes 'members only' to 'every authenticated identity is implicitly a member'; 'anonymous' is excluded on BOTH mirrors (SQL tree_path_in_member_space + OCaml is_space_member — keep them identical; a third mirror would be a bug farm). The lobby case (a space all users belong to without signup-churn membership management) motivated it; explicit spaces retain strict membership. FIRST CONSUMER: libs/chat lobby repair (multi-user.chat flip back to implemented, same date) — open 'chat-lobby' space, chat-room + chat-message admitted, lazy idempotent ensure in the package's say path. Verified live two-user on dev (both see both, data.s path proof, cross-identity data-history). MAKE HAZARDS (pay once, record for the next migration author): (1) BOOL WIRE FORMAT: pgx to_bool accepts ONLY the PostgreSQL bool wire repr 't'/'f' — a SELECT of EXISTS(...)::text yields 'true'/'false' and raises Conversion_failure IN THE RUNNING IMAGE while the identical query's unit tests pass (do not ask why the harness forgives; the invariant is: never ::text a boolean destined for driver decode — return the bool bare). (2) MIGRATION REPLAY CLOBBER: dev.sh/image-boot applies ALL migrations in sorted order on every start; an EARLIER migration that CREATE OR REPLACEs an object you later revised (023's tree_datum_path is IMMUTABLE and space-unaware) silently reverts your object whenever a checkout lacking your migration runs a start. Stood upright by re-applying 029 manually; the systemic note is that function-shape authority is LAST-SORTED-MIGRATION-WINS, and any checkout missing later migrations rewinds object shapes it replays. (3) Stranded-row reality matched spec: messages posted while the space-unaware function was in force stayed per-user and remained so post-repair (admission is future-writes).|) *)
    (* agent note (|2026-09-04 S3 MAKE DONE (branch s3-data-history): the LOG CONSUMER landed — Crud.data_history_json / data_history + (data-history 'type id) prim + /data row-page History card, reading Tree_store.versioned_history for the row's current path resolved through the visibility-confined view (THE KEY DESIGN POINT of this slice: storage was already free — the S3 test asserts against tree_versions reality that every S1/S2 write path (insert_datum, update_datum through crud prim + guarded variants) already shadows datum before-images with author stamps). Confined like get: ~viewer threads the actor (space rows check CALLER membership, author-runs-as-author bypassed). Output shape per spec: [{gen, author, created_at, delete, body}] newest-first, delete=true marks tombstone versions. /data row page gains a 'home:' meta line (full datum path — the compartment is visible at a glance) + the History card (gen · author · created_at · pretty body, deleted versions flagged). primitives docstring + db_cost Linear. VERIFIED: data_spaces_test 8/8 (S3: alice create -> alice update -> bob update on a space row yields 3 versions newest-first bob/alice/alice with bob's head body; carol's data-history is VNil). Full dune runtest exit 0; borge check/drift at baseline. STATUS planned->PARTIAL: all three make slices (S1/S2/S3) landed and the S1-S3 verify lines are live-green; PARTIAL not implemented because the details block's own remaining deferrals stand: the un-admit migrator (stranded-row recompute semantics), row-granular sharing ('share this one note' — v2), LIVE-ROWS-ONLY history (a deleted row's path no longer resolves through the view, so its history + tombstone is unreachable from data-history until a history-by-id surface — recorded in the crud.ml doc block), and the chat/user-plan repair (multi-user.borg stanzas stay partial until chat types are admitted to a lobby space as the first consumer).|) *)
@@ -841,6 +877,9 @@
   (subsection sharing-grants
    (doc "Row-granular sharing as path-prefix grants: the planned successor to type-level space admission")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/051_data_grants.sql migrations/052_agent_owner_grants.sql image/lib/crud.ml image/lib/tree_store.ml image/lib/prims_data.ml image/lib/http_tree.ml image/test/data_grants_test.ml)
    (* agent note (|2026-11-23 STEP 2 MAKE DONE (branch pp/sharing-grants, on pp/test-honesty): data_grants landed as specified (migration 051) with a GiST index on live prefixes. ATTENUATION is enforced at the table: a BEFORE trigger requires a live parent holding 'reshare', a prefix inside the parent's and a subset of its rights; an AFTER trigger cascades revoked_at down the lineage, so the read predicate checks one row. THE PREDICATE is tree_path_granted(path, user): live grant, prefix @> path, 'read' in rights, grantee = the user / 'authenticated' (signed-in) / 'anonymous' (everyone). Groups are not grantees yet. READ SIDE ONLY, in every mirror: pp_vis_readable (policy USING + the 049 wrappers), the tree_data_rows view, Crud.visible_read_sql (all crud reads; select_for_update and update_field_impl keep visible_sql), Crud.path_granted (note gate) and the find-by vis clause. pp_node_visible and WITH CHECK are untouched, so a grant never opens a write. 051 grants pp_rls_definer / pp_rls_probe SELECT on data_grants when they exist (tests/sql/rls_definer_role.sql likewise), because the definer-owned wrappers evaluate the predicate as that role. VERIFIED: image/test/data_grants_test.ml on dev PG (row grant exact with sibling invisible in view, NOBYPASSRLS RLS and visible_read_sql; read-only; comment-only confers nothing; grantee kinds; attenuation rejects wider prefix, sibling prefix, added right, missing reshare; revoke cascades and hides on the next read, RLS included); 7/7 red before 051. CACHE: data_grants_generation (one row, bumped per statement on data_grants by trigger) is stored with every data.* entry of Tree_store.cached_list_subtree and must match on a hit, so a revoke is seen on the next read; code-path (b.*) entries skip the read. STATUS planned->PARTIAL: verify lines 1 and 2 are green (data_grants_test 8/8, incl. revoke through the subtree cache); lines 3-4 belong to steps 3 and later. Remaining leak surfaces (backlinks/search, replication unit, RLS cost measurement) stand as listed; no prim or UI creates grants yet, so only a superuser session writes the table.|) *)
    (* agent note (|2026-11-24 STEP 3 MAKE DONE (branch pp/sharing-grants, migration 052): THE OWNER is users.parent_user_id (008), which create_agent, set_user_type and delete_user already maintain; no new column. THE DEFAULT GRANT is an ordinary data_grants row (prefix data.u.<owner>, grantee <agent>, rights {read,write}, granted_by 'system:agent-owner'), kept in step by an AFTER trigger on users (insert, delete, update of username/user_type/parent_user_id): a changed or lost owner revokes the old default and, where an owner remains, inserts the new one. The owner revokes it like any grant and a revoke sticks until the relation itself changes; the migration backfills parented agents without resurrecting a revoked default. Keeping it as a row means the policies read data_grants only, never users, and the cache generation sees it for free. WRITE RIGHT: tree_path_write_granted (live grant with 'write') joins pp_node_visible (both policies' USING and WITH CHECK, and the 049 wrappers) and Crud.visible_sql; a constraint requires 'write' to come with 'read', so the read side is unchanged. Step 2's read-only grants stay read-only. GAP: an OWNER's username change does not re-point its agents' defaults (no rename path exists today). VERIFIED: data_grants_test step-3 group (agent reads and writes the owner's row in view, NOBYPASSRLS RLS UPDATE and both Crud mirrors, another owner's agent does neither; unparent revokes, re-parent restores, owner revoke sticks across unrelated users updates; write-without-read refused), 3/3 red before 052, 11/11 after. Verify line 3 is green; line 4 (backlinks/search) stands with the remaining leak surfaces and steps 4-5.|) *)
@@ -915,6 +954,9 @@
    (doc "Remove a branch-local binding; reveal shadowed system/main, never delete through")
    (implements image/lib/store.ml image/lib/primitives.ml image/lib/session.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-05: implemented (unbind name) in Store.delete_function + session.ml prim. Tested on local dev: unbind branch-local override reveals system/main binding; unbind missing returns "nothing to unbind"; unbind on system/main errors. 160 dune tests green.|) *)
    (verify
     (build "dune build")
@@ -975,6 +1017,9 @@
   (subsection pin-hygiene
    (doc "No diff, no pin: define-time suppression and the (prune-synced) sweep for contentless function pins")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12-30: implemented same-session as the plan pass. Store.inherited_fn_body_matches (parent-chain closest-wins, canonical jsonb::text equality — the single hash domain branch-status recorded) gates persist_function: equal-to-inherited writes nothing and UNPINS an existing own row (system/main never matches, empty parent chain; boot seed via persist_function_if_absent bypasses). Store.prune_synced_fn_pins + (prune-synced) prim sweep synced fn pins (unbind semantics; parent revealed), guarded like unbind (anonymous denied, branch-owner rule, system/main no-op). Deletions batched in ONE SERIALIZABLE tx (deferred triggers flush once at commit) — swept 1.2k pins on prod in one request; per-pin autocommit ran ~0.7s/pin under load. branch_status_test: test_identical_pin_is_synced (which asserted the OLD pin-identical-bodies behavior) replaced by test_define_suppression (equal define no pin / divergent pins / resync unpins) + test_prune_synced (caught-up pin synced → pruned to clean; diff pin kept ahead); lifecycle test's synced-via-promote path still exercises the synced class. Full dune runtest green.|) *)
    (implements image/lib/store.ml image/lib/session.ml)
    (verify
@@ -1080,6 +1125,9 @@
   (subsection package-updates
    (doc "Authority model: live Postgres Nopales, git kernel + vault, additive seed")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: dual-era authority is operational — seed-policy additive, pp_sync vault, promote path, personal pins survive deploy. Matches AGENTS.md.|) *)
    (implements image/lib/session.ml image/lib/store.ml image/lib/loader.ml cli/bin/pp_sync.ml common/lib/branch.ml common/lib/manifest.ml common/lib/protocol.ml)
    (details
@@ -1160,6 +1208,9 @@
   (subsection seed-policy
    (doc "Additive boot seed into system/main; explicit reseed may clobber")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/session.ml image/lib/store.ml image/lib/loader.ml image/lib/primitives.ml)
    (details
     (doc (|
@@ -1224,6 +1275,9 @@
   (subsection vault-authority
    (doc "The vault is a generated MIRROR of system/main, not an authoring source; drift is visible")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements cli/bin/pp_sync.ml cli/lib/pp_sync_diff.ml cli/lib/pp_sync_merge.ml scripts/post-receive-prod-hook.ksh)
    (details
     (doc (|
@@ -1406,6 +1460,9 @@
   (subsection promote
    (doc "Graduate garden/workshop code to system/main; optional vault export")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/session.ml image/lib/store.ml image/lib/http_branches.ml cli/bin/pp_sync.ml)
    (details
     (doc (|
@@ -1473,6 +1530,9 @@
   (subsection code-history
    (doc "Append-only before-image history for code rows, captured by Postgres triggers")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/012_code_history.sql image/lib/store.ml image/lib/session.ml)
    (details
     (doc (|
@@ -1558,6 +1618,11 @@
   (subsection branch-resolved-reads
    (doc "Every code-read prim gains the optional owner/branch ref that code-history already has — function-source, function-ast, find-code, code-diff — plus a data footprint on branch-changes — so the operator inspects a fork without checking out of their own chain.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/branching.borg#branching/branch-resolved-reads is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements image/lib/store_defs.ml image/lib/agent_tools.ml image/lib/prims_code.ml image/lib/prims_graph.ml image/test/branch_resolved_reads_test.ml)
    (* agent note (|2026-10-02: burn from the marcus codex recon — the only way to read another branch's pinned BODY today is checkout, and per-identity sessions make checkout re-point the WHOLE shared identity (the operator's browser included). code-history already takes owner/branch; code-diff and function-source do not, so fork bodies were literally unreadable without a global side effect. Also: branch-changes lists fn/route own rows but NOT datum rows, so a fork that only wrote data (a guest's notes/todo footprint) reads as EMPTY.|) *)
    (details
@@ -1607,6 +1672,9 @@
   (subsection land
    (doc "pp-sync land: promote + vault snapshot + git commit as one operator step")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements cli/bin/pp_sync.ml scripts/pp-sync.sh cli/lib/pp_client.ml cli/lib/pp_sync_vault.ml scripts/verify_libs_layout.sh)
    (details
     (doc (|
@@ -1664,6 +1732,9 @@
   (subsection lisp-snapshot
    (doc "Clone habitat Nopales state into the git repo as vault/backup")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/session.ml image/lib/primitives.ml cli/bin/pp_sync.ml)
    (details
     (doc (|
@@ -1726,6 +1797,9 @@
   (subsection branch-browser-ui
    (doc "Git-like light /branches browser: list, open, stats, checkout, promote")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: http_branches.ml ~710 lines — list with own code/overrides, detail, checkout, fork, promote to main + soft lint. Spec "TODAY bare table" is stale.|) *)
    (implements image/lib/http.ml image/lib/store.ml image/lib/session.ml)
    (details
@@ -1816,6 +1890,9 @@
   (subsection change-set
    (doc "Branch change set / transcript: what changed on this branch")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/store.ml image/lib/http_branches.ml image/lib/session.ml)
    (verify
     (build "dune build image")
@@ -1933,6 +2010,9 @@
     (subsection checkpoints
      (doc "Named points on the gen stream: branch/cp, branch/cp-list, branch/cp-diff, branch/cp-restore + the branch/log oplog face")
       (status implemented)
+      (execution
+       (scope m1)
+       (kind code))
      (* agent note (|2026-10-12 plan-phase ratification: roerick OK'd checkpoints + the log face in-conversation tonight ("checkpoints yes"). The substrate already records every write (tree_versions append-only, per-branch branch_generations counter); the only missing primitive is NAMING a point. jj names an implicitly-snapshotted working copy; DeltaDB sells addressable deltas — both reduce to names pinned to gens here. Spec written directly in plan phase, no issue filed.|) *)
      (* agent note (|2026-10-12 implemented same-session as the plan pass (roerick approved the overnight run): migration 040 branch_checkpoints (UNIQUE(branch_id,name), name CHECK [a-z0-9-]+, ON DELETE CASCADE), image/lib/store_checkpoints.ml as the 7th store family (store facade include + verify_store_split.sh updated; opaque jsonb only), prims branch/cp + branch/cp-list + branch/cp-diff + branch/cp-restore + branch/log in session_control_prims.ml (server-only, anonymous-denied, ref-readable like branch/status), effect.ml write rows for cp + cp-restore, image/test/checkpoints_test.ml 4/4 green + dune build @all. Judgment calls: (1) cp gen = the branch's OWN branch_generations counter captured atomically in one INSERT..SELECT (never the ancestry-walk max, so ancestor moves never skew the window); duplicate names refuse — immutable anchors, not moving tags. (2) cp-diff = the branch_status decision discipline windowed (hash equality with ABSENT as its own value): changed / added-since / removed-since; unchanged filtered. (3) cp-restore default set = changed + removed-since only — added-since pins have NO captured body to restore to and are skipped with a reason; restore lands NEW writes through the tree write helpers (version trail + reverse mirrors + code_history before-images; gen only moves forward; base_gen untouched; system/main refuses; env rehydrates when anything lands). (4) branch/log reads the version trail (every def write fires it); code_history is the recovery substrate restore consumes, not a second oplog source; windowed by cp = gen > cp.gen, else last 64 writes.|) *)
      (details
@@ -2033,6 +2113,11 @@
   (subsection ast-nodes
    (doc "Design: addressable AST nodes as substrate for surgical edits and AI patches")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/branching.borg#branching/ast-nodes is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-16 design pass (ralph loop 19): nodal addressing + three-way merge are now fixed; materialized nodes table deferred. Re-filed issue BORGE-1786925842. 2026-08-02: design-only proposal; function_defs remain whole-body JSONB.|) *)
    (details
     (doc (|
@@ -2165,6 +2250,9 @@
   (subsection sexp-diff
    (doc "Pure structural diff of two exprs into a FLAT path-keyed edit script; apply round-trips the script")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
     (implements lisp/lib/ast_diff.ml lisp/lib/sexp_diff.ml lisp/lib/ast_path.ml lisp/test/sexp_diff_test.ml)
     (* agent note (|2026-10-12 BUILT (T1, commit e5d030a): lisp/lib/ast_path.ml, select_path/replace_path over the child-path vocabulary the walk already labels (if.test/then/else, lambda.params/body, letrec.binding[NAME], app.arg[i], ...); lisp/lib/sexp_diff.ml, the Ast_diff walk (same/modified/replaced + list-LCS) flattened into the flat path-keyed Replace/Insert/Delete edit script; apply replays it sequence-safely (a mid-sequence insert does NOT shift following siblings' paths). No second comparison algorithm, no schema change. Tests: lisp/test/sexp_diff_test.ml round-trip property apply(diff(a,b),a)=b over all 11 expr ctors + generated pairs against a naive reference. Build + tests green.|) *)
    (details
@@ -2196,6 +2284,9 @@
   (subsection ast-merge
    (doc "Three-way merge at subtree granularity; conflicts are DATA in the result, never silently resolved")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
     (implements lisp/lib/sexp_merge.ml lisp/lib/sexp_diff.ml image/lib/store.ml image/lib/session_control_prims.ml lisp/test/sexp_merge_test.ml)
     (* agent note (|2026-10-12 BUILT (T5): lisp/lib/sexp_merge.ml, pure three-way merge at subtree granularity: disjoint path edits compose, both-identical applies once, both-different = CONFLICT at the exact subtree path, conflicts are DATA in the result (merged body + conflict list), never silently resolved, never landed in the tree (the jj divergence named above stands). 6fe8dac added the list frame rule: a shared edit never leaves the live side's frame. Store.merge_branch (image/lib/store.ml) routes diverged defines through the merge3 hook at the eval boundary (8922851, merge ralph/ast-merge-store); image/lib/session_control_prims.ml owns the eval-boundary side and the conflict worklist surface. Tests: lisp/test/sexp_merge_test.ml green.|) *)
    (details
@@ -2235,7 +2326,10 @@
     (smoke "a conflict is reported with the exact subtree path + ours/theirs values, target unchanged")))
   (subsection branch-ops
    (doc "The ergonomics layer over branch_algebra.ml: status/pull/push/tree/delete/rename faces + prims, every surface rendered from the store")
-    (status partial)
+    (status in-progress)
+    (execution
+     (scope m1)
+     (kind code))
     (implements image/lib/branch_algebra.ml image/lib/branch_push.ml image/lib/session_control_prims.ml image/test/branch_push_test.ml)
    (details
     (doc (|
@@ -2307,6 +2401,9 @@
    (subsection op-transplant
     (doc "Op-level transplant: pick named writes out of a branch's gen stream and land them on another branch as new writes — cherry-pick over the log")
     (status implemented)
+    (execution
+     (scope m1)
+     (kind code))
     (* agent note (|2026-10-16 BUILT (AL; roerick: go-ahead-and-build). Commit b12defd. Migration 042: tree_versions gains origin (NOT NULL DEFAULT 'eval') + origin_detail; tree_version_append reads the transaction-scoped pp.origin/pp.origin_detail GUCs (missing_ok — every existing write path untouched); the pick/ingest landing paths stamp inside ONE tx via set_config is_local + rider-safe finally reset (with_transaction's ambient-join rule). Store.pins_at_head / pins_at_gen (the windowed version-trail read cp-diff uses, minus the classification — opaque jsonb, store-split holds); Branch_pick.pick (RESTORE-IS-A-WRITE, clobber guard vs the target's OWN pins with diverged-target skip + both hashes, push_closure FIRST, ABSENT-at-coordinate refuses, landing tx stamped origin=pick); branch/pick prim (branch/push auth + the spec's system carve-out: system/* targets ADMIN-ONLY); branch/log renders origin/origin_detail; effect.ml branch/pick row. Tests: image/test/op_transplant_test.ml 4/4 green on a FRESH dev PG (migrations 001-042; origin backfill verified 'eval' on 2840 existing rows). NOTE: checkpoints_test fails identically on a fresh DB with or without 042 — branch_generations runs one gen ahead of the version trail per def write (017's settle fires on the function_defs reverse-mirror write in addition to the tree trigger) and its body assertions compare raw jsonb text against compact body_json; PRE-EXISTING, not this build.|) *)
     (* agent note (|2026-10-16 spec'd in plan phase (roerick + AL VC-reinvention conversation). The dig showed capture is DONE (tree_versions append-only + code_history before-images + branch/log + the checkpoint family, 2026-10-12) and merge/promote/push are whole-branch or dep-closure granularity. The missing primitive is the OP-LEVEL CURSOR: branch/log is a fold, not a worklist you can act on across branches. This subsection is that cursor. Sibling: file-bridge (files as projections). ast-nodes P3 (subtree pick) stays deferred.|) *)
     (details
@@ -2401,7 +2498,10 @@
      (smoke "agent defines a b c on personal; (branch/cp \"one\"); defines d e; admin (branch/pick \"system/main\" \"a\" \"b\" 'at \"one\") lands exactly a b; (branch/log \"system/main\") shows the two picks with the source ref recorded")))
    (subsection file-bridge
     (doc "Files as PROJECTIONS of the def store: a local file is a manifest of defs + raw spans; editing it and eval'ing in-image are the same op stream")
-    (status partial)
+    (status in-progress)
+    (execution
+     (scope m1)
+     (kind code))
     (* agent note (|2026-10-16 BUILT P1+P2 (AL; roerick: go-ahead-and-build). P1 commit 74e3d4a: lisp/lib/file_projection.ml, the pure client-side format — header manifest (branch/base-gen/projection version) + def slots (byte-exact source) + raw spans owned by the file; materialize (parse f) = f byte-IDENTICAL; of_defs; classification = the READER's App forms (define/defmacro — NOT the store's Ast.Define codec, that was the first-pass bug the tests caught); lisp/test/file_projection_test.ml 5/5 green. P2 commit 5efb5d2: Store.body_hash (digest of the jsonb-NORMALIZED text — the tree_nodes.hash domain, so client formatting is irrelevant) + Store.branch_head_gen; Branch_pick.ingest (per-name conflict rule: target head vs incoming body vs the client's base_hash — diverged-target skip unless 'force; jsonb-equal = unchanged, ZERO ops; closure holes refuse whole, batch deps auto-include and pass the same guard; base-gen ahead refuses; landing tx stamped origin=file, rider-safe reset); branch/ingest prim (target-ref file-name base-gen ops-json ['force], ops as a JSON array); effect.ml row; image/test/file_bridge_test.ml 7/7 green on the fresh dev PG. P3 (VAULT DEMOTION) STAYS PLANNED — blocked on the roerick decision flagged in the details; the bridge targets personal/dev branches only until then. Missing for the full loop: the pp-local transport that turns a materialized file into the ops batch (the CLIENT half of ingest).|) *)
     (* agent note (|2026-10-16 spec'd in plan phase (roerick + AL VC-reinvention conversation). THE INVENTION in that conversation: everything else sketched already exists (log/checkpoints/merge3/pin-hygiene/op-transplant). A file stops being a mirror with sync semantics and becomes a VIEW of the branch: parse -> def-level ops through the same write helpers eval uses; materialize -> regenerate with raw spans preserved. The pp-local lens is the transport (server stays write authority — the local-first framing is unchanged). VAULT DEMOTION below is a DECISION CANDIDATE flagged for roerick: vault-authority (2026-10-02) is locked and this subsection amends it.|) *)
     (details

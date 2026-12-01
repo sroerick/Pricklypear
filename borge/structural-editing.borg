@@ -66,6 +66,9 @@
   (subsection structed-algebra
    (doc "Pure higher-order tree-surgery library (structed) usable from REPL, routes, and agents")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/structed/lib.pp)
    (details
     (doc (|
@@ -127,6 +130,9 @@
   (subsection op-protocol
    (doc "One POST contract: (op, target, args) -> re-render + out-of-band selection")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/notes/lib.pp libs/outline/lib.pp)
    (details
     (doc (|
@@ -193,6 +199,9 @@
   (subsection keymap
    (doc "Chord-first keyboard map; modal structure/text interaction is the documented target")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: v1 Alt chords shipped in notes outline script (libs/notes/lib.pp): Alt+Up/Down move, Alt+Shift+Left/Right promote/demote, Alt+Left/Right barf/slurp, Alt+Enter sibling; preventDefault. Modal map still documented target not v1.|) *)
    (implements libs/notes/lib.pp)
    (details
@@ -245,6 +254,9 @@
   (subsection ast-structure-view
    (doc "Function editor gains a Text | Structure toggle over the same function_defs row")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02 confirm still planned: no Text|Structure toggle on /edit/<name>; function editor remains textarea. structed algebra + outline op-protocol ready as substrate.|) *)
    (implements image/lib/http_pages.ml image/lib/session.ml)
    (details
@@ -341,6 +353,9 @@
   (subsection client-eval
    (doc "Browser build of the Nopales evaluator runs the same pure op algebra the server runs, so an optimistic edit is a real local computation — not a predicted guess — reconciled to server truth by morph")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements lisp/lib pure/prims_pure.ml client/bin/main.ml client/conformance/main.ml client/lib/pp_client_table.ml libs/structed/lib.pp libs/outline/lib.pp libs/html/lib.pp)
    (details
     (doc (|
@@ -431,6 +446,11 @@
   (subsection non-goals
    (doc "What this chapter deliberately does not build")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/structural-editing.borg#structural-editing/non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02: documentation-only; implemented as spec-complete.|) *)
    (details
     (doc (|

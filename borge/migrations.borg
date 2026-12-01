@@ -23,6 +23,11 @@
   (subsection applied-by-image
    (doc "The image owns schema state before it serves")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/migrations.borg#migrations/applied-by-image is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02: migrations/001–012 + schema_migrations; apply via scripts/dev.sh and deploy hooks before serve (AGENTS.md). Idempotent SQL files.|) *)
    (details
     (doc (|
@@ -130,6 +135,9 @@
   (subsection additive-only
    (doc "Schema changes can ADD, not remove or rename")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "grep -rE 'DROP|RENAME|ALTER COLUMN TYPE' migrations/ = 0 matches")
     (smoke "all migrations idempotently re-appliable"))
@@ -174,7 +182,12 @@
   )
   (subsection branching-interaction
    (doc "How migrations interact with branches")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/migrations.borg#migrations/branching-interaction is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02 confirm: shared tables + additive-only policy live; type_defs proposal→main migration path and schema_vers messaging still incomplete.|) *)
    (details
     (doc (|

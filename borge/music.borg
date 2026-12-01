@@ -11,6 +11,11 @@
   (subsection model
    (doc "music-track and music-playlist rows; media_id points at media_blobs")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/music.borg#music/model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          deftype 'music-track 'title 'artist 'album 'media_id 'notes
@@ -30,6 +35,9 @@
   (subsection upload-flow
    (doc "Browser multipart POST /music -> (request-multipart) -> (media-put-raw) -> music-track row")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          FLOW 1 (upload): the /music page's form posts
@@ -72,6 +80,9 @@
   (subsection play
    (doc "?play=<track-id> loads the row's media_id into the player card; Range/206 seeking comes from the kernel serve path")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          FLOW 2 (play): GET /music renders the player card bound to
@@ -90,6 +101,9 @@
   (subsection playlists
    (doc "music-playlist rows with a comma-separated track_ids order")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (details
     (doc (|
          FLOW 3 (playlist): POST /music action=pl-create title=...
@@ -106,6 +120,11 @@
   (subsection non-goals
    (doc "Explicitly NOT in v1, with reasons")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/music.borg#music/non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          - NO signed stream URLs: <audio> rides the session cookie;
@@ -129,6 +148,9 @@
   (subsection suno
    (doc "libs/suno — AI song generation via the sunoapi.org gateway: submit a two-song task, poll record-info to SUCCESS, land finished audio into the music library")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/suno/lib.pp scripts/pp_suno.py scripts/pp_pod.py)
    (verify
     (smoke "suno/generate submits a task and returns its taskId; suno/record-info polls PENDING -> SUCCESS and suno/land pulls the finished audio into a music-track row"))

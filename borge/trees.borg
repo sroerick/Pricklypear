@@ -47,6 +47,11 @@
       image/lib/tree_algebra.ml; image/test/tree_algebra_test.ml covers the
       grammar, the write matrix and promote-only main (26 QCheck cases).|) *)
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "every path in the store parses under the grammar; no path matches two zones"))
 
  (section contracts
@@ -59,6 +64,11 @@
     cap; foreign-cards under the 5000 cap). Depth semantics: depth N =
     N levels below the path, uniformly, in every listing op.")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#contracts is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "each op: total, distinct error kinds, cursor round-trips, depth uniform"))
 
  (section core-ops
@@ -68,6 +78,11 @@
     (with-body #t). Fixes the 268KB-for-89-nodes listing payload.")
   (implements "image/lib/prims_data.ml (rim over store.ml)")
   (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#core-ops is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "each op: total, cursor round-trip, shallow-by-default"))
 
  (section op-list
@@ -87,7 +102,12 @@
       ; closes BUG 82871ca1 (cross-user read via arbitrary prefixes)
     history path [cursor] -> versions                      ; data-history
     validate path -> diagnostics                           ; integrity checker")
-  (status implemented))
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#op-list is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section visibility
   (doc "VIS(zone, scope, caller) -> read? write? — evaluated ONCE per
@@ -111,6 +131,11 @@
       mirror (crud.is_space_member, migrations 029+030) folds open into member
       for op paths, and vis honours the field when the row is known.|) *)
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#visibility is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "non-owner caller: garden zones deny, shared reads, cross-zone find denies without capability"))
 
  (section concurrency
@@ -155,6 +180,11 @@
   (implements "image/lib/crud.ml (tree_put_if), image/lib/tree_store.ml (get_by_path_locked), image/lib/prims_data.ml"
               "image/test/tree_datum_test.ml (tree/put-if compare-and-set)")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#concurrency is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "two claimants of one observed hash: exactly one ok and one conflict whose hash is the winner's; the losing body is not written"
         "two connections racing a CREATE-ONLY write on one absent path: exactly one ok, one conflict, the loser waits for the winner and its body does not land (image/test/tree_datum_test.ml, two transactions)"
         "an empty expected hash creates only when the path is absent; a non-empty expected hash on an absent path returns missing and writes nothing"
@@ -168,7 +198,12 @@
     hot path. Lisp-visible shapes match the JSON-dict shapes existing
     callers already consume, so the 107-prim callers keep working while the
     core set replaces their hot paths.")
-  (status planned))
+  (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#ocaml-sexp is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section large-tree
   (doc "Guarantees at 100k+ nodes (the live store exceeds this):
@@ -177,6 +212,11 @@
     (deterministic seed) runs in the test suite; benchmarks gate the rim.
     Listing payloads shallow-by-default (see core-ops).")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#large-tree is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (test "100k fixture: children/find/count p95 < 50ms; move/copy correct under iteration"))
 
  (section process
@@ -187,5 +227,10 @@
     tested against a naive reference (the branch_algebra pattern, 120+265
     lines). C the rim: prims delegate to the algebra + one visibility
     chokepoint. D fixture + benchmarks.")
-  (status planned))
+  (status planned)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/borge/trees.borg#process is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
  (status planned))

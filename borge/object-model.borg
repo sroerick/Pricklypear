@@ -68,7 +68,12 @@
   )
   (subsection type-system
    (doc "Field types and reference semantics")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/object-model.borg#object-model/type-system is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|one-tree P6: boundary validation + type-fields/node-path/backlinks prims land the declared-field half; :ref as path + full field-type lattice still open.|) *)
    (* agent note (|2026-08-02 confirm still partial: deftype+type-fields+Tree_store.validate_fields exist; typed :ref/:array lattice and setuid-style ref deref incomplete.|) *)
    (details

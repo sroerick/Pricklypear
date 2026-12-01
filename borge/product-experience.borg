@@ -41,6 +41,9 @@
   (subsection concepts-guide
    (doc "In-app about page: glossary, access, first tour, horizon summary")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "GET /about contains Image, Store, Function, Branch, Route, AI"))
@@ -83,6 +86,9 @@
   (subsection access-paths
    (doc "Documented ways humans reach a live image")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "GET /login form; POST /login mints pp_session")
     (smoke "scripts/verify_auth.sh or auth_product_smoke passes")
@@ -127,6 +133,9 @@
   (subsection vocabulary
    (doc "Friendly UI labels over systems jargon")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "nav/home use Functions (not only Bindings) and point to /about"))
 
@@ -161,6 +170,9 @@
   (subsection first-run-recipe
    (doc "One-click or one-form 'make a hello page' onboarding")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "POST /api/recipe/hello creates hi-page route; GET /hello works"))
@@ -183,6 +195,9 @@
   (subsection public-release
    (doc "Hosted public face on the image: layout components, welcome, code browser, book PDF, source tarball")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     libs/layout/lib.pp
     libs/welcome/lib.pp
@@ -378,6 +393,9 @@
   (subsection html-builders
    (doc "The html/ string-builder contract: block-level whitespace discipline (2026-12-30 assessment of ugly rendered HTML)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12-30: product pages arrived as one unbroken line — html/tag is pure string-append and nothing crosses the wire with newline discipline. Kernel pure-html pages already indent; the debt was all Nopales-side. Contract below added to the shared builders.|) *)
    (implements libs/std/lib.pp libs/html/lib.pp pure/prims_html.ml pure/prims_pure.ml image/lib/http_core.ml)
    (verify
@@ -533,6 +551,9 @@
   (subsection analytics
    (doc "Product metrics page: viewers, logins, traffic — observation not work")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: ops_stats + http_ops /analytics + ops/summary prim. Live day rollup; GET /analytics 200.|) *)
    (implements image/lib/ops_stats.ml image/lib/ops_log.ml image/lib/http_ops.ml)
    (verify
@@ -602,6 +623,9 @@
   (subsection activity-ledger
    (doc "Identity-attributed action ledger, SMF-shaped: who, what class, what target, what outcome, what cost — structure events only, never content. An operator can answer \"who did what, when, at what spend\" from the product instead of the DB. The privacy/auditing doctrine is owned by security.borg §the-watched-machine; this section owns the mechanism.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements migrations/035_activity_ledger.sql image/lib/activity_ledger.ml image/lib/prims_ops.ml image/lib/session.ml image/lib/http.ml image/lib/auth_store.ml image/lib/crud.ml image/lib/prims_auth.ml image/lib/boot.ml image/lib/request_context.ml image/lib/knock_policy.ml image/lib/ops_incidents.ml image/test/activity_ledger_test.ml)
    (* agent note (|2026-10-02: spec'd from the marcus guest-user test + mainframe-SMF discussion (roerick + agent). Heritage: function_statring (031) already proves the storage shape (dedicated table, ring, async flush, set-based prune — TELEMETRY IS NOT CONTENT), auth_log (002) proves audit rows, tree_versions proves attribution, per-eval budgets prove the cost fields; the missing pieces are the by-ACTOR read faces, the deterministic knock policy, and the operator console.|) *)
    (verify
@@ -773,6 +797,9 @@
   (subsection reliability-work-queue
    (doc "Structured errors → fingerprint → note + todo; LLM enriches work items")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: ops_log + ops_incidents fingerprint→note/todo; log-tail + ops/incidents. LLM enrich optional later.|) *)
    (implements image/lib/ops_log.ml image/lib/ops_incidents.ml)
    (verify
@@ -865,6 +892,11 @@
   (subsection horizon
    (doc "Long-term possible futures built on this substrate (design only)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/product-experience.borg#product-experience/horizon is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02: design-only futures doc; implemented as spec-complete.|) *)
    (details
     (doc (|

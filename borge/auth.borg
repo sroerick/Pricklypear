@@ -17,6 +17,11 @@
   (subsection credentials-store
    (doc "The users, credentials, sessions, auth_log tables in Postgres")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/auth.borg#auth/credentials-store is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          Tables (added by migrations, see migrations):
@@ -69,7 +74,12 @@
   (subsection verification
    (doc "verify(cred) / lookup / mint / verify_token — the four pure functions")
    (implements image/lib/auth_store.ml image/lib/auth_password.ml common/lib/auth_types.ml)
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind test))
+   (verify
+    (test "Spec section pp/borge/auth.borg#auth/verification is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-12: password champion is now argon2id with a transparent upgrade on successful legacy verify (auth_store.verify_password -> set_password). Legacy sha256$salt$digest rows still verify and are rewritten in place on first post-cutover login — no flag day, no dual-entry. BORGE-1785545259 closed (supersedes lost-id 1783831698 refs). Token/ssh_key paths unchanged.|) *)
    (details
     (doc (|
@@ -143,6 +153,11 @@
    (doc "First-admin creation via env var on auth first boot")
    (implements image/lib/auth_store.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/auth.borg#auth/bootstrap-admin is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          Bootstrapping the first user, with no users yet:
@@ -176,6 +191,11 @@
   (subsection audit-log
    (doc "Every verification logged to auth_log")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind test))
+   (verify
+    (test "Spec section pp/borge/auth.borg#auth/audit-log is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          Every call to verify_ssh_key, password
@@ -217,6 +237,9 @@
   (subsection multi-user-product
    (doc "COMPLETE multi-user product: many humans, each with identity, session, garden, authorship")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: users+sessions+personal branches+admin promote gate+logout revoke shipped (web-login/identity-and-branch/user-management). Cotenant isolation v1; per-user process fleet still future.|) *)
    (verify
     (smoke "two users login independently; each sees own personal pins")
@@ -486,6 +509,9 @@
   (subsection user-subdomains
    (doc "Per-user Host: {username}.{PP_BASE_DOMAIN} as personal garden URL")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: classify_host Host_garden + PP_BASE_DOMAIN in http_core; http.ml attach path uses host_mode; garden_url helper. Off when env unset.|) *)
    (implements image/lib/http.ml image/lib/http_core.ml image/lib/session.ml)
    (verify
@@ -507,7 +533,10 @@
   )
     (subsection branch-faces
      (doc "Reserved-label second-level hosts {face}.{user}.{PP_BASE_DOMAIN} render a work branch — the agent demo without a promote")
-      (status partial)
+      (status in-progress)
+      (execution
+       (scope m1)
+       (kind code))
       (implements image/lib/http_core.ml image/lib/http.ml image/lib/session_registry.ml image/test/face_hosts_test.ml)
       (* agent note (|2026-10-12 BUILT (overnight run): classify_host gains Host_userbranch of (user, face) in http_core.ml. Strip the base-domain suffix; the remainder MUST be exactly two labels, first in the reserved set (agent, dev, fixed in code), second DNS-valid; the users-table/branch existence check rides the face-branch lookup at attach, so an unknown user or a missing branch renders the STUB PAGE (a real answer, not a 404 host). http.ml: the face branch parks the session; session_registry's key is generalized to (identity, served branch) with anonymous@park:<ref>, so the identity's own session is never re-parked under its feet. FACE->BRANCH fixed: agent -> <user>/agent, dev -> <user>/dev. Private-path confinement extends Host_garden's rule verbatim (whoami must be the face owner); https-only bounce for logged-in faces (a plain-http bounce drops the Secure session cookie). Tests: image/test/face_hosts_test.ml (host grammar + routing), full dune build + runtest green. DEPLOY PRE-REQS done 2026-10-12: prod wildcard TLS *.gregor via ACME DNS-01 on Epik + the nginx faces vhost. STILL OPEN: the GEN-PINNED paragraph here, ?at=<cp-name> face rendering; the checkpoints substrate (branching.checkpoints) is built, the face lens does not accept a named gen yet.|) *)
      (* agent note (|2026-10-12 plan-phase ratification: roerick picked two-level reserved labels over the hyphen-suffix and path-prefix options (in-conversation tonight: "two-level reserved labels looks amazing"). Written directly in plan phase, no issue filed. Depends on: branching.checkpoints (the ?at= face), security.origin-authenticated-verbs (prod gate).|) *)
@@ -617,6 +646,9 @@
     (subsection origin-authenticated-verbs
       (doc "security.origin-authenticated-verbs — the PP_BASE_DOMAIN prod gate: with the session cookie Domain widened to .base, every subdomain shares every session, so a mutating request that RIDES the cookie must be same-origin. POST/PUT/DELETE + pp_session cookie + Origin/Referer host != request Host (or neither header present) => 403 before analytics/shell/DB work. Browsers send Origin on every POST; Bearer/Basic API clients carry no cookie; anonymous POSTs (signup, guestbook) carry no privilege and stay open. Host_legacy never changes.")
         (status implemented)
+        (execution
+         (scope m1)
+         (kind code))
       (implements image/lib/http_core.ml image/lib/http.ml
        image/test/face_hosts_test.ml)
       (verify
@@ -651,6 +683,9 @@
   (subsection user-llm-keys
    (doc "Per-user LLM provider keys; session AI uses user key with env fallback")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/auth_store.ml image/lib/envelope.ml image/lib/llm_client.ml image/lib/session.ml image/lib/http_pages.ml)
    (verify
     (build "dune build image")
@@ -803,7 +838,10 @@
   )
   (subsection user-ssh-repl
    (doc "Per-user SSH public keys open an identity-bound Nopales REPL")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02 confirm partial: ssh_key credentials + verify_ssh_key + /settings/ssh UI shipped; full sshd/awa REPL attach still bridge/docs (archive/deploy/ssh-repl-bridge.md), not closed product door.|) *)
    (implements image/lib/auth_store.ml image/lib/repl_endpoint.ml)
    (verify
@@ -962,6 +1000,9 @@
   (subsection login-experience
    (doc "What log in means: I present credentials and land in MY live image")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "human authenticates and lands on username/personal")
     (smoke "unknown credential denied; no image attach for stranger")
@@ -987,6 +1028,9 @@
   (subsection web-login
    (doc "Browser password login, session cookie, middleware, logout")
    (status verified)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/http.ml image/lib/session.ml image/lib/auth_password.ml image/lib/auth_store.ml image/lib/auth_throttle.ml)
    (verify
     (build "dune build")
@@ -1044,6 +1088,9 @@
   (subsection route-visibility
    (doc "Public vs private HTTP routes: store-backed visibility + OCaml request gate")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: migration 006 visibility; public-route + route-visibility prims; live (route-visibility "/welcome") => public; /pages visibility column.|) *)
    (implements image/lib/http.ml image/lib/session.ml image/lib/store.ml migrations/006_route_visibility.sql)
    (verify
@@ -1251,6 +1298,9 @@
   (subsection user-management
    (doc "Admin creates and manages users and credentials")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "admin creates user + password; new user logs in on own personal")
     (smoke "non-admin cannot create users")
@@ -1299,6 +1349,9 @@
   (subsection delegation-tokens
    (doc "On-behalf-of tokens: an agent authenticates with its own bearer credential and acts AS the owner — data grants only, never code")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|spec written + make done 2026-09-14 after the workout-incident diagnosis: roerick's designated agent could not post workouts as him because (a) every CRUD create binds author=whoami from the request manifest, (b) the datum RLS floor (migrations/013+033) confines writes to data.u.<caller>.*, and (c) spec_delegation had enforcement gates in session.ml but NO token producer (session.ml: delegated = false, 'no token producer yet'). This subsection is the producer half and the producer is NOW LANDED. Enforcement half (9c83efe, pre-existing): delegated sessions never persist code (define/route/package), load seeded packages only, never reseed, never deftype. MAKE LANDING 2026-09-14 (all in-image, NO migration — credentials.kind is free text, the migration-008 (kind, token_hash) index already serves lookup): verify_delegated_token/mint_delegated_token/list/revoke in auth_store.ml (actor MUST name an extant user - deny closed, provenance is not aspirational); resolve_identity Bearer probe falls through api_key to delegated_token and returns (owner, actor); Session_registry.select keys delegated sessions 'owner@by:actor' so they never collide with the owner's own session; attach_identity ?delegated ?actor forces is_admin=false, sets manifest.actor, locks the branch (cleared on transition back to self attach, defensive); prims mint-delegated-token / list-delegated-tokens / revoke-delegated-token / current-actor (classified: read_db for reads, WriteDb for writes - the boot classification assertion caught the buckets, as designed); Manifest.t ?actor with VS round-trip (payloads from pre-delegation images load as self); agent.txt DELEGATION section. TESTS: image delegation_test D6 (attach producer: owner manifest + actor + admin NOT inherited + lock) + D7 (self attach resets provenance); common manifest actor round-trip + back-compat (no actor key = self). LIVE SMOKE on the dev kernel-lab (dune runtest green): Bearer-wrote a workout-session as delegated gregor-actor - row landed author=admin with (whoami)=admin, (current-actor)=gregor; delegated (define) evaluated but did NOT persist (function-source empty); delegated (checkout) blocked by the lock; revoke => next request 401; self admin sessions unaffected throughout. STORY: roerick hands agent-prickle a delegated token; the agent runs (whoami) => admin (the owner), creates workout rows that land in data.u.admin.* with author=admin, and cannot persist a single define. The gate is the token scope, not the Nopales surface. DEPLOY NOTE: needs an image promote to reach prod; prod's designated-agent workout flow = owner mints once on prod, agent ships the Bearer token in place of Basic.|) *)
    (details
     (doc (|
@@ -1471,6 +1524,9 @@
   (subsection identity-and-branch
    (doc "Session identity drives personal garden and authorship")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (smoke "whoami equals session username after login")
     (smoke "define lands on username/personal")

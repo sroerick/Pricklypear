@@ -38,6 +38,9 @@
     (subsection boot-seed-batch
      (doc "Boot seed batch-loads existing names once; additive persist skips per-name SELECT")
      (status implemented)
+     (execution
+      (scope m1)
+      (kind code))
      (verify
       (build "dune build image")
       (smoke "warm boot: image.log shows one [session] boot seed: N packages, M defs in <ms>ms line and ZERO get_by_path-per-define round trips; first POST /api/eval after boot < 2s")
@@ -84,6 +87,9 @@
     (subsection boot-request-cost
      (doc "/api/* never triggers the UI shell; identity attach never rehydrates an unchanged branch")
      (status implemented)
+     (execution
+      (scope m1)
+      (kind code))
      (verify
       (build "dune build image")
       (smoke "POST /api/eval with a cold ui-shell cache does NOT evaluate ui/nav or ui/css; GET / does")
@@ -117,6 +123,9 @@
   (subsection lazy-env-load
    (doc "load_defs binds VThunk recipes instead of evaluating bodies; rehydrate is one CTE + decode, never a body eval")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     image/lib/session.ml)
    (verify
@@ -154,6 +163,9 @@
   (subsection per-identity-sessions
    (doc "One Session.t per attached identity (env+routes+store handle); attach selects, never mutates; anonymous gets its own parked session")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     migrations/028_branch_def_gen.sql
     image/lib/session_registry.ml
@@ -222,6 +234,9 @@
   (subsection session-split
    (doc "The session split: session.ml was a 2.5k-line monolith mixing the interpreter driver, control prims, boot seeding, and the UI shell cache")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-09 split i-1788671109-1, pinned by scripts/verify_session_split.sh: session_control_prims.ml owns the DB-touching control prims (fork/merge/route/checkout/unbind/prune-synced/bench + private __with_transaction__/__step__/with-public-write) and the branch-ref helpers, parameterized by a hooks record (rehydrate + checkout_to) so the module cycle stays broken; boot_seed.ml owns the additive libs seed, package discovery, the agents-note seed, personal/agent branch bootstrap, and the first-load recipes, parameterized by an ops record (load_library, eval_one, rehydrate, checkout_to); session_types.ml groups the 25-field Session.t into ui_shell and eval_state sub-records. The script pins that control-prim registrations live ONLY in session_control_prims and that the split modules register nothing else.|) *)
    (implements
     image/lib/session_control_prims.ml
@@ -234,6 +249,9 @@
   (subsection function-stat-ring
    (doc "function_stat telemetry lives OUTSIDE the object tree: request path pushes to an in-process ring, a background fiber flushes into a DEDICATED table (migration 031) and prunes to the newest 1000; the only reader is the per-fn last-run widget (Crud.function_stat_last)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
     image/lib/function_stats.ml
     migrations/031_function_stat.sql
@@ -301,6 +319,9 @@
   (subsection repl-endpoint
    (doc "Image's internal REPL endpoint, not full SSH")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "define over the line REPL persists to the store; a second session sees it"))
@@ -334,7 +355,10 @@
   (subsection repl-experience
    (doc "What the user sees: prompt, multi-line, line editing, meta-commands")
    (implements image/lib/lineedit.ml)
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02 confirm partial: lineedit.ml is minimal read_line stub; linenoise history/cursor still TODO. browser-repl covers interactive UX.|) *)
    (verify
     (build "dune build image")
@@ -408,6 +432,9 @@
    (doc "User routes accept GET and POST; request context available via dynamic-binding prims. bible/* and other handler-only fns now guarded (require_request raises Interp_error User_error on direct /api/eval; api_eval catches as clean JSON error — fixes inbox c5-1054).")
    (implements image/lib/http.ml image/lib/session.ml image/lib/primitives.ml image/lib/prims_request.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: request-method/param/params + redirect prims; user routes GET/POST via http.ml; auth/lib/http.ml path retired (in-process).|) *)
    (verify
     (build "dune build image")
@@ -495,6 +522,9 @@
    (doc "HTTP server robustness under load, peer disconnect, and DB liveness")
    (implements image/lib/http.ml image/lib/http_core.ml image/lib/http_agent.ml image/lib/http_data.ml image/lib/http_branches.ml image/lib/session.ml image/lib/session_types.ml image/lib/io_eio.ml image/lib/store_db.ml image/lib/request_context.ml image/lib/fd_gauge.ml scripts/rc.d/pricklypear scripts/openbsd/pricklypear-watchdog.ksh scripts/openbsd/pricklypear-promote.ksh)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: closed-writer swallow, request_mutex narrowed to gate, page-work queue, Store.health_check on /health, http_robust tests present.|) *)
    (verify
     (build "dune build image")
@@ -888,6 +918,9 @@
    (doc "image/lib/primitives.ml: the impure fns registered at boot")
    (implements image/lib/primitives.ml image/lib/crud.ml image/lib/session.ml pure/prims_pure.ml image/lib/prims_time.ml image/lib/prims_crypto.ml image/lib/prims_db.ml image/lib/prims_net.ml image/lib/prims_media.ml image/lib/prims_graph.ml image/lib/prims_request.ml image/lib/call_graph.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image && cd lisp && dune build && dune runtest")
     (test "image/test/primitives_test.ml 48 alcotest cases; lisp/test/eval_test.ml 30 pure tests"))
@@ -939,6 +972,9 @@
   (subsection stdlib-round-2
    (doc "sort: the one pure prim market-data packages actually lack (BORGE-1788622799 resolution). Recon: the rest of the wishlist already shipped — min/max/abs/nth/mod; find-rows (crud.ml) is the server-side filtered row fetch, i.e. the dataframe duty at the SQL layer; and the whole ?-suffix predicate family (string-contains?, string-starts-with?, equal?, reverse, length, ...) predates this — it was invisible to doc inventories because AGENTS.md's prim list is v1-stale and regexes dropped the question marks. No rows-where, no columnar frame VM in the kernel: Postgres + the OCaml bench are the heavy tiers (borge/upsets.borg two-tier compute).")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build @all (lisp + image + client)")
     (test "image/test/primitives_test.ml: sort numeric/string/mixed-error (8 cases)")
@@ -964,6 +1000,9 @@
   (subsection outbound-http
    (doc "(http-post url headers-json body) — send-side sibling of the shipped http-get. Same curl-backed shape, same gate, same payload contract. The first consumer is notify.ntfy-delivery (lock-screen push from jobs schedules).")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12 plan pass: daily-scripture campaign. The Net effect tag already exists in the lattice (lisp/lib/effect.ml tag 8; net_prims = [http-get]); http-get is shipped (prims_net.ml, curl-backed, admin/agent-only). http-post is the additive send half.|) *)
    (verify
     (build "dune build image")
@@ -1018,6 +1057,9 @@
   (subsection system-browser
    (doc "The live environment UI: browse branches, functions, types as a place you live")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: /bindings /pages /types live; ui/nav shell; live GET /bindings?pkg=todo + /pages 200.|) *)
    (verify
     (build "dune build image")
@@ -1207,6 +1249,9 @@
   (subsection tree-browser
    (doc "Lazy zoomable tree UI: folders ARE non-leaf nodes; htmx depth-capped expansion; library-first (no kernel prims)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: libs/tree tree/page+partial+render-doc; live GET /tree 200.|) *)
    (implements libs/tree/lib.pp)
    (verify
@@ -1335,6 +1380,9 @@
   (subsection data-browser
     (doc "Generic OCaml system UI for full CRUD over the one-tree datum namespace by type")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/http.ml image/lib/crud.ml image/lib/store.ml)
    (verify
     (build "dune build image")
@@ -1533,6 +1581,9 @@
   (subsection page-timing
    (doc "Per-route page render timing")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements image/lib/http.ml image/lib/http_core.ml image/lib/http_data.ml image/lib/timing.ml image/lib/prims_db.ml lisp/lib/eval.ml)
    (verify
     (build "dune build image")
@@ -1631,6 +1682,9 @@
   (subsection budget-ledger
    (doc "Per-route eval-step ledger: /timing gains steps + budget share; unprobed route enumeration + progressive GET probes")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12-30: layout/css-url re-rendered the theme sheet per page (~20k steps) and pushed near-cap pages over budget; the step cost was invisible because /timing measured WALL time only while the kernel already billed STEPS on every eval. This ledger makes steps first-class at the same choke point.|) *)
    (implements image/lib/timing.ml image/lib/http_data.ml image/lib/session.ml lisp/lib/budget.ml)
    (verify
@@ -1714,6 +1768,9 @@
   (subsection db-panel
    (doc "DB panel: per-endpoint DB-prim breakdown + global Postgres stats face (/db, admin)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-12-30: user asked to pipe Postgres analytics to the front end — per endpoint: number of db calls, efficiency. The timing ring already carried db_ms/db_hits per route; the new piece is WHICH prims each route ran (note_prim_db at the register_crud choke point) and a global pg_stat face.|) *)
    (implements lisp/lib/budget.ml image/lib/prims_db_common.ml image/lib/timing.ml image/lib/http_data.ml image/lib/http.ml image/lib/store_db.ml)
    (verify
@@ -1775,6 +1832,9 @@
   (subsection product-theme
    (doc "Product presentation as Nopales data: css/* sheet compiler, ui/theme + ui/css, emergency CSS only in OCaml")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "(css/render (css/sheet (body margin 0 background \"#d4d0c8\"))) contains body{ and margin:0")
@@ -2005,6 +2065,9 @@
   (subsection themes
    (doc "Installable, switchable named themes: a theme is a libs/<name> package of theme/* tokens; switch = reseed into your garden; registry is a Nopales list, no kernel tables")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/theme/lib.pp
     libs/theme-paper/lib.pp
     libs/theme-midnight/lib.pp
@@ -2155,6 +2218,9 @@
    (doc "In-branch prefix packages for organizing functions (not branch ownership)")
    (implements image/lib/packages.ml image/lib/loader.ml pure/prims_pure.ml image/lib/primitives.ml)
    (status verified)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build lisp image")
     (smoke "reader accepts symbol todo/list as Var")
@@ -2442,6 +2508,9 @@
   (subsection browser-repl
    (doc "Evaluate Nopales from the browser against the live session env")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (verify
     (build "dune build image")
     (smoke "POST /api/eval (+ 20 22) => 42; define + call persists"))
@@ -2458,6 +2527,9 @@
   (subsection function-editor
    (doc "Load, edit, and save a binding's AST from the UI")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: textarea editor + missing_editor_card + /api/edit/create; live GET /edit/no-such-fn-xyz shows does not exist + Create.|) *)
    (verify
     (build "dune build image")
@@ -2520,6 +2592,9 @@
   (subsection inspector
    (doc "Inspect values, rows, ASTs, and page→function graphs live")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: /inspect/binding, callees/callers/holes/impact-queue prims; live (callees "ui/nav") → ui/menu menu/bar; inspect page 200.|) *)
    (implements image/lib/http_pages.ml image/lib/session.ml image/lib/agent_tools.ml image/lib/ast_html.ml image/lib/http_analyze.ml image/lib/call_graph.ml)
    (verify
@@ -2727,6 +2802,9 @@
   (subsection dnu-stubs
    (doc "doesNotUnderstand-style holes: unbound names → stub + callers for agents")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-02: holes + stub-function prims; binding page holes panel; unbound handler Create stub; session registers graph/DNU prims.|) *)
    (implements image/lib/http_pages.ml image/lib/session.ml image/lib/http.ml)
    (verify

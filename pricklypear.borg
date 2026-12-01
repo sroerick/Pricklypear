@@ -337,78 +337,186 @@
 
  (section philosophy
   (doc "Book chapter — full text inlined from borge/philosophy.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#philosophy is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/philosophy.borg)
  )
  (section single-image
   (doc "Book chapter — one unix image process. No supervisor, no
         authd, no Mirage/Solo5 in v1.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#single-image is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/single-image.borg)
  )
  (section object-model
   (doc "Book chapter — full text inlined from borge/object-model.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#object-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/object-model.borg)
  )
  (section one-tree
   (doc "Book chapter — ONE BIG TREE storage substrate + typed nodes; full text inlined from borge/one-tree.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#one-tree is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/one-tree.borg)
  )
  (section tree-time
   (doc "Book chapter — the generation axis on the one tree: versioned leaves keyed (branch, path, gen); history/undo/as-of reads become storage semantics. Full text inlined from borge/tree-time.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#tree-time is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/tree-time.borg)
  )
  (section branching
   (doc "Book chapter — full text inlined from borge/branching.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#branching is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/branching.borg)
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#trees is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/trees.borg)
  )
  (section lisp-interpreter
   (doc "Book chapter — full text inlined from borge/lisp-interpreter.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#lisp-interpreter is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/lisp-interpreter.borg)
  )
 
  (section agent
   (doc "Book chapter — local Nopales-native coding agent (pi-inspired sibling, not the image); full text inlined from borge/glochid.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#agent is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/glochid.borg)
  )
  (section prim-seam
   (doc "Book chapter — the Prim_call seam: eval is local, prims are remote (renamed from remote-eval 2026-09-04). Nopales interprets in a client process while the corpus + data plane stay authoritative in Postgres; full text inlined from borge/prim-seam.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#prim-seam is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/prim-seam.borg)
  )
   (section bumpers
    (doc "Book chapter — bumpers: the feedback half of agent bowling bumpers. Out-of-band notices on the eval envelope, effect badges everywhere, verify-route dry-run, fragment-by-default glochid fit with declared standalone pages; the layered safety stack whose north star is one-shot features. Construction-side bumpers stay in the habitat design inbox until dogfooded. Full text inlined from borge/bumpers.borg")
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/pricklypear.borg#bumpers is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (inline borge/bumpers.borg)
   )
  (section agent-native
   (doc "Book chapter — agent-native: server-resident agent identities (bot users) that wake on cron, work member-gated data.s rooms, act through the prim seam under their own identity, and push via ntfy; glochid (glochid.borg) is the local counterpart. Milestones M1-M5, M1 shipped 2026-09-03. Full text inlined from borge/agent-native.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#agent-native is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/agent-native.borg)
  )
  (section local-first
   (doc "Book chapter — a local lens is a branch of the one tree whose root lives on the client (the pad detaches, roots independently, grafts back). Revisits prim-seam's 'no second store' hard-out: a lens is a governed branch with merge semantics, not an uncoordinated copy. Same Prim_call seam, same tree, offline-capable. Full text inlined from borge/local-first.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#local-first is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/local-first.borg)
  )
  (section storage
   (doc "Book chapter — full text inlined from borge/storage.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#storage is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/storage.borg)
  )
  (section multi-user
   (doc "Book chapter — full text inlined from borge/multi-user.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#multi-user is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/multi-user.borg)
  )
  (section auth
   (doc "Book chapter — full text inlined from borge/auth.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#auth is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/auth.borg)
  )
  (section image
   (doc "Book chapter — full text inlined from borge/image.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#image is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/image.borg)
  )
  (section multipart
   (doc "Book chapter — multipart/mixed streaming responses (one
         response, many targeted htmx swaps) + the advanced REPL built
         on it. Full text inlined from borge/multipart.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#multipart is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/multipart.borg)
  )
  (section hypermedia-harness
@@ -416,6 +524,12 @@
         swap simulator that is the reference implementation of the fixi-five
         contract, for debug agents and verification harnesses. Full text
         inlined from borge/hypermedia-harness.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#hypermedia-harness is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/hypermedia-harness.borg)
  )
  (section pads
@@ -423,6 +537,12 @@
         values, four edit verbs as data, three-tier vocabulary, renderer
         dialects (html / ansi / scene) with drift-as-rendering proof.
         Full text inlined from borge/pads.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#pads is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/pads.borg)
  )
  (section soil
@@ -430,10 +550,22 @@
         frame loop (River + Clay), Nopales owns all policy over the
         wire; filmstrip's workspace becomes real windows. Full text
         inlined from borge/soil.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#soil is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/soil.borg)
  )
  (section product-experience
   (doc "Book chapter — full text inlined from borge/product-experience.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#product-experience is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/product-experience.borg)
  )
  (section filmstrip
@@ -441,80 +573,194 @@
         cascade strip over a niri-style content strip; panes are routes
         in partial mode; the desktop is a per-user row. Full text
         inlined from borge/filmstrip.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#filmstrip is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/filmstrip.borg)
  )
  (section notes
   (doc "Book chapter — outline-first notes (org/roam/obsidian-shaped); full text inlined from borge/notes.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#notes is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/notes.borg)
  )
  (section structural-editing
   (doc "Book chapter — structural editing as one shared tree-op protocol (outlines + code ASTs); full text inlined from borge/structural-editing.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#structural-editing is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/structural-editing.borg)
  )
  (section calendar
   (doc "Book chapter — month/day calendar; full text inlined from borge/calendar.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#calendar is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/calendar.borg)
  )
  (section flashcards
   (doc "Book chapter — flashcards / spaced repetition; full text inlined from borge/flashcards.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#flashcards is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/flashcards.borg)
  )
  (section workout
   (doc "Book chapter — workout journal (fluid program docs + queryable facts); full text inlined from borge/workout.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#workout is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/workout.borg)
  )
  (section dabar
   (doc "Book chapter — BSB study libraries (dabar); full text inlined from borge/dabar.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#dabar is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/dabar.borg)
  )
  (section notify
   (doc "Book chapter — getting events out of the image to a human: ntfy server-push from jobs schedules v1, in-habitat feed deferred, delivery-path decisions recorded; full text inlined from borge/notify.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#notify is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/notify.borg)
  )
  (section music
   (doc "Book chapter — the little music player package: tracks + playlists as data_rows, audio bytes in media_blobs, multipart upload via media-put-raw, player over the kernel Range/206 serve path; full text inlined from borge/music.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#music is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/music.borg)
  )
  (section songs
   (doc "Book chapter — chord charts and the layered music representation: chart DSL -> song AST (spelled pitches, explicit tick time) -> theory faces (roman numerals, key-fit, transposition), instrument voicing strips (uke first), and the note-event IR that later MIDI/engine/DAW sinks render from — Kadosh is the canonical worked example and M1 acceptance test; full text inlined from borge/songs.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#songs is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/songs.borg)
  )
  (section ukulele
   (doc "Book chapter — ukulele theory as a mechanism: reentrant tuning geometry, exact shape enumeration, reverse naming of a fret vector as ALL its interpretations, a finite named move grammar for next-chord suggestions, style profiles as weightings (jazz reharmonizes functions, math rock transforms shapes), string-proximity voice leading, solo chord-melody arrangement as a joint melody/harmony search with cross-key reconciliation and tab output, generated formby/fingerstyle/legato drills, and songbook-derived transition priors; companion to songs, which owns the instrument-free pitch algebra")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#ukulele is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/ukulele.borg)
  )
  (section upsets
   (doc "Book chapter — prediction-market informed-flow analytics on the habitat: Nopales schedule-driven ingest (zero new kernel prims in v1), typed tree-row domain store, pure OCaml analytics + point-in-time simulator in spikes/upsets, parity contract between the engines, habitat control faces + paper ledger, execution signing prims gated behind paper-proof. Full text inlined from borge/upsets.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#upsets is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/upsets.borg)
  )
  (section migrations
   (doc "Book chapter — full text inlined from borge/migrations.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#migrations is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/migrations.borg)
  )
  (section formal-verification
   (doc "Book chapter — formal verification of the OCaml outer shell
         (QCheck foothold → proofs later). Full text inlined from
         borge/formal-verification.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind test))
+  (verify
+   (test "Spec section pp/pricklypear.borg#formal-verification is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/formal-verification.borg)
  )
  (section ai-authoring
   (doc "Book chapter — full text inlined from borge/ai-authoring.borg")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#ai-authoring is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/ai-authoring.borg)
  )
  (section film-analysis
   (doc "Book chapter — film analysis as habitat data: shot/scene structure with frame-exact timecodes, chiastic (ring) derivation + linting, cuts as branches. Full text inlined from borge/film-analysis.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#film-analysis is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/film-analysis.borg)
  )
  (section film-edit
   (doc "Book chapter — programmatic video editing: studio library (characters/assets), Nopales-authored EDLs, Blender VSE as headless backend, render caching, gen-API bridge. Full text inlined from borge/film-edit.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#film-edit is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/film-edit.borg)
  )
  (section jobs
   (doc "Book chapter — durable background jobs, step checkpoints, and cron: jobs as typed data nodes, a host-owned runner fiber, DBOS-style step checkpoints via with-transaction, guests see rows not fibers. Full text inlined from borge/jobs.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#jobs is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/jobs.borg)
  )
  (section forge
   (doc "Book chapter — executable spec graphs: borge's discipline as habitat data. LLM drafters fill leaves bottom-up along a computed frontier; mechanical checkers flag anomalies; the human gates each level. Full text inlined from borge/forge.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#forge is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/forge.borg)
  )
  (section habitat-workflow
@@ -522,6 +768,12 @@
         a habitat-native workflow; promote is the goalpost-
         immobility gate. Full text inlined from
         borge/habitat-workflow.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#habitat-workflow is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/habitat-workflow.borg)
  )
  (section work-triage
@@ -529,6 +781,12 @@
         (kanban cards, note todos, filed issues) into a ranked, owned,
         flowing board; the triage CONVENTION and the issue-board
         bridge. Full text inlined from borge/work-triage.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#work-triage is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/work-triage.borg)
  )
  (section workstreams
@@ -539,6 +797,12 @@
         live /workstreams face, and standup v2. The habitat is the
         record + queue; the laptop is the executor. Full text inlined
         from borge/workstreams.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#workstreams is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/workstreams.borg)
  )
    (section run-primitive
@@ -551,6 +815,12 @@
           Orchestration phase 1 (2026-10-16); supersedes workstreams.borg's
           09-26 no-run-datum stance for sidecar runs in this same commit.
           Full text inlined from borge/run-primitive.borg.")
+    (status in-progress)
+    (execution
+     (scope m1)
+     (kind code))
+    (verify
+     (test "Spec section pp/pricklypear.borg#run-primitive is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
     (inline borge/run-primitive.borg)
    )
  (section security
@@ -564,6 +834,12 @@
         Owns the threat model and the laws; each mechanism it names
         is owned by its own chapter. Full text inlined from
         borge/security.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#security is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/security.borg)
  )
  (section doasq
@@ -573,6 +849,12 @@
         mechanism behind security's 'nothing privileged is unapproved'
         rule 2 (doasq card shape). CLI first; the habitat face rides on
         top. Full text inlined from borge/doasq.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#doasq is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/doasq.borg)
  )
  (section habitat-book
@@ -580,22 +862,52 @@
         to paper (borge) and to the habitat (Nopales `book` package),
         with live evaluable code examples and course compositions.
         Full text inlined from borge/habitat-book.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#habitat-book is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/habitat-book.borg)
  )
  (section authz-matrix
   (doc "Book chapter — one permission model for the OCaml layer: identity classes, the per-surface enforcement matrix, the authz.ml capability-table proposal and its behavior-preserving migration order. Full text inlined from borge/authz-matrix.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#authz-matrix is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/authz-matrix.borg)
  )
  (section row-type-public-visibility
   (doc "Book chapter — row-type public visibility as a declared, admin-written declaration table extending tree_is_seed_type, keeping the 016 single-source floor intact. Full text inlined from borge/row-type-public-visibility.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#row-type-public-visibility is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/row-type-public-visibility.borg)
  )
  (section session-freshness
   (doc "Book chapter — session freshness: durable route binds that fall back to the branch's view_bindings rows, unconditional seed env re-bind, and session-create rehydration. Full text inlined from borge/session-freshness.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#session-freshness is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/session-freshness.borg)
  )
  (section workout-ksf-cjc
   (doc "Book chapter — the first program-as-sub-module: the workout-ksf-cjc agenda page composed over the core workout lib, its render-assert tests and the seed-crystal loop. Full text inlined from borge/workout-ksf-cjc.borg.")
+  (status in-progress)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#workout-ksf-cjc is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/workout-ksf-cjc.borg)
  )
 )

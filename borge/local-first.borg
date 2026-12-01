@@ -26,6 +26,11 @@
   (subsection positioning
    (doc "What local-first is and is not, relative to prim-seam, one-tree, and branching")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/positioning is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          IS:
@@ -81,6 +86,11 @@
   (subsection lens-model
    (doc "A local lens is a branch checked out to a client root. Fork = a pad detaching; sync = grafting back. Single-writer is preserved per-lens.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/lens-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements image/lib/store.ml image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml remote/lib/lens_store.ml)
    (details
     (doc (|
@@ -184,6 +194,11 @@
   (subsection replication-units
    (doc "What travels to a client: the user's data subtree + the checked-out code lens. The isolation boundary IS the replication boundary.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/replication-units is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements image/lib/crud.ml image/lib/prims_db.ml remote/lib/lens_store.ml)
    (details
     (doc (|
@@ -281,6 +296,9 @@
   (subsection local-substrate
    (doc "The filesystem as lens root. No second query engine; the server is the index.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements remote/lib/lens_store.ml remote/lib/remote.ml)
    (details
     (doc (|
@@ -393,6 +411,11 @@
   (subsection sync
    (doc "Sync = three-way tree-diff (branching.borg / one-tree.branching-interaction), keyed on subtree node hashes. The exchange is the git protocol in miniature.")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/sync is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements image/lib/tree_store.ml image/lib/sync.ml image/test/sync_test.ml image/lib/prims_db.ml image/test/sync_db_test.ml branching.borg migrations/032_sync_bases.sql)
    (details
     (doc (|
@@ -594,6 +617,11 @@
   (subsection sync-conflicts
    (doc "The honest open work: conflict RESOLUTION policy, offline identity, semantics skew, transactions-under-sync. Detection is free; resolution is not.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/sync-conflicts is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          THE TREE DETECTS; IT DOES NOT RESOLVE. Subtree hashes give
@@ -695,6 +723,9 @@
   (subsection client-packages
    (doc "libs/sync + libs/replication — the Nopales-side product surface of the lens sync, seeded as empty stubs awaiting the client-sync make")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
    (implements libs/sync/lib.pp libs/replication/lib.pp)
    (verify
     (smoke "both packages seed with importable names on system/main; neither carries behavior yet — this subsection flips implemented when the client-sync make gives them a surface"))
@@ -703,6 +734,9 @@
   (subsection laptop-dev-loop
    (doc "scripts/pp-local.sh — local-first Nopales development on this device: a thin wrapper over pp-remote that always wires the repo lens/ working directory, so defs + working-set reads (get, tree/get) and pure compute resolve locally (~20-30ms, offline-tolerant) while rows/writes/transactions still cross the wire to the server (the server stays index + write authority)")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements scripts/pp-local.sh)
    (verify
     (smoke "seed once (pull-data user, pull-tree <entry>), then defs + reads + pure compute resolve from the filesystem substrate first; sync / sync-loop run the three-way data round in the background"))
@@ -711,6 +745,11 @@
   (subsection phasing
    (doc "Read-only offline first (achievable, defers the conflicts); write-capable lenses with automatic merge second")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/phasing is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          PHASE 1 — READ-ONLY OFFLINE. A client pins a (branch,
@@ -764,6 +803,11 @@
   (subsection non-goals
    (doc "What local-first is NOT")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/local-first.borg#local-first/non-goals is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
          - NOT a second store. The lens is a branch of the one tree;

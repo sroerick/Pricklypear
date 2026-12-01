@@ -10,7 +10,12 @@
           The detailed plan (islands, tooling, passes, success criteria) lives in
           archive/plans/formal-verification-plan.md. First island (branch algebra) shipped 2026-09;
           see the agent note above.")
-   (status partial)
+   (status in-progress)
+   (execution
+    (scope m1)
+    (kind test))
+   (verify
+    (test "Spec section pp/borge/formal-verification.borg#formal-verification is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (implements image/lib/branch_algebra.ml image/test/branch_algebra_test.ml)
  )
 )

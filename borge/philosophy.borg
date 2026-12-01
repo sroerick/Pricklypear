@@ -5,6 +5,9 @@
  (section philosophy
   (doc "Design principles for the single-image habitat")
   (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
   
   (verify
    (build "dune build @all")

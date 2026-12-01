@@ -42,6 +42,11 @@
     |))
    )
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/pads.borg#pads-contract/vocabulary-tiers is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection text-runs
@@ -57,6 +62,11 @@
        they are measured per medium: flexbox on web, character cells in
        terminal, Clay in a native shim.")
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/pads.borg#pads-contract/text-runs is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection value-and-constructors
@@ -88,6 +98,11 @@
     |))
    )
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/pads.borg#pads-contract/value-and-constructors is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection ops-contract
@@ -102,6 +117,11 @@
        diffs strings at the model layer.")
    (implements libs/pads/lib.pp)
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/pads.borg#pads-contract/ops-contract is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection layers-modality
@@ -137,6 +157,11 @@
     |))
    )
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/pads.borg#pads-contract/layers-modality is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection renderer-dialects
@@ -172,6 +197,11 @@
  (* agent note (|2026-09-04 (soil M-A): DISPLAY-HINT ATTRS sel/dim — v0 dialect stays kinds row|column|text, but tree nodes may carry pass-through display-hint attrs (sel = "this is the selection/focus", dim = "de-emphasize"). scene-attrs already serialized any attrs, so this is a CONVENTION not a dialect bump: the tree carries hints, each backend decides paint (soil-hello: sel -> accent color on text, 2px accent border on boxes; dim -> muted). Consumers may ignore unknown attrs. Same doctrine as theme-as-pure-paint above.|) *)
    (implements scripts/smoke_pads_hello.py)
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/pads.borg#pads-contract/renderer-dialects is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   )
 
   (subsection drift-proofing
@@ -188,6 +218,9 @@
     (smoke "(hyper/expect ...) byte-identity on /welcome after layout/card port")
     (smoke "pads/verify-all red/green report over view_bindings"))
    (status planned)
+   (execution
+    (scope m1)
+    (kind code))
   )
  )
 )

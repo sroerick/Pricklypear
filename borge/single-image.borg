@@ -14,6 +14,11 @@
   (subsection thesis
    (doc "What the system IS")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/single-image.borg#single-image/thesis is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
       Pricklypear is ONE OCaml unix binary — the image — that:
@@ -53,6 +58,11 @@
   (subsection topology
    (doc "The physical layout")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/single-image.borg#single-image/topology is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
       OpenBSD host (build + runtime habitat):
@@ -82,6 +92,11 @@
   (subsection auth
    (doc "Where verify runs")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/single-image.borg#single-image/auth is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
       Verify runs IN the image. Password and session verify
@@ -101,6 +116,9 @@
   (subsection runtime
    (doc "Runtime effects: direct-style core, algebraic-effect rim, Eio floor")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (implements
      lisp/lib/control.ml
      image/lib/control_rim.ml
@@ -317,6 +335,9 @@
    (doc "Network primitives: tcp-connect + stream read/write/close over Eio.Net (egress v1)")
    (implements image/lib/net_prims.ml image/lib/primitives.ml image/lib/session.ml)
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
    (* agent note (|2026-08-05: implemented v1 egress net prims (tcp-connect, stream-write, stream-read, stream-close, stream-list) in image/lib/net_prims.ml using OCaml Unix blocking sockets (not Eio.Net — Eio switches are run-scoped with no standalone make, so persistent handles need a service-manager switch; filed BORGE-1785968883). Session stores a net_streams table of Unix.file_descr. Tested on local dev: full HTTP round-trip to example.com works (connect -> write -> read -> close). 160 dune tests green. Ingress/tcp-listen/TLS deferred to v2 (BORGE-1785967056).|) *)
    (verify
     (build "dune build")
@@ -384,6 +405,11 @@
   (subsection deployment
    (doc "One binary, one rc.d service, one restart")
    (status implemented)
+   (execution
+    (scope m1)
+    (kind code))
+   (verify
+    (test "Spec section pp/borge/single-image.borg#single-image/deployment is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
       rc.d service `pricklypear' (scripts/rc.d/pricklypear):
