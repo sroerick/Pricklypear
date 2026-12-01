@@ -478,6 +478,15 @@
  (modules spec_tree_test)
  (libraries alcotest unix))
 
+; Formal-verification island pin (borge/formal-verification.borg): the
+; chapter's `implements` list and the QCheck wiring of the first island
+; (branch algebra) must stay in place, and the declared verify gate must
+; exist. Static, no DB, no QCheck run beyond existence.
+(test
+ (name formal_verification_pin_test)
+ (modules formal_verification_pin_test)
+ (libraries alcotest unix))
+
 (test
  (name claims_visibility_test)
  (modules claims_visibility_test)
