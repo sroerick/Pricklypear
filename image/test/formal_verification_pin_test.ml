@@ -79,6 +79,25 @@ let test_chapter_pins_island () =
         (contains body rel))
     [ algebra; suite ]
 
+(* F1b: the BOOK ROOT carries the pinned requirement itself. The card pins
+   spec.pp.pricklypear#formal-verification, so the section in
+   pricklypear.borg — status in-progress, kind test, the declared project
+   gate, and the chapter inline — must not drift away from the chapter.
+   Needles are built by concatenation so this file never matches itself. *)
+let test_book_root_pins_requirement () =
+  let book = read_file (path_of "pricklypear.borg") in
+  Alcotest.(check bool) "pricklypear.borg carries the section" true
+    (contains book ("(section formal-" ^ "verification"));
+  Alcotest.(check bool) "the pinned verify names the section" true
+    (contains book
+       ("Spec section pp/pricklypear.borg#formal-" ^ "verification"));
+  Alcotest.(check bool) "the pinned verify names the project gate" true
+    (contains book
+       ("bash -c dune build --root=pp " ^ "@all && sh pp/scripts/"
+        ^ "verify_plugins.sh"));
+  Alcotest.(check bool) "the book root inlines the chapter" true
+    (contains book ("(inline " ^ chapter ^ ")"))
+
 (* F2: the named files exist and are non-trivial. *)
 let test_implements_files_exist () =
   List.iter
@@ -120,6 +139,8 @@ let () =
         [
           Alcotest.test_case "F1 chapter pins the island" `Quick
             test_chapter_pins_island;
+          Alcotest.test_case "F1b book root pins the requirement" `Quick
+            test_book_root_pins_requirement;
           Alcotest.test_case "F2 implements files exist" `Quick
             test_implements_files_exist;
           Alcotest.test_case "F3 verified functions present" `Quick
