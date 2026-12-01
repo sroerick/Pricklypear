@@ -13,6 +13,14 @@
     S4. Inline registration: pricklypear.borg inlines every migrated chapter.
     S5. No code or living doc points at the retired specs/ path; the borge
         path is the one named.
+    S6. The pinned requirement spec.pp.pricklypear#one-tree keeps its
+        chapter, its substrate implements line, its book-root inline, and the
+        shipped project gate as the single declared verification.
+    S6. A pinned requirement (spec.pp.pricklypear#one-tree) names the gate
+        the project actually runs — its chapter is inlined from the book
+        root and the acceptance names the shipped dune+verify_plugins gate.
+    S6. The pinned borge requirement spec.pp.pricklypear#one-tree names the
+        project gate, and its chapter is inlined from the book root.
 
     The needles are built by concatenation so this file never matches its
     own S5 search. borge/ and specs/ are excluded from that walk: a chapter
@@ -150,6 +158,33 @@ let test_no_stale_spec_paths () =
                   (List.map (fun f -> Filename.basename (Filename.dirname f) ^ "/" ^ Filename.basename f) xs))))
     migrated
 
+(* S6: the pinned borge requirement spec.pp.pricklypear#one-tree declares ONE
+   verification — the project gate — and the chapter carrying it is inlined
+   from the book root. Pin both so the requirement cannot drift to a gate the
+   project does not actually run, and so the inlined chapter cannot fall out
+   of the book root (card brg_16072b9dbb8b). *)
+let test_one_tree_requirement () =
+  let dir = Lazy.force root in
+  let chapter = read_file (Filename.concat dir (borge_path "one-tree")) in
+  Alcotest.(check bool)
+    "borge/one-tree.borg is a project form" true
+    (String.starts_with ~prefix:"(project " chapter);
+  Alcotest.(check bool)
+    "borge/one-tree.borg implements the tree substrate" true
+    (contains chapter ("(implements image/lib/tree_store.ml"));
+  let book = read_file (Filename.concat dir "pricklypear.borg") in
+  Alcotest.(check bool)
+    "pricklypear.borg inlines borge/one-tree.borg" true
+    (contains book ("(inline " ^ borge_path "one-tree" ^ ")"));
+  Alcotest.(check bool)
+    "the one-tree requirement names the shipped project gate" true
+    (contains book
+       ("dune build --root=pp @all && sh pp/scripts/"
+        ^ "verify_plugins.sh"));
+  Alcotest.(check bool)
+    "scripts/verify_one_tree.sh ships" true
+    (exists (Filename.concat dir "scripts/verify_one_tree.sh"))
+
 let () =
   Alcotest.run "spec-tree"
     [
@@ -160,6 +195,11 @@ let () =
             test_chapters_carry_spec_text;
           Alcotest.test_case "S4 root inlines chapters" `Quick
             test_root_inlines_chapters;
+        ] );
+      ( "pinned-requirements",
+        [
+          Alcotest.test_case "S6 one-tree requirement" `Quick
+            test_one_tree_requirement;
         ] );
       ( "single-copy",
         [
