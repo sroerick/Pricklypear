@@ -185,6 +185,63 @@ let test_one_tree_requirement () =
     "scripts/verify_one_tree.sh ships" true
     (exists (Filename.concat dir "scripts/verify_one_tree.sh"))
 
+(* S6: the pinned borge requirement
+   spec.pp.pricklypear#row-type-public-visibility (card brg_1d4338e4) is a
+   RECORDED DESIGN DECISION — the chapter says so in its own text ("No code
+   change in this card"; the mechanism's acceptance is staged under 5a30a045's
+   migration train). What the requirement's declared verification demands of a
+   checkout is therefore that the decision is present, is inlined from the book
+   root, names the prim pair and the declaration table it resolves on, declares
+   the shipped project gate as its verification, and leaves the 016
+   single-source floor intact (the type predicate keeps deriving from
+   tree_seed_types(), and the read confinement keeps calling it rather than
+   re-listing types). Pin those, so neither the decision text nor the floor can
+   drift while the mechanism waits for its train. *)
+
+let test_row_type_public_visibility_requirement () =
+  let dir = Lazy.force root in
+  let chapter =
+    read_file (Filename.concat dir (borge_path "row-type-public-visibility"))
+  in
+  Alcotest.(check bool)
+    "borge/row-type-public-visibility.borg is a project form" true
+    (String.starts_with ~prefix:"(project " chapter);
+  List.iter
+    (fun needle ->
+      Alcotest.(check bool)
+        (Printf.sprintf "the chapter keeps %S" needle)
+        true (contains chapter needle))
+    [ "Row-type public visibility";
+      "data_public_types";
+      "declare-public-type";
+      "undeclare-public-type";
+      "tree_seed_types()";
+      "No code change in this card" ];
+  let book = read_file (Filename.concat dir "pricklypear.borg") in
+  Alcotest.(check bool)
+    "pricklypear.borg inlines the chapter" true
+    (contains book
+       ("(inline " ^ borge_path "row-type-public-visibility" ^ ")"));
+  Alcotest.(check bool)
+    "the chapter's declared verification is the shipped project gate" true
+    (contains chapter
+       ("dune build --root=pp @all && sh pp/scripts/"
+        ^ "verify_plugins.sh"));
+  (* 016 stays the single source for the built-in list: the predicate still
+     derives from the array function, and the OCaml pure mirror is still the
+     one boot-checked copy. *)
+  let seed =
+    read_file (Filename.concat dir "migrations/016_seed_single_source.sql")
+  in
+  Alcotest.(check bool)
+    "tree_is_seed_type still derives from tree_seed_types()" true
+    (contains seed "SELECT t = ANY(tree_seed_types())");
+  (* The read confinement names the predicate, never a duplicated IN-list. *)
+  let crud = read_file (Filename.concat dir "image/lib/crud.ml") in
+  Alcotest.(check bool)
+    "Crud.visible_sql still calls tree_is_seed_type(type_name)" true
+    (contains crud "tree_is_seed_type(type_name)")
+
 let () =
   Alcotest.run "spec-tree"
     [
@@ -200,6 +257,8 @@ let () =
         [
           Alcotest.test_case "S6 one-tree requirement" `Quick
             test_one_tree_requirement;
+          Alcotest.test_case "S6 row-type-public-visibility requirement" `Quick
+            test_row_type_public_visibility_requirement;
         ] );
       ( "single-copy",
         [
