@@ -486,6 +486,16 @@
  (modules spec_tree_test)
  (libraries alcotest unix))
 
+; Open-gaps pin for borge/security.borg#laws/open-gaps: the section's declared
+; verification ("no section claims a mechanism is built unless the cited module
+; exists and is referenced by an (implements …) or a live prim") is made
+; mechanical — every (implements …) path in the chapter must exist on disk, and
+; no §open-gaps bullet may still name a subsection whose status is implemented.
+(test
+ (name security_open_gaps_pin_test)
+ (modules security_open_gaps_pin_test)
+ (libraries alcotest unix))
+
 ; Formal-verification island pin (borge/formal-verification.borg): the
 ; chapter's `implements` list and the QCheck wiring of the first island
 ; (branch algebra) must stay in place, and the declared verify gate must
