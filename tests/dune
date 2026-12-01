@@ -49,6 +49,17 @@
  (deps ../scripts/opam-pins.txt ../README.md ../libs/todo/lib.pp
    ../libs/chat/lib.pp ../borge/security.borg))
 
+; pp/pricklypear.borg#branching is a section-level requirement: it only
+; declares that the branch chapter is inlined and that the project gate
+; verifies it.  The pins hold the link (the section still inlines the
+; chapter), the storage law the chapter's code rests on, and the shipped
+; subsections whose modules the gate builds, so the section cannot go green
+; by losing its chapter.
+(test
+ (name pp_branching_pins)
+ (modules pp_branching_pins)
+ (deps ../pricklypear.borg ../borge/branching.borg))
+
 ; habitat-book/out-of-scope-v1: the five v1 exclusions are pinned to the
 ; mechanisms that hold them (borg stanza text, the /book privacy floor in
 ; image/lib/http_core.ml), so a boundary cannot drop out of the spec or the

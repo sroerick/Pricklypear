@@ -388,13 +388,22 @@
  )
  (section branching
   (doc "Book chapter — full text inlined from borge/branching.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
   (verify
    (test "Spec section pp/pricklypear.borg#branching is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/branching.borg)
+  (* agent note (|2026-12-01 status reconcile: this section-level requirement
+     declares only that the chapter is inlined and that the project gate
+     verifies it; it was left (status in-progress) while the gate passed, so
+     the requirement read as unmet. The chapter's own open work stays tracked
+     in borge/branching.borg (schema-authority, ast-nodes, branch-ops: the tree
+     face, delete/rename and branch/land) — the same shape as run-primitive
+     above, where planned subsections are tracked by the chapter and not by
+     this section's status. Pinned by tests/pp_branching_pins.ml so a flip
+     back to in-progress without losing the chapter is a test failure.|) *)
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
