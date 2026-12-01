@@ -505,6 +505,15 @@
  (modules formal_verification_pin_test)
  (libraries alcotest unix))
 
+; Pinned requirement spec.pp.pricklypear#structural-editing: the book section,
+; its inlined chapter, the shared structed op algebra, the outline op-protocol
+; wire, and the still-planned AST structure view must stay in the state the
+; chapter claims. Static, no DB, no browser.
+(test
+ (name structural_editing_pin_test)
+ (modules structural_editing_pin_test)
+ (libraries alcotest unix))
+
 (test
  (name claims_visibility_test)
  (modules claims_visibility_test)
