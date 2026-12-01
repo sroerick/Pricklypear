@@ -744,7 +744,7 @@
  )
  (section film-edit
   (doc "Book chapter — programmatic video editing: studio library (characters/assets), Nopales-authored EDLs, Blender VSE as headless backend, render caching, gen-API bridge. Full text inlined from borge/film-edit.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
