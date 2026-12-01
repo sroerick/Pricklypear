@@ -228,6 +228,25 @@ let test_notes_cross_classification () =
            | `Unknown -> "Unknown")))
     "cross-garden read is anonymous-reachable" `Hard_public
     (classify "/notes/marin/inbox");
+  (* the gate and the router agree on the well-formed shape: the read
+     reaches the framework cross route, so an anonymous visitor gets the
+     page handler and the vis floor decides what renders. *)
+  (match Http.find_route `GET "/notes/marin/inbox" with
+  | Some r ->
+      Alcotest.check string_t "cross-garden read reaches notes-cross"
+        "notes-cross" r.Http.name
+  | None -> Alcotest.fail "/notes/marin/inbox: no route");
+  (* a bare /notes/ names no target garden: neither the gate nor the
+     router invents one out of an empty segment. *)
+  Alcotest.check
+    (Alcotest.of_pp (fun fmt c ->
+         Format.fprintf fmt "%s"
+           (match c with
+           | `Hard_public -> "Hard_public"
+           | `Hard_private -> "Hard_private"
+           | `User (h, v) -> Printf.sprintf "User (%s,%s)" h v
+           | `Unknown -> "Unknown")))
+    "bare /notes/ is not a cross read" `Unknown (classify "/notes/");
   (* the route shape rule and the gate agree on what is a bad shape *)
   Alcotest.check (Alcotest.option (Alcotest.pair string_t string_t))
     "two segments decode" (Some ("marin", "inbox"))
