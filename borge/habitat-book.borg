@@ -349,10 +349,30 @@
 
   (subsection out-of-scope-v1
    (doc "what this chapter does NOT attempt in v1")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (* agent note (|2026-12-01 the v1 negative boundary is the implemented
+       one; nothing here is a missing feature. Each line below is held by
+       a mechanism that is already green, so the five exclusions cannot
+       quietly become half-built surfaces:
+       (1) no habitat write-path into borg chapters — document-subtypes
+       keeps book/work READ-ONLY until the v2 protocol lands, and the
+       generic notes save path refuses BorgeDocument;
+       (2) no live OCaml eval — eval-examples ships the restricted nopales
+       prim table only, OCaml blocks are captured-at-render-time with the
+       honest captured-not-live label;
+       (3) no marginia/annotation sync between paper and habitat (no
+       projection carries annotations in either direction);
+       (4) no migration of spec/<pkg> docs into the borg corpus — /book
+       indexes BOTH corpora (trees.borg one corpus stays one corpus);
+       (5) /book stays private (is_system_hard_private/classify_path
+       treat it as an ordinary user route; only /book.pdf is hard-public
+       — image/lib/http_core.ml is_system_hard_public), so the public
+       face remains the /book.pdf paper artifact + its reader-mode flavor.
+       Reversing any of the five is a v2 item that edits THIS list and
+       the pinned claim version, not an additive feature card.|) *)
    (verify
     (test "Spec section pp/borge/habitat-book.borg#habitat-book/out-of-scope-v1 is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details (doc (|

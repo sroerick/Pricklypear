@@ -19,6 +19,15 @@
  (deps ../scripts/opam-pins.txt ../README.md ../libs/todo/lib.pp
    ../libs/chat/lib.pp))
 
+; habitat-book/out-of-scope-v1: the five v1 exclusions are pinned to the
+; mechanisms that hold them (borg stanza text, the /book privacy floor in
+; image/lib/http_core.ml), so a boundary cannot drop out of the spec or the
+; gate unnoticed.
+(test
+ (name pp_book_out_of_scope)
+ (modules pp_book_out_of_scope)
+ (deps ../borge/habitat-book.borg ../image/lib/http_core.ml))
+
 ; MR4: the monorepo merge must be described in-tree, and its records (deploy
 ; manifest, cutover log, factory repo config) must name the path-filtered
 ; deploy law and the one-repo resolution.  Depending on the root promote
