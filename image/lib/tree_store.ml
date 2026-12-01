@@ -1086,7 +1086,12 @@ let allowed_hier_kinds = [ "folder"; "note"; "heading" ]
 let is_hier_kind (k : string) : bool =
   List.mem k allowed_hier_kinds
 
-(** Validate a full dotted path: every label must be ltree-safe. *)
+(** Validate a full dotted path: every label must be ltree-safe. This MUST
+    agree with [enc_label] above (which is the ONLY thing that writes code
+    labels): enc_label emits the base64url alphabet with '+'->'_' and
+    '/'->'-' plus a trailing pad digit, so '-' is a legal label byte
+    alongside [A-Za-z0-9_]. Rejecting '-' here made every store op guarded
+    by valid_path blind to paths that really exist in the tree. *)
 let valid_path (path : string) : bool =
   path <> ""
   &&
@@ -1096,7 +1101,7 @@ let valid_path (path : string) : bool =
       && String.for_all
            (fun c ->
              (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-             || (c >= '0' && c <= '9') || c = '_')
+             || (c >= '0' && c <= '9') || c = '_' || c = '-')
            lab)
     (String.split_on_char '.' path)
 

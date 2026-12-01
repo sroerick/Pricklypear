@@ -106,7 +106,15 @@ let test_path_label () =
   check string "empty" "x" (T.path_label "");
   check string "trim edge us" "ab" (T.path_label "-ab-");
   check bool "ltree safe" true (T.valid_path "data.note.u.admin.garden.wiki");
-  check bool "hyphen invalid path" false (T.valid_path "data.note.my-note");
+  (* enc_label emits base64url with '/'->'-', so '-' is ltree-safe and a
+     store path carrying it must parse (spec.pp.borge.trees#model). *)
+  check bool "hyphen valid path" true (T.valid_path "data.note.my-note");
+  check bool "space invalid path" false (T.valid_path "data.note.my note");
+  check bool "empty label invalid path" false (T.valid_path "data..note");
+  check bool "promote main path parses" true
+    (T.valid_path "b.main.fn.tree-algebra-1");
+  check bool "encoded label round-trips to a valid path" true
+    (T.valid_path ("b.abc123.fn." ^ T.enc_label "lib/tree_store.ml"));
   check string "garden root" "data.note.u.admin" (T.garden_root ~user:"admin");
   check bool "hier kinds" true
     (T.is_hier_kind "folder" && T.is_hier_kind "note" && T.is_hier_kind "heading");
