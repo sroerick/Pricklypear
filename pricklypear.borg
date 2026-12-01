@@ -805,24 +805,39 @@
    (test "Spec section pp/pricklypear.borg#workstreams is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/workstreams.borg)
  )
-   (section run-primitive
-    (doc "Book chapter — the run primitive: durable, chunked, resumable
-          execution rows (data.s.run.*) for the orchestrator; one run = one
-          attempt to advance one card one gate by a supervised sidecar
-          runner OUTSIDE the PP runtime process; the supervisor owns
-          claims, budgets, transitions, and evidence; PP rows are the
-          queue; the LLM loop never runs inside the PP runtime process.
-          Orchestration phase 1 (2026-10-16); supersedes workstreams.borg's
-          09-26 no-run-datum stance for sidecar runs in this same commit.
-          Full text inlined from borge/run-primitive.borg.")
-    (status in-progress)
-    (execution
-     (scope m1)
-     (kind code))
-    (verify
-     (test "Spec section pp/pricklypear.borg#run-primitive is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-    (inline borge/run-primitive.borg)
-   )
+ (section run-primitive
+  (doc "Book chapter — the run primitive: durable, chunked, resumable
+        execution rows (data.s.run.*) for the orchestrator; one run = one
+        attempt to advance one card one gate by a supervised sidecar
+        runner OUTSIDE the PP runtime process; the supervisor owns
+        claims, budgets, transitions, and evidence; PP rows are the
+        queue; the LLM loop never runs inside the PP runtime process.
+        Orchestration phase 1 (2026-10-16); supersedes workstreams.borg's
+        09-26 no-run-datum stance for sidecar runs in this same commit.
+        Full text inlined from borge/run-primitive.borg.")
+  (status implemented)
+  (* agent note (|2026-12 status reconcile: this section lagged the ship. The
+     chapter text (borge/run-primitive.borg) already records (status
+     implemented) for run-row/lifecycle/resume-semantics/supervisor-tick/
+     budget-accounting/evidence, and the code is live at base: run rows and
+     the queued->claimed guarded set in libs/workstreams/lib.pp
+     (workstreams/run-new, run-claim, run-heartbeat, run-finish,
+     run-usage-set, run-result, run-save, run-all, run-reap), the phase-2
+     supervisor contract in glochid/pp/supervisor.ml (run_new_expr,
+     run_claim_expr, ttl_s, steps_initial, failure_action,
+     evidence_kind derivation), and the glochid run-primitive-claims /
+     run-primitive-supervisor / evidence-kind-derived alcotest cases. The
+     identity and policy-register subsections remain (status planned) inside
+     the chapter — they are tracked there, not by this section's status. The
+     section was also re-indented to the file's two-space sibling style so
+     the inline reader sees it at the same level as workstreams/jobs.|) *)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#run-primitive is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
+  (inline borge/run-primitive.borg)
+ )
  (section security
   (doc "Book chapter — security doctrine across three horizons:
         LOW (the concrete capability/auth/data boundaries and the
