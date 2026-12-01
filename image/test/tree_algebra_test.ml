@@ -978,9 +978,55 @@ let t_large_tree =
              p95_children p95_find p95_count);
       ok_children && ok_count && iter_ok && copy_ok)
 
+(* ---- model: the label alphabet the store actually writes ---- *)
+
+let t_hyphen_labels =
+  unit_test
+    "model: the codec's '-' label (enc '/' -> '-') parses, not bad-path"
+    (fun () ->
+      let lab = TS.enc_label "ab?" in
+      String.contains lab '-'
+      && (match A.resolve_path ("data.u.alice.todo." ^ lab) with
+          | Ok r -> A.zone_key r.A.zone = "u/alice" && r.A.id = Some lab
+          | Error _ -> false)
+      && (match A.resolve_path ("b.b1.fn." ^ lab) with
+          | Ok r -> A.zone_key r.A.zone = "b/b1" && r.A.id = Some lab
+          | Error _ -> false))
+
+let gen_name_char =
+  G.oneof
+    (List.map (fun c -> G.return c)
+       [ 'a'; 'b'; 'Z'; '9'; '_'; '-'; '.'; '/'; '?'; '>'; '~'; '{' ])
+
+let gen_name =
+  G.map
+    (fun cs -> String.concat "" (List.map (String.make 1) cs))
+    (G.list_size (G.int_range 1 12) gen_name_char)
+
+let t_encoded_names_parse =
+  QCheck.Test.make ~count:200
+    ~name:"model: every encoded name the store writes parses under the grammar"
+    (QCheck.make gen_name) (fun name ->
+      let uuid = "11111111-2222-3333-4444-555555555555" in
+      let parses p =
+        match A.resolve_path p with Ok _ -> true | Error _ -> false
+      in
+      parses (TS.datum_path ~user:"alice" ~type_name:name ~id:uuid ())
+      && parses
+           (TS.datum_path ~user:"alice" ~lens:(Some name) ~type_name:name
+              ~id:uuid ())
+      && parses
+           (TS.datum_path ~space:(Some name) ~type_name:name ~id:uuid ())
+      && parses (TS.fn_path ~branch_id:"b1" ~name)
+      && parses (TS.type_path ~branch_id:"b1" ~name)
+      && parses (TS.route_path ~branch_id:"b1" ~route:name)
+      && parses (TS.pkg_path ~branch_id:"b1" ~name))
+
 let () =
   QCheck_base_runner.run_tests_main
     [ t_resolve_grammar;
+      t_hyphen_labels;
+      t_encoded_names_parse;
       t_no_two_zones;
       t_code_grammar;
       t_no_two_zones_code;

@@ -80,6 +80,11 @@ type resolved = {
 
 let labels (p : string) : string list = String.split_on_char '.' p
 
+(* ltree labels admit A-Za-z0-9_ and '-'; tree_enc_label (009_tree.sql,
+   mirrored by Tree_store.enc_label) maps '+' -> '_' and '/' -> '-', so the
+   classifier MUST accept '-'. Without it a name whose base64 hits '/'
+   (e.g. enc "ab?" = "YWI-0") parses as bad-path even though the store
+   writes it, and "every path in the store parses" is false. *)
 let is_label (s : string) : bool =
   s <> ""
   && String.for_all
@@ -87,7 +92,8 @@ let is_label (s : string) : bool =
          (c >= 'a' && c <= 'z')
          || (c >= 'A' && c <= 'Z')
          || (c >= '0' && c <= '9')
-         || c = '_')
+         || c = '_'
+         || c = '-')
        s
 
 (* data.u / data.l owners are stored label-ENCODED (tree_store datum_path);

@@ -46,7 +46,19 @@
       stay open — branch diffs resolve another branch's code server-side.
       image/lib/tree_algebra.ml; image/test/tree_algebra_test.ml covers the
       grammar, the write matrix and promote-only main (26 QCheck cases).|) *)
-  (status planned)
+  (* agent note (|2026-12-01 impl-pp-trees-model: FLIPPED to implemented. The
+      last open bit of "every path in the store parses" was the label
+      ALPHABET, not the zone set: enc_label maps '+' -> '_' and '/' -> '-'
+      (migrations/009_tree.sql [tree_enc_label]), but is_label rejected '-',
+      so every encoded name containing a '/' or '+' (routes like
+      route./issues, names with '?') resolved as bad-path. is_label now
+      admits the full ltree alphabet [A-Za-z0-9_-] and
+      image/test/tree_algebra_test.ml adds t_hyphen_labels and
+      t_encoded_names_parse (200 QCheck cases over the codec alphabet,
+      through datum_path/lens/space/fn/type/route/pkg). The zone-set
+      decision is the one the model doc records: the three data zones plus
+      b.<branch> code. |) *)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
