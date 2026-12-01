@@ -1758,6 +1758,69 @@ let value_to_list_policy_tests = [
     | exception e -> Alcotest.failf "wrong exn %s" (Printexc.to_string e));
 ]
 
+(* multi-user/permissions (author-runs-as-author): a call executes with
+   the CALLEE BINDING's author, not the caller's session identity, and the
+   installed author unwinds with the call (success AND error path). *)
+let author_env () =
+  let prims = Eval.make_prim_table () in
+  Eval.register_prim prims "who"
+    (fun (_ : Ast.value list) ->
+      Ast.VStr
+        (match Eval.current_author_name () with Some a -> a | None -> "none"));
+  let env = Env.create () in
+  Env.define env "who" (Ast.VPrim "who");
+  (prims, env)
+
+(* Extract the identity the (who) prim reported, without pp quoting. *)
+let who_value (v : Ast.value) : string =
+  match v with Ast.VStr s -> s | other -> Reader.pp_value other
+
+let author_tests = [
+  ("author: named call runs as its author", `Quick, fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Env.set_author env "alice-fn" "alice";
+    Alcotest.(check string) "alice sees alice" "alice"
+      (who_value (Eval.eval_string ~prims env "(alice-fn)")));
+  ("author: let-alias call still runs as the author", `Quick, fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Env.set_author env "alice-fn" "alice";
+    Alcotest.(check string) "let alias keeps author" "alice"
+      (who_value (Eval.eval_string ~prims env "(let ((f alice-fn)) (f))")));
+  ("author: define alias carries the author", `Quick, fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Env.set_author env "alice-fn" "alice";
+    ignore (Eval.eval_string ~prims env "(define alias-fn alice-fn)");
+    Alcotest.(check string) "define alias keeps author" "alice"
+      (who_value (Eval.eval_string ~prims env "(alias-fn)")));
+  ("author: computed callee runs as the author", `Quick, fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Env.set_author env "alice-fn" "alice";
+    Alcotest.(check string) "computed callee keeps author" "alice"
+      (who_value
+         (Eval.eval_string ~prims env "((if 1 alice-fn alice-fn))")));
+  ("author: higher-order apply runs as the author", `Quick, fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda (x) (who)))");
+    Env.set_author env "alice-fn" "alice";
+    Alcotest.(check string) "apply keeps author" "alice"
+      (who_value
+         (Eval.eval_string ~prims env "(apply alice-fn (quote (1)))")));
+  ("author: error path unwinds to the caller", `Quick, fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define boom (lambda () (nope)))");
+    Env.set_author env "boom" "alice";
+    let budget = Eval.make_budget () in
+    (match Eval.eval ~budget ~prims env (Reader.read_one "(boom)") with
+     | _ -> Alcotest.fail "expected Unbound_var from boom"
+     | exception Ast.Interp_error _ -> ());
+    Alcotest.(check (option string)) "author unwound" None
+      budget.current_author);
+]
+
 let () =
   Alcotest.run "pricklypear-lisp" [
     "reader", reader_tests @ reader_list_tests @ reader_completeness_tests
@@ -1776,4 +1839,5 @@ let () =
     "gate", gate_tests;
     "shadow", shadow_tests;
     "value-to-list-policy", value_to_list_policy_tests;
+    "author-perms", author_tests;
   ]
