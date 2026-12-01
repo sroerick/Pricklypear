@@ -115,5 +115,29 @@ for seed in sync replication; do
   ok "client-packages seed $seed"
 done
 
+# borge/work-triage.borg#work-triage: the triage convention is a pinned
+# chapter, and the pass consumes live surfaces that must stay addressable.
+# The phase-1 planner defines live per-identity (gregor/personal), so the
+# durable pin here is the chapter's own sections + placement rule plus the
+# two shared sources the pass reads: the list pipeline columns and the
+# issue-as-card register. Losing any of them silently un-specs the chapter.
+triage_chapter="$PP_ROOT/borge/work-triage.borg"
+[ -f "$triage_chapter" ] || fail "missing $triage_chapter (pinned work-triage chapter)"
+for section in board triage-pass issue-board-bridge; do
+  grep -q "^ (section $section" "$triage_chapter" \
+    || fail "work-triage.borg has no (section $section)"
+done
+grep -q 'STREAM PLACEMENT RULE' "$triage_chapter" \
+  || fail "work-triage.borg lost the stream placement rule (workstreams stream-pipelines)"
+grep -q '(section work-triage' "$PP_ROOT/pricklypear.borg" \
+  || fail "pp/pricklypear.borg has no (section work-triage"
+grep -q '(inline borge/work-triage.borg)' "$PP_ROOT/pricklypear.borg" \
+  || fail "pp/pricklypear.borg#work-triage does not inline borge/work-triage.borg"
+grep -q 'todo/state/columns-for-list' "$PP_ROOT/libs/todo/lib.pp" \
+  || fail "libs/todo: no todo/state/columns-for-list (triage pipeline source)"
+grep -q '(define notes/issues/cards' "$PP_ROOT/libs/notes/lib.pp" \
+  || fail "libs/notes: no notes/issues/cards (issue-as-card register)"
+ok "work-triage chapter pins"
+
 ok "plugins root: $PLUGINS ($n package(s))"
 printf 'COUNTS run=%d passed=%d failed=0 skipped=0\n' "$passed" "$passed"
