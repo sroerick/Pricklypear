@@ -518,3 +518,12 @@
  (name http_origin_csrf_test)
  (modules http_origin_csrf_test)
  (libraries pricklypear-image alcotest))
+
+; spec.pp.borge.image#image/repl-experience pin (brg_1927): prompt
+; (user/branch + (form) continuation), multi-line turns gated on
+; Reader.is_complete, per-connection history, reader line/col on parse
+; errors, :quit escape. Pure: Lineedit takes feed/read_line as args.
+(test
+ (name lineedit_test)
+ (modules lineedit_test)
+ (libraries pricklypear-image pricklypear-lisp alcotest))
