@@ -623,7 +623,7 @@
  )
  (section workout
   (doc "Book chapter — workout journal (fluid program docs + queryable facts); full text inlined from borge/workout.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
