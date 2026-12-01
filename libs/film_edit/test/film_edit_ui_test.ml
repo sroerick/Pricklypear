@@ -138,6 +138,15 @@ let () =
     (has "(route \"/studio/export\" \"studio/export-page\"" src);
   check "the studio serves under /studio, not /edit"
     (has "editor already owns /edit" src);
+  (* The studio pages read rows; a guest must never reach them. *)
+  check "/studio is a private route"
+    (has "(route \"/studio\" \"studio/page\" \"private\")" src);
+  check "/studio/project is a private route"
+    (has "(route \"/studio/project\" \"studio/project-page\" \"private\")" src);
+  check "/studio/shot is a private route"
+    (has "(route \"/studio/shot\" \"studio/shot-page\" \"private\")" src);
+  check "/studio/export is a private route"
+    (has "(route \"/studio/export\" \"studio/export-page\" \"private\")" src);
 
   (* ---- U2: the project page carries every panel ---- *)
   check "index lists project rows" (has "(studio/projects)" index);
