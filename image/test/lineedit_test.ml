@@ -95,8 +95,8 @@ let test_multiline_define_is_one_turn () =
 (* A string holding an unbalanced paren must not end the turn. *)
 let test_string_with_paren_is_not_complete () =
   let le = L.create ~username:"alice" ~branch:"alice/main" in
-  let _, turn = run ~le [ "(print \"(\""; ")\"" ] in
-  check_turn "string paren ignored" (Some "(print \"(\"\n)\"") turn
+  let _, turn = run ~le [ "(print \"(\""; ")" ] in
+  check_turn "string paren ignored" (Some "(print \"(\"\n)") turn
 
 (* An escaped quote does not close the string (Reader escape rule). *)
 let test_escaped_quote_continues () =
@@ -176,7 +176,7 @@ let test_reader_completeness_anchor () =
   check_bool "closed list complete" true
     (Reader.is_complete "(define f (lambda (x) x))");
   check_bool "unclosed string incomplete" false
-    (Reader.is_complete "(print \"a\")")
+    (Reader.is_complete "(print \"a)")
 
 let () =
   Alcotest.run "lineedit"
