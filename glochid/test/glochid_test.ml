@@ -3122,6 +3122,7 @@ let () =
             test_rp_evidence_derived;
           Alcotest.test_case "identity-row-attribution" `Quick
             test_rp_identity;
-          Alcotest.test_case "policy-register-defaults" `Quick test_rp_policy
+          Alcotest.test_case "policy-register-defaults" `Quick test_rp_policy;
+          Alcotest.test_case "spec-book-note" `Quick test_rp_spec_book
         ] );
     ]
