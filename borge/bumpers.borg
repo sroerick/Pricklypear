@@ -118,7 +118,21 @@
 
  (section chapter-boundaries
   (doc "Explicit non-homes, so drift has a file to point at: the notices WIRE FIELD is owned by prim-seam's shared-codec section (this chapter defines the concept: field name, dict shape, additive-only rule — prim-seam cites, not re-specs). Eval semantics are in lisp-interpreter and this chapter must not change them — a make here that edits define's return contract is a chapter-boundary bug. Route legality stays in image.borg; this chapter owns only what the advisory NOTICE says. The ui catalog / defpage construction-side scaffolding stays where the habitat note says (ai-authoring / product-experience) — this chapter consumes their existence, never owns it. Tree-time (borge/tree-time.borg) is the record layer beneath staleness notices: bumpers reads gens, it never owns the version model.")
-  (status planned)
+  ; status implemented 2026-12-01 (brg_201c8c): the boundary is held, not merely
+  ; declared — the non-homes below are now pinned text, so a later bumpers make has a
+  ; file to point at. Reconcile: prim-seam's shared-codec section owns the notices WIRE
+  ; FIELD (this chapter defines the concept — field name, dict shape, additive-only
+  ; rule — and cites it, never re-specs it); lisp-interpreter owns eval semantics and
+  ; define's return contract is untouched (notices ride the eval envelope out of band,
+  ; nothing here claims lisp/lib/eval.ml); route legality stays image.borg's
+  ; route_gate (this chapter owns only what the advisory NOTICE says); the ui catalog /
+  ; defpage construction side stays with ai-authoring / product-experience (consumed,
+  ; never owned); and tree-time stays the record layer beneath staleness notices —
+  ; bumpers reads gens, it never owns the version model. Regressions land in
+  ; pp/tests/pp_bumpers_pins.ml (non-home sentences + the define-contract freeze in
+  ; lisp-interpreter's core-freeze surface), so the declared drift check has an
+  ; in-tree gate instead of only a reviewer's memory.
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
