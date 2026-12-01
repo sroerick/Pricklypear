@@ -17,6 +17,17 @@ let contains hay needle =
   in
   nn = 0 || go 0
 
+(* The 0-based offset of NEEDLE in HAY, or -1 when it is absent (-1 is a
+   fine sentinel: every caller compares it against a real offset). *)
+let index_of hay needle =
+  let nh = String.length hay and nn = String.length needle in
+  let rec go i =
+    if i + nn > nh then -1
+    else if String.sub hay i nn = needle then i
+    else go (i + 1)
+  in
+  if nn = 0 then 0 else go 0
+
 let asset ?(kind = "character") ?(project = "short-01") slug appearance hash =
   {
     asset_project = project;
@@ -484,7 +495,31 @@ let test_sound () =
   let script_txt = read_file script in
   Alcotest.(check bool) "the script is an ffmpeg bounce of the cut" true
     (contains script_txt "ffmpeg"
-    && contains script_txt "dailies-short-01-cut-a.mp4")
+    && contains script_txt "dailies-short-01-cut-a.mp4");
+  Alcotest.(check bool) "the script carries the chosen read as an input" true
+    (contains script_txt "-i \"$MEDIA/takes/mara-at-window-1.wav\"");
+  Alcotest.(check bool) "the script carries each cue asset as an input" true
+    (contains script_txt "-i \"$MEDIA/theme-A\""
+    && contains script_txt "-i \"$MEDIA/door-slam\"");
+  Alcotest.(check bool) "the script applies the cue's gain_db" true
+    (contains script_txt "volume=-3dB");
+  Alcotest.(check bool) "the graph mixes picture + one read + two cues" true
+    (contains script_txt "amix=inputs=4:normalize=0");
+  Alcotest.(check bool) "the dailies preset's limiter is in the graph" true
+    (contains script_txt "alimiter=limit=0.95");
+  Alcotest.(check bool)
+    "a hit at frame 48 is delayed to 2 s and trimmed to its dur" true
+    (contains script_txt
+       "adelay=2000|2000,atrim=start=2000ms:end=2250ms,volume=-3dB");
+  Alcotest.(check bool) "a looped bed is bounded by its dur" true
+    (contains script_txt
+       "adelay=0|0,atrim=start=0ms:end=10000ms,volume=-20dB");
+  let ffmpeg_at = index_of script_txt "ffmpeg -y -i" in
+  let first_in = index_of script_txt "  -i \"" in
+  Alcotest.(check bool)
+    "every -i line follows the ffmpeg command word (no line runs as a command)"
+    true
+    (ffmpeg_at >= 0 && first_in > ffmpeg_at)
 
 (* 9. edl-and-export: identical rows hash identically, the MLT XML and the
    Blender VSE script land on disk, and re-importing GUI edits rebuilds the
