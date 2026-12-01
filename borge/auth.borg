@@ -74,7 +74,7 @@
   (subsection verification
    (doc "verify(cred) / lookup / mint / verify_token — the four pure functions")
    (implements image/lib/auth_store.ml image/lib/auth_password.ml common/lib/auth_types.ml)
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind test))
