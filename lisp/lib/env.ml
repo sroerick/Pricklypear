@@ -196,11 +196,24 @@ let bound_raw (e : env) (name : string) : bool =
 let set_author (e : env) (name : string) (author : string) : unit =
   Hashtbl.replace e.authors name author
 
-(** Author of [name] in [e] or any ancestor, if recorded. *)
+(** Drop any recorded author for [name] in [e] (local table only). *)
+let clear_author (e : env) (name : string) : unit =
+  Hashtbl.remove e.authors name
+
+(** Author of [name] in [e], if recorded. A NEARER BINDING SHADOWS the
+    author: the walk stops at the first env whose [bindings] holds
+    [name], so a local shadow of a privileged name — [(let ((alice-fn
+    (lambda () ...))) (alice-fn))] — runs as the CALLER instead of
+    inheriting the loaded binding's author (that was a privilege
+    escalation, not author-runs-as-author). Authors recorded on a level
+    with no matching binding (a name removed by a package disable) are
+    inert. *)
 let rec author_of (e : env) (name : string) : string option =
   match Hashtbl.find_opt e.authors name with
   | Some a -> Some a
-  | None -> (match e.parent with Some p -> author_of p name | None -> None)
+  | None ->
+      if Hashtbl.mem e.bindings name then None
+      else (match e.parent with Some p -> author_of p name | None -> None)
 
 (** Bind [name] to [v] in [e], replacing any existing binding locally
     (does not touch parents). Mirrors the image-layer [(define ...)]

@@ -1809,6 +1809,27 @@ let author_tests = [
     Alcotest.(check string) "apply keeps author" "alice"
       (who_value
          (Eval.eval_string ~prims env "(apply alice-fn (quote (1)))")));
+  ("author: local shadow of a privileged name runs as the caller", `Quick,
+   fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Env.set_author env "alice-fn" "alice";
+    (* bob rebinds the NAME locally with his own lambda: the shadow must not
+       inherit the loaded binding's author (privilege escalation). *)
+    Alcotest.(check string) "shadow runs as caller" "none"
+      (who_value
+         (Eval.eval_string ~prims env
+            "(let ((alice-fn (lambda () (who)))) (alice-fn))")));
+  ("author: redefining a name without aliasing clears the author", `Quick,
+   fun () ->
+    let prims, env = author_env () in
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Env.set_author env "alice-fn" "alice";
+    (* a fresh body that is not an alias must not keep the stale author row
+       recorded for the name (fail closed to the session identity). *)
+    ignore (Eval.eval_string ~prims env "(define alice-fn (lambda () (who)))");
+    Alcotest.(check string) "redefine does not keep author" "none"
+      (who_value (Eval.eval_string ~prims env "(alice-fn)")));
   ("author: error path unwinds to the caller", `Quick, fun () ->
     let prims, env = author_env () in
     ignore (Eval.eval_string ~prims env "(define boom (lambda () (nope)))");

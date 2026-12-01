@@ -1253,15 +1253,25 @@ and with_author ~(budget : budget) (author : string option) (f : unit -> 'a)
     merely NAMES another binding, carry that binding's author over — alias
     propagation, so [(let ((f alice-fn)) (f))] and
     [(define g alice-fn)] still execute as alice instead of as the
-    caller. *)
+    caller.
+
+    Otherwise the name's author is (re)set to the author IN SCOPE at
+    define time, or cleared when there is none: [Env.set_author] rows from
+    the image loader must never survive a shadowing/redefining body, or a
+    alice-named binding authored by bob would execute with alice's data
+    perms (multi-user/permissions, fail-closed: no author ⇒ the session
+    identity). *)
 and define_value (env : env) (name : string) (src : expr) (v : value) : unit =
   Env.define env name v;
   match src with
   | Var other -> (
       match Env.author_of env other with
       | Some a -> Env.set_author env name a
-      | None -> ())
-  | _ -> ()
+      | None -> Env.clear_author env name)
+  | _ -> (
+      match current_author_name () with
+      | Some a -> Env.set_author env name a
+      | None -> Env.clear_author env name)
 
 (** Eval one toplevel form read from [s] directly, without any rim —
     the caller owns the [Prim_call] effect. Records the fresh budget in
