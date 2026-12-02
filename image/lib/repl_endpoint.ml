@@ -23,33 +23,51 @@ let pp_error (e : Pricklypear_lisp.Ast.interp_error) : string =
       Printf.sprintf "parse error: %s (line %d, col %d)" msg l c
   | User_error (m, _) -> Printf.sprintf "user error: %s" m
 
-let prompt (s : Session.t) : string =
-  Printf.sprintf "%s> " (Session.branch_name s)
-
 let write_str oc (s : string) : unit =
   Eio.Flow.copy_string s oc
 
 (* One client at a time, as before (a shared Session is not fiber-safe
-   for REPL turns). Returns false on EOF / :quit. *)
-let repl_turn ~(session : Session.t) ~(br : Eio.Buf_read.t)
-    ~oc : bool =
-  write_str oc (prompt session);
-  match Eio.Buf_read.line br with
-  | exception End_of_file -> false
-  | exception Sys.Break -> false
-  | line -> (
-      match line with
-      | "" -> true
-      | ":quit" | ":q" -> false
-      | input -> (
-          (try
-             let result = Session.eval_one session input in
-             write_str oc (Pricklypear_lisp.Reader.pp_value result ^ "\n")
-           with
-           | Pricklypear_lisp.Ast.Interp_error e ->
-               write_str oc ("error: " ^ pp_error e ^ "\n")
-           | exn -> write_str oc ("error: " ^ Printexc.to_string exn ^ "\n"));
-          true))
+   for REPL turns). Returns false on EOF / :quit.
+
+   spec.pp.borge.image#image/repl-experience: the line shaping lives in
+   lineedit.ml — prompt ([user/branch>]), line editing (cursor movement,
+   history up/down, Ctrl-A/E, backspace, delete), multi-line accumulation
+   until Reader.is_complete, per-connection history, and error printing.
+   This function only wires the socket to it and evaluates the completed
+   turn.
+
+   The socket feeds the editor ONE BYTE at a time: key-at-a-time is what
+   lets lineedit.ml see [ESC [ A] as an up arrow instead of a whole line
+   that already contains the escape bytes. *)
+let repl_char (br : Eio.Buf_read.t) : char option =
+  match Eio.Buf_read.take 1 br with
+  | s when String.length s = 1 -> Some s.[0]
+  | _ -> Some '\n'
+  | exception End_of_file -> None
+  | exception Sys.Break -> None
+
+let repl_turn ~(session : Session.t) ~(le : Lineedit.t)
+    ~(br : Eio.Buf_read.t) ~oc : bool =
+  match
+    Lineedit.read_turn le ~feed:(fun s -> write_str oc s)
+      ~read_char:(fun () -> repl_char br)
+  with
+  | None -> false
+  | Some "" -> true
+  | Some input -> (
+      (try
+         let result = Session.eval_one session input in
+         write_str oc (Pricklypear_lisp.Reader.pp_value result ^ "\n")
+       with
+       | Pricklypear_lisp.Ast.Interp_error e ->
+           write_str oc ("error: " ^ Lineedit.pp_error e ^ "\n")
+       | Pricklypear_lisp.Reader.Reader_error e ->
+           write_str oc (Lineedit.pp_reader_error e ^ "\n")
+       | exn -> write_str oc ("error: " ^ Printexc.to_string exn ^ "\n"));
+      (* (checkout other/branch) inside a turn moves the session; the next
+         prompt follows it (working-directory model). *)
+      Lineedit.set_branch le (Session.branch_name session);
+      true)
 
 let serve ~(session : Session.t) ?(port = default_port) () : unit =
   (* promote-window task 7 (2026-09-04): report bind cost (the retry loop
@@ -95,8 +113,12 @@ let serve ~(session : Session.t) ?(port = default_port) () : unit =
       | flow, _peer ->
           Eio.Flow.copy_string "Pricklypear REPL. Type :quit to exit.\n" flow;
           let br = Eio.Buf_read.of_flow ~max_size:65536 flow in
+          let le =
+            Lineedit.create ~username:(Session.username session)
+              ~branch:(Session.branch_name session)
+          in
           let rec turn_loop () =
-            if repl_turn ~session ~br ~oc:flow then turn_loop ()
+            if repl_turn ~session ~le ~br ~oc:flow then turn_loop ()
           in
           (try turn_loop () with
            | Unix.Unix_error (Unix.EBADF, _, _) ->
