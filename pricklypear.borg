@@ -754,7 +754,7 @@
  )
  (section jobs
   (doc "Book chapter — durable background jobs, step checkpoints, and cron: jobs as typed data nodes, a host-owned runner fiber, DBOS-style step checkpoints via with-transaction, guests see rows not fibers. Full text inlined from borge/jobs.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
