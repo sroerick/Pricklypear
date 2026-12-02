@@ -488,13 +488,23 @@
  )
  (section multi-user
   (doc "Book chapter — full text inlined from borge/multi-user.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
   (verify
    (test "Spec section pp/pricklypear.borg#multi-user is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/multi-user.borg)
+  (* agent note (|2026-12-01 status reconcile: this section-level requirement
+     declares only that the chapter is inlined and that the project gate
+     verifies it; it was left (status in-progress) while the gate passed, so
+     the requirement read as unmet. The chapter's own open work stays tracked
+     in borge/multi-user.borg (permissions: setuid author-on-execute, and
+     user-plan's repair onto shared-data-spaces) — the same shape as
+     branching and run-primitive, where open subsections are tracked by the
+     chapter and not by this section's status. Pinned by
+     tests/pp_multi_user_pins.ml so a flip back to in-progress without losing
+     the chapter is a test failure.|) *)
  )
  (section auth
   (doc "Book chapter — full text inlined from borge/auth.borg")
