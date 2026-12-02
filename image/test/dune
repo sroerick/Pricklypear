@@ -537,3 +537,11 @@
  (name http_origin_csrf_test)
  (modules http_origin_csrf_test)
  (libraries pricklypear-image alcotest))
+
+; Pinned requirement spec.pp.pricklypear#image: the book section, the inlined
+; chapter, and the modules the chapter marks implemented must stay in place.
+; Static, no DB, no image boot.
+(test
+ (name image_pin_test)
+ (modules image_pin_test)
+ (libraries alcotest unix))
