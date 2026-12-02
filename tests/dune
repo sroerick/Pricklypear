@@ -81,6 +81,17 @@
  (modules pp_bumpers_pins)
  (deps ../borge/bumpers.borg ../borge/lisp-interpreter.borg))
 
+; borge/agent-native.borg#wake-loop: the wake loop is a Nopales package
+; (libs/agent/lib.pp), so an OCaml test holds the SHAPE the section's two
+; declared tests rest on: every quiet branch precedes the provider call
+; (agent-say), the reply carries the deterministic wake-id and only that
+; path advances the cursor, the writer stays Tier 0 (no turn:/to:), and the
+; addressing gate reads the room's declared protocol plus row fields.
+(test
+ (name pp_agent_native_pins)
+ (modules pp_agent_native_pins)
+ (deps ../libs/agent/lib.pp ../borge/agent-native.borg ../pricklypear.borg))
+
 ; MR4: the monorepo merge must be described in-tree, and its records (deploy
 ; manifest, cutover log, factory repo config) must name the path-filtered
 ; deploy law and the one-repo resolution.  Depending on the root promote
