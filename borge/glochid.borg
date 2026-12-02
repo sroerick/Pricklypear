@@ -583,7 +583,7 @@
 
   (subsection generated-surface-artifacts
    (doc "The dune-generated agent surface modules (Assets, Libs_source) — build slices produced into _build by dune rules, not authored source. Recorded so borge's module cross-reference is covered.")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
