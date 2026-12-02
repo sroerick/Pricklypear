@@ -754,7 +754,7 @@
  )
  (section film-analysis
   (doc "Book chapter — film analysis as habitat data: shot/scene structure with frame-exact timecodes, chiastic (ring) derivation + linting, cuts as branches. Full text inlined from borge/film-analysis.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
