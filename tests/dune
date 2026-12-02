@@ -130,3 +130,16 @@
  (name pp_multi_user_pins)
  (modules pp_multi_user_pins)
  (deps ../pricklypear.borg ../borge/multi-user.borg))
+
+; pp/pricklypear.borg#agent is a section-level requirement: it only declares
+; that the glochid chapter is inlined and that the project gate verifies it.
+; The pins hold the link (the section still inlines the chapter), the shipping
+; positioning the chapter states (standalone by default, Pricklypear as an
+; explicit optional adapter, no sync engine and no server-side store in the
+; base), the subsection set the gate builds, and the open work it still
+; delegates to the chapter (nopales-embed, agent-loop, plugin-model), so the
+; section cannot go green by losing its chapter or its worklist.
+(test
+ (name pp_agent_pins)
+ (modules pp_agent_pins)
+ (deps ../pricklypear.borg ../borge/glochid.borg))
