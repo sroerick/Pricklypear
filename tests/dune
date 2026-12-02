@@ -106,3 +106,15 @@
    ../scripts/monorepo-repos.yml ../scripts/monorepo-merge.sh
    ../scripts/verify_monorepo_merge.sh ../scripts/check_monorepo_trees.sh
    ../libs/filmstrip/lib.pp ../libs/filmstrip/dune))
+
+; pp/pricklypear.borg#multi-user is a section-level requirement: it only
+; declares that the multi-user chapter is inlined and that the project gate
+; verifies it.  The pins hold the link (the section still inlines the
+; chapter), the isolation law and the subsection set the chapter ships, and
+; the open work it still carries (permissions, user-plan), so the section
+; cannot go green by losing its chapter or by claiming work its chapter no
+; longer tracks.
+(test
+ (name pp_multi_user_pins)
+ (modules pp_multi_user_pins)
+ (deps ../pricklypear.borg ../borge/multi-user.borg))
