@@ -417,7 +417,7 @@
  )
  (section lisp-interpreter
   (doc "Book chapter — full text inlined from borge/lisp-interpreter.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

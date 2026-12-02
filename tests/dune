@@ -61,6 +61,19 @@
  (deps ../scripts/opam-pins.txt ../README.md ../libs/todo/lib.pp
    ../libs/chat/lib.pp ../borge/security.borg))
 
+; pp/pricklypear.borg#lisp-interpreter is a section-level requirement: it only
+; declares that the lisp-interpreter chapter is inlined and that the project
+; gate verifies it.  The pins hold the link (the section still inlines the
+; chapter), the laws the shipped pure layer rests on (one concern per module,
+; objects decode to alists, the boundary rule and its consumer half), the
+; subsection set the gate builds, and the open work the chapter still carries
+; (package-vendor), so the section cannot go green by losing its chapter or
+; its worklist.
+(test
+ (name pp_lisp_interpreter_pins)
+ (modules pp_lisp_interpreter_pins)
+ (deps ../pricklypear.borg ../borge/lisp-interpreter.borg))
+
 ; pp/pricklypear.borg#branching is a section-level requirement: it only
 ; declares that the branch chapter is inlined and that the project gate
 ; verifies it.  The pins hold the link (the section still inlines the
