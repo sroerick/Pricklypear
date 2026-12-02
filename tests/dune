@@ -33,6 +33,18 @@
  (modules pp_uke_mechanism)
  (deps ../libs/uke/lib.pp ../borge/ukulele.borg))
 
+; The music chapter is a pure Nopales package (libs/music/lib.pp) plus the
+; suno generator beside it, so the regression surface is the package file,
+; the chapter's own subsections, and the book/project wiring that makes the
+; section verifiable: the four flows (upload/play/playlist/delete), the
+; multipart breadcrumb, the Range/206 player contract, and the exactly-once
+; inline into the root book.
+(test
+ (name pp_music_pins)
+ (modules pp_music_pins)
+ (deps ../libs/music/lib.pp ../libs/suno/lib.pp ../borge/music.borg
+   ../pricklypear.borg))
+
 ; The migrations chapter (borge/migrations.borg) is SQL-as-spec, so its pins
 ; read the migration files themselves: one unique parseable version per file,
 ; the schema_migrations ledger + gated apply loop, the additive-only DEFAULT
