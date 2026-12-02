@@ -87,6 +87,14 @@
  (modules tier_limits_test)
  (libraries pricklypear-image alcotest))
 
+;; Spec pin for borge/security.borg#laws/mid-level/quorum-and-groupthink:
+;; a defensive quorum counts VERIFIED-DISTINCT identities (never node or vote
+;; count) and sizes its Byzantine threshold from k, not from the population.
+(test
+ (name quorum_test)
+ (modules quorum_test)
+ (libraries pricklypear-image alcotest))
+
 (test
  (name ai_store_test)
  (modules ai_store_test)

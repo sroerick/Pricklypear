@@ -300,12 +300,14 @@
 
   (subsection quorum-and-groupthink
    (doc "Defensive quorum counts VERIFIED-DISTINCT identities, never node count or vote count. Fifty instances of one agent on one model with one prompt are ONE opinion with fifty copies of the same blind spot; a single successful injection that owns one owns all of them simultaneously. Independence requires distinct keys, ideally distinct models/prompts/roles. Byzantine framing: assume k of n are compromised and size the threshold from that. Redundancy buys AVAILABILITY; only independence buys CORROBORATION — do not conflate them.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/quorum.ml image/test/quorum_test.ml)
    (verify
-    (test "Spec section pp/borge/security.borg#laws/mid-level/quorum-and-groupthink is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
+    (test "Spec section pp/borge/security.borg#laws/mid-level/quorum-and-groupthink is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")
+    (test "image/test/quorum_test.ml: fifty copies of one key are ONE opinion (available 50, corroborating 1); agreeing distinct keys must reach 2k+1 before corroborated; minimum_population is 3k+1; describe labels copies as copies")))
 
   (subsection distrust-by-default
    (doc "Everything crossing a trust boundary is data, never instruction: a peer's synced subtree, a defector's report, an LLM's tool output, a scraped page. Defector output specifically is content for humans and static analysis only — never fed as instructions into a defensive agent loop, because doing so installs the attacker's injection channel inside the defense. This is LAW 3 applied to our own reconnaissance.")
@@ -450,7 +452,12 @@
     - Operator console for the ledger (the ledger itself is BUILT —
       chapter agent note item 7; the console is owned by
       product-experience.borg §activity-ledger).
-    - Defensive quorum: independence and threshold policy undefined.
+    - Defensive quorum: POLICY LANDED (image/lib/quorum.ml, pinned by
+      image/test/quorum_test.ml — verified-distinct keys, 2k+1 threshold
+      from assumed-compromised k, copies never read as a quorum). What
+      remains open is WIRING the defender to it: no defensive loop yet
+      collects votes and calls [Quorum.tally], so today it is the stated
+      policy rather than a live sensor.
 
     HIGH / future
     - §signing (prerequisite for everything below it).
