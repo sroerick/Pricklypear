@@ -311,12 +311,14 @@
 
   (subsection distrust-by-default
    (doc "Everything crossing a trust boundary is data, never instruction: a peer's synced subtree, a defector's report, an LLM's tool output, a scraped page. Defector output specifically is content for humans and static analysis only — never fed as instructions into a defensive agent loop, because doing so installs the attacker's injection channel inside the defense. This is LAW 3 applied to our own reconnaissance.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
-    (kind code))
+    (kind code)
+    (implements pp/llm/lib/untrusted.ml pp/llm/lib/loop.ml pp/llm/test/loop_test.ml))
    (verify
-    (test "Spec section pp/borge/security.borg#laws/mid-level/distrust-by-default is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
+    (test "Spec section pp/borge/security.borg#laws/mid-level/distrust-by-default is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")
+    (test "pp/llm/test/loop_test.ml: every tool result is fenced as <untrusted origin=\"tool\"> in the message the provider receives, with no host hook registered (the law binds unconditionally, not on opt-in); the fence is idempotent; and Untrusted.admit (prompt assembly, called by Loop.run) quarantines any non-instruction role instead of letting it occupy an instruction slot")))
  )
 
  ;; ============================================================

@@ -175,7 +175,12 @@ let run ~(env : Eio_unix.Stdenv.base) ~sw ~(host : host)
         Error (Printf.sprintf "max turns exceeded (%d; raise with AGENT_MAX_TURNS)" max_turns)
     else
       match
-        complete ~env ~sw ~cfg ~messages:!history ~tools:(tool_defs host)
+        (* PROMPT ASSEMBLY passes through Untrusted.admit: only the
+           system/user/assistant slots carry instruction authority, and any
+           other role reaching assembly is admitted as fenced data
+           (borge/security.borg distrust-by-default). *)
+        complete ~env ~sw ~cfg ~messages:(Untrusted.admit !history)
+          ~tools:(tool_defs host)
           ~on_delta:(function
             | Provider.Reasoning s -> on_event (Reasoning_text s)
             | Provider.Text s -> on_event (Assistant_text s)

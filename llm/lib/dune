@@ -7,7 +7,7 @@
  (name pricklypear_llm)
  (public_name pricklypear-llm)
  (wrapped false)
- (modules envcfg harness mock provider loop tools default_host)
+ (modules envcfg harness mock provider untrusted loop tools default_host)
  (libraries
   pricklypear-common
   pricklypear-httpc
