@@ -387,14 +387,6 @@
   (inline borge/tree-time.borg)
  )
  (section branching
-  (doc "Book chapter — full text inlined from borge/branching.borg")
-  (status implemented)
-  (execution
-   (scope m1)
-   (kind code))
-  (verify
-   (test "Spec section pp/pricklypear.borg#branching is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-  (inline borge/branching.borg)
   (* agent note (|2026-12-01 status reconcile: this section-level requirement
      declares only that the chapter is inlined and that the project gate
      verifies it; it was left (status in-progress) while the gate passed, so
@@ -404,6 +396,14 @@
      above, where planned subsections are tracked by the chapter and not by
      this section's status. Pinned by tests/pp_branching_pins.ml so a flip
      back to in-progress without losing the chapter is a test failure.|) *)
+  (doc "Book chapter — full text inlined from borge/branching.borg")
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#branching is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
+  (inline borge/branching.borg)
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
@@ -427,14 +427,6 @@
  )
 
  (section agent
-  (doc "Book chapter — local Nopales-native coding agent (pi-inspired sibling, not the image); full text inlined from borge/glochid.borg")
-  (status implemented)
-  (execution
-   (scope m1)
-   (kind code))
-  (verify
-   (test "Spec section pp/pricklypear.borg#agent is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-  (inline borge/glochid.borg)
   (* agent note (|2026-12-01 status reconcile: this section-level requirement
      declares only that the chapter is inlined and that the project gate
      verifies it; it was left (status in-progress) while the gate passed, so
@@ -445,6 +437,14 @@
      chapter and not by this section's status. Pinned by
      tests/pp_agent_pins.ml so a flip back to in-progress, or a flip that drops
      the chapter's open worklist, is a test failure.|) *)
+  (doc "Book chapter — local Nopales-native coding agent (pi-inspired sibling, not the image); full text inlined from borge/glochid.borg")
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#agent is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
+  (inline borge/glochid.borg)
  )
  (section prim-seam
   (doc "Book chapter — the Prim_call seam: eval is local, prims are remote (renamed from remote-eval 2026-09-04). Nopales interprets in a client process while the corpus + data plane stay authoritative in Postgres; full text inlined from borge/prim-seam.borg")
@@ -497,14 +497,6 @@
   (inline borge/storage.borg)
  )
  (section multi-user
-  (doc "Book chapter — full text inlined from borge/multi-user.borg")
-  (status implemented)
-  (execution
-   (scope m1)
-   (kind code))
-  (verify
-   (test "Spec section pp/pricklypear.borg#multi-user is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-  (inline borge/multi-user.borg)
   (* agent note (|2026-12-01 status reconcile: this section-level requirement
      declares only that the chapter is inlined and that the project gate
      verifies it; it was left (status in-progress) while the gate passed, so
@@ -515,6 +507,14 @@
      chapter and not by this section's status. Pinned by
      tests/pp_multi_user_pins.ml so a flip back to in-progress without losing
      the chapter is a test failure.|) *)
+  (doc "Book chapter — full text inlined from borge/multi-user.borg")
+  (status implemented)
+  (execution
+   (scope m1)
+   (kind code))
+  (verify
+   (test "Spec section pp/pricklypear.borg#multi-user is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
+  (inline borge/multi-user.borg)
  )
  (section auth
   (doc "Book chapter — full text inlined from borge/auth.borg")
