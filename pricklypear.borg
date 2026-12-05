@@ -928,7 +928,7 @@
  )
  (section row-type-public-visibility
   (doc "Book chapter — row-type public visibility as a declared, admin-written declaration table extending tree_is_seed_type, keeping the 016 single-source floor intact. Full text inlined from borge/row-type-public-visibility.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
