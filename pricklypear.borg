@@ -528,7 +528,7 @@
  )
  (section image
   (doc "Book chapter — full text inlined from borge/image.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -671,8 +671,8 @@
   (inline borge/dabar.borg)
  )
  (section notify
-  (doc "Book chapter — getting events out of the image to a human: ntfy server-push from jobs schedules v1, in-habitat feed deferred, delivery-path decisions recorded; full text inlined from borge/notify.borg")
-  (status in-progress)
+  (doc "Book chapter — getting events out of the image to a human: ntfy server-push from jobs schedules, uniform in-habitat notification feed (libs/notify) with hx-poll badge/feed fragments, delivery-path decisions recorded; full text inlined from borge/notify.borg")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -722,7 +722,7 @@
  )
  (section migrations
   (doc "Book chapter — full text inlined from borge/migrations.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

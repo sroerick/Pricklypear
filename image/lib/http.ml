@@ -1178,6 +1178,38 @@ let routes : route list =
             | Session.Handler_client_error msg ->
                 text_response env.reqd ~status:`Bad_request
                   ~content_type:"text/plain" msg));
+    rt "user-profile" [ `GET ] (Prefix_nonempty "/u/")
+      (fun env ->
+        (* multi-user.user-plan: GET /u/:username (private, auth required).
+           Passes the extracted username as param "user" alongside the full
+           request-path so plan/profile-page handles both /u/:username and
+           /profile?user=. *)
+        launch env (fun session ->
+            let username = prefix_rest "/u/" env.path in
+            let qparams = parse_query env.target in
+            let params = ("user", username) :: qparams in
+            let request : Session.request =
+              { method_ = `GET
+              ; path = env.path
+              ; params
+              ; body = ""
+              ; headers = env.headers
+              }
+            in
+            match Session.call_handler session ~request "plan/profile-page" with
+            | Session.Handler_ok value ->
+                respond_handler_value ~session ~reqd:env.reqd ~path:env.path
+                  ~fragment:false value
+            | Session.Handler_unbound ->
+                text_response env.reqd ~status:`Not_found
+                  ~content_type:"text/plain"
+                  "plan/profile-page unbound — (load-library \"plan\")"
+            | Session.Handler_error msg ->
+                text_response env.reqd ~status:`Internal_server_error
+                  ~content_type:"text/plain" msg
+            | Session.Handler_client_error msg ->
+                text_response env.reqd ~status:`Bad_request
+                  ~content_type:"text/plain" msg));
     rt "book-eval-example" [ `POST ] (Exact "/book/eval-example")
       (fun env -> launch env (fun session -> post_book_eval_example env session));
     rt "book-verify" [ `GET ] (Exact "/book/verify")
