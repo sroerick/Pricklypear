@@ -3,7 +3,7 @@
  (status partial)
  (section spec
   (doc "The spec text, preserved unchanged from the pre-migration specs/row-type-public-visibility.md.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

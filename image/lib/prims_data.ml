@@ -592,6 +592,48 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("space-admit", "need type space", "bad-args"))))));
 
+  (* Row-type public visibility (card 806d582c): declaring a type public
+     widens the anonymous read floor (tree_is_seed_type) and re-routes
+     every identity's future rows to data.shared — the same
+     re-routing-everyone authority rule space-admit already holds, so the
+     pair is kernel-admin-gated the same way (deny_anon + PG re-check). *)
+  register_crud "declare-public-type"
+    (fun args ->
+      let uname = actor () in
+      if uname = "anonymous" then deny_anon "declare-public-type"
+      else if not (kernel_admin_of uname) then
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error
+                ( "declare-public-type",
+                  "declaring a type public widens the read floor for every \
+                   identity; only kernel admin may declare",
+                  "denied" )))
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr type_name ] ->
+            Crud.declare_public_type t.store ~declared_by:uname ~type_name
+        | _ ->
+            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("declare-public-type", "need type-name", "bad-args"))))));
+
+  register_crud "undeclare-public-type"
+    (fun args ->
+      let uname = actor () in
+      if uname = "anonymous" then deny_anon "undeclare-public-type"
+      else if not (kernel_admin_of uname) then
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error
+                ( "undeclare-public-type",
+                  "only kernel admin may undeclare a public type",
+                  "denied" )))
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr type_name ] ->
+            Crud.undeclare_public_type t.store ~type_name
+        | _ ->
+            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("undeclare-public-type", "need type-name", "bad-args"))))));
+
   register_crud "space-list"
     (fun _args ->
       let uname = actor () in

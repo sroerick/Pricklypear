@@ -49,6 +49,12 @@
  (modules crud_no_db_test)
  (libraries pricklypear-image pricklypear-lisp alcotest))
 
+(test
+ (name row_type_public_visibility_test)
+ (modules row_type_public_visibility_test)
+ (libraries pricklypear-image pricklypear-lisp alcotest)
+ (deps (source_tree ../migrations)))
+
 
 (test
  (name actor_provenance_test)

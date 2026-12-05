@@ -613,6 +613,47 @@ let space_create (store : Store.t) ~(caller : string) ~(name : string)
                 (if open_ then "open " else "") name caller)
        | _ -> space_prim_error "space-create" "failed")
 
+(** ---- row-type public visibility (card 806d582c,
+       borge/row-type-public-visibility.borg) ----
+
+   The declaration table data_public_types (migration 055) is written
+   only through the admin-gated declare-public-type /
+   undeclare-public-type prims. The read floor itself needs no change:
+   visible_sql's tree_is_seed_type disjunct widens by construction
+   (migration 055 redefines the SQL predicate; the OCaml mirror handles
+   only the built-ins per spec decision 4, so node-path stays pure). *)
+
+(** Declare a row type public: rows of [type_name] become world-readable
+    (tree_is_seed_type gains the declaration) and future rows route to
+    data.shared.<type>.<id> via tree_datum_path. Admin-gated at the prim
+    (same admission authority as space-admit: kernel admin only). *)
+let declare_public_type (store : Store.t) ~(declared_by : string)
+    ~(type_name : string) : value =
+  match Io_db.Db.current_conn store with
+  | None -> space_prim_error "declare-public-type" "failed: no DB"
+  | Some conn ->
+      ignore
+        (Store_db.exec conn
+           ~params:[ Pgx.Value.of_string type_name;
+                     Pgx.Value.of_string declared_by ]
+           "INSERT INTO data_public_types (type_name, declared_by) \
+            VALUES ($1, $2) \
+            ON CONFLICT (type_name) DO UPDATE \
+            SET declared_by = EXCLUDED.declared_by");
+      VStr (Printf.sprintf "type %s declared public" type_name)
+
+(** Undeclare a row type public: removes the declaration; reads and
+    routing fall back to the built-in seed list / per-user paths. *)
+let undeclare_public_type (store : Store.t) ~(type_name : string) : value =
+  match Io_db.Db.current_conn store with
+  | None -> space_prim_error "undeclare-public-type" "failed: no DB"
+  | Some conn ->
+      ignore
+        (Store_db.exec conn
+           ~params:[ Pgx.Value.of_string type_name ]
+           "DELETE FROM data_public_types WHERE type_name = $1");
+      VStr (Printf.sprintf "type %s undeclared" type_name)
+
 let space_add_member (store : Store.t) ~(caller : string)
     ~(kernel_admin : bool) ~(space : string) ~(username : string) : value =
   match Io_db.Db.current_conn store with
