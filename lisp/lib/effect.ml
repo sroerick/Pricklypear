@@ -191,7 +191,7 @@ let pure_prims = [
 
 let read_db_prims = [
   "get"; "rows"; "select-for-update";
-  "find-row"; "find-rows"; "find-text"; "find-random";
+  "find-row"; "find-rows"; "find-text"; "find-text-fts"; "find-random";
   "list-branches"; "current-branch"; "list-bindings";
   "whoami"; "current-author";
   "current-actor";  (* auth.delegation-tokens: session identity provenance *)

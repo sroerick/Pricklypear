@@ -43,6 +43,7 @@ let tiers : (string * cost_tier) list =
     ("tree/list", Seq_scan);
     ("find-rows", Linear);
     ("find-text", Linear);
+    ("find-text-fts", Linear);
     ("backlinks", Linear);
     ("tree/find-by", Linear);
     ("space-list", Linear);
@@ -69,6 +70,8 @@ let sql_hint = function
   | "find-row" -> Some "SELECT … FROM data_rows WHERE type_name AND field filter"
   | "find-rows" | "find-text" ->
       Some "SELECT … FROM data_rows WHERE type_name AND text/json filter"
+  | "find-text-fts" ->
+      Some "SELECT … FROM tree_data_rows WHERE type_name AND to_tsvector('english', COALESCE(fields->>$2, '')) @@ plainto_tsquery('english', $3) ORDER BY ts_rank DESC"
   | _ -> None
 
 module Ast = Pricklypear_lisp.Ast

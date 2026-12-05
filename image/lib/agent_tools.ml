@@ -522,7 +522,7 @@ let read_scope (t : t) (name : string) : string option =
   match name with
   | "find-code" | "function-source" | "function-ast" | "code-history"
   | "code-diff" | "describe" | "branch-changes" -> Some "chain"
-  | "find-text" | "tree/find-by" -> Some "garden"
+  | "find-text" | "find-text-fts" | "tree/find-by" -> Some "garden"
   | "find-rows-author" -> Some "store"
   | "ops/activity" -> Some "store"
   | "ops/presence" -> Some "store"
