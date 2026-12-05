@@ -3,12 +3,14 @@
  (status partial)
  (section spec
   (doc "The spec text, preserved unchanged from the pre-migration specs/authz-matrix.md.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
   (verify
    (test "Spec section pp/borge/authz-matrix.borg#spec is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
+  (implements image/lib/authz.ml)
+  (implements image/test/authz_matrix_test.ml)
   (details
    (doc (|
 # One permission model for the OCaml layer

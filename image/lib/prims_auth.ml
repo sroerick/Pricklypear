@@ -675,7 +675,17 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
       let uname = caller_username () in
       (match args with
        | [ Pricklypear_lisp.Ast.VStr cid ] when cid <> "" ->
-           (* Verify the credential belongs to the caller (or admin). *)
+           (* Verify the credential belongs to the caller (or admin).
+              authz-matrix item 6 follow-up (closed here): a DELEGATED
+              session's manifest carries the OWNER's username, so the
+              ownership test below would let it rotate the owner's
+              credentials. Delegation is data-only. *)
+           if t.delegated then
+             (raise (Pricklypear_lisp.Ast.Interp_error
+                       (Pricklypear_lisp.Ast.Prim_error
+                          ("rotate-token",
+                           "denied: delegation is for data, never for credentials",
+                           "denied"))));
            let caller = Auth_store.get_user_by_username t.store uname in
            let caller_id = match caller with Some x -> x.Auth_store.id | None -> "" in
            let is_admin = match caller with Some x -> x.Auth_store.is_admin | None -> false in

@@ -48,6 +48,13 @@ let string_of_identity_class = function
   | Tenant -> "tenant"
   | Admin -> "admin"
 
+(** Every class, in the canonical matrix column order (section 2). The
+    full matrix suite (test/authz_matrix_test.ml) walks these against
+    every capability, so a row cannot gain or lose a class unnoticed. *)
+let all_identity_classes : identity_class list =
+  [ Anonymous; Self_human; Self_agent; Factory_build; Factory_review;
+    Delegated; Tenant; Admin ]
+
 let ends_with ~(suffix : string) (s : string) : bool =
   let n = String.length s and m = String.length suffix in
   n >= m && String.sub s (n - m) m = suffix
@@ -107,6 +114,14 @@ let string_of_capability = function
   | Data_write -> "data-write"
   | Data_read -> "data-read"
   | Promote_own -> "promote-own"
+
+(** Every capability, the matrix rows (section 3 gate families). The
+    suite asserts each one has exactly one expected row. *)
+let all_capabilities : capability list =
+  [ Reseed_main; Reseed_branch; Branch_move; Branch_push; Branch_read;
+    Code_persist; Deftype; Load_library; Token_own; Token_other;
+    Delegated_token_manage; User_admin; Retention_admin; Data_write;
+    Data_read; Promote_own ]
 
 type decision =
   | Allow
