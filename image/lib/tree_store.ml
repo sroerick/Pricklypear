@@ -1345,7 +1345,7 @@ let validate_fields_against_schemas ~(type_name : string)
      Phase 2  flip reads (tree_* views unconditional; PP_TREE_* retired)
      Phase 2b data user-scoping (013 data.u/data.shared + RLS floor)
      Phase 3  tree is truth, scaffolding tables inert compat projections
-              (055_tree_phase3_truth.sql — additive-only, never DROP)
+              (056_tree_phase3_truth.sql — additive-only, never DROP)
    Plus pure tree-level migration transforms over subtrees (no DDL). *)
 
 type migration_phase =
@@ -1386,7 +1386,7 @@ let migration_plan_phases : phase_record list =
   ; { phase = Phase3_tree_truth
     ; name = "phase-3-tree-truth"
     ; status = "implemented"
-    ; backing = "migrations/055_tree_phase3_truth.sql (tree write-truth; inert projections)"
+    ; backing = "migrations/056_tree_phase3_truth.sql (tree write-truth; inert projections)"
     }
   ]
 

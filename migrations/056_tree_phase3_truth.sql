@@ -152,7 +152,7 @@ WHERE n.kind = 'fn';
 -- package provenance directly (guarded on schema_migrations version 55).
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 55) THEN
+  IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 56) THEN
     PERFORM set_config('pp.tree_mirror', '1', true);
     UPDATE tree_nodes n
        SET payload = jsonb_set(n.payload, '{package}', to_jsonb(fd.package))
@@ -184,5 +184,5 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 INSERT INTO schema_migrations (version, description)
-SELECT 55, 'one-tree Phase 3 truth: package provenance in tree_nodes.payload, tree_from_nodes mirror, tree_migration_status()'
-WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 55);
+SELECT 56, 'one-tree Phase 3 truth: package provenance in tree_nodes.payload, tree_from_nodes mirror, tree_migration_status()'
+WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 56);

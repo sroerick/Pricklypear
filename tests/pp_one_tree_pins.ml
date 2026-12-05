@@ -8,7 +8,7 @@
       (c) tree_store.ml carries :ref edge materialization (plan_ref_edges,
           diff_ref_edges, sync_ref_edges) and migration-plan phases +
           dry_run_tree_transform;
-      (d) migration 055_tree_phase3_truth.sql carries package provenance in
+      (d) migration 056_tree_phase3_truth.sql carries package provenance in
           tree_nodes.payload, tree_function_defs, and tree_migration_status(),
           while staying strictly additive-only (never DROP scaffolding tables). *)
 
@@ -67,11 +67,11 @@ let () =
   check "tree_store.ml" tree_store "let migration_plan_phases";
   check "tree_store.ml" tree_store "let dry_run_tree_transform";
 
-  let m055 = read "../migrations/055_tree_phase3_truth.sql" in
-  check "055_tree_phase3_truth.sql" m055 "CREATE OR REPLACE VIEW tree_function_defs";
-  check "055_tree_phase3_truth.sql" m055 "CREATE OR REPLACE FUNCTION tree_migration_status()";
-  check "055_tree_phase3_truth.sql" m055
-    "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 55)";
-  check_absent "055_tree_phase3_truth.sql" m055 "DROP TABLE";
+  let m055 = read "../migrations/056_tree_phase3_truth.sql" in
+  check "056_tree_phase3_truth.sql" m055 "CREATE OR REPLACE VIEW tree_function_defs";
+  check "056_tree_phase3_truth.sql" m055 "CREATE OR REPLACE FUNCTION tree_migration_status()";
+  check "056_tree_phase3_truth.sql" m055
+    "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 56)";
+  check_absent "056_tree_phase3_truth.sql" m055 "DROP TABLE";
 
   if !failures > 0 then exit 1

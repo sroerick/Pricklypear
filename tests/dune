@@ -164,7 +164,7 @@
  (name pp_one_tree_pins)
  (modules pp_one_tree_pins)
  (deps ../pricklypear.borg ../borge/one-tree.borg
-   ../image/lib/tree_store.ml ../migrations/055_tree_phase3_truth.sql))
+   ../image/lib/tree_store.ml ../migrations/056_tree_phase3_truth.sql))
 
 ; pp/pricklypear.borg#local-first + borge/local-first.borg#local-first/{sync-conflicts,client-packages,phasing}:
 ; pins implemented status, conflict resolution/offline-identity/skew/tx-atomicity,

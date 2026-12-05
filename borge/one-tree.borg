@@ -1,7 +1,7 @@
 (project pricklypear-one-tree
  (doc "Pricklypear book chapter: one-tree — ONE BIG TREE as the storage substrate, typed nodes for data modelling")
  (status implemented)
- (* agent note (|2026-12-05 full chapter implemented: tree-edges (:ref field specs + deterministic materialized ref_* edges on create/update/upsert/move + outgoing link cleanup on delete) and migration-plan (Phase 3 tree write-truth + 055_tree_phase3_truth.sql package provenance in tree_nodes.payload + pure tree-transform migration engine) landed and unit-tested.|) *)
+ (* agent note (|2026-12-05 full chapter implemented: tree-edges (:ref field specs + deterministic materialized ref_* edges on create/update/upsert/move + outgoing link cleanup on delete) and migration-plan (Phase 3 tree write-truth + 056_tree_phase3_truth.sql package provenance in tree_nodes.payload + pure tree-transform migration engine) landed and unit-tested.|) *)
  (convention ocaml-dune)
  (section one-tree
 
@@ -1129,12 +1129,12 @@
    (* agent note (|2026-12-05 implemented: Phases 0, 1, 2, 2b, and 3 complete.
       PP_TREE_* knobs retired; store_defs/store_history/store_branch/store_packages
       read unconditionally from tree_* views and write through tree_nodes (promote,
-      merge, package provenance). Migration 055_tree_phase3_truth.sql stores
+      merge, package provenance). Migration 056_tree_phase3_truth.sql stores
       package provenance in tree_nodes.payload, keeps scaffolding tables as inert
       additive-only compat projections (never DROP), and adds tree_migration_status().
       Pure tree-level migration transforms live in Tree_store.dry_run_tree_transform.|) *)
    (implements migrations/009_tree.sql migrations/013_data_user_scoping.sql
-               migrations/055_tree_phase3_truth.sql image/lib/tree_store.ml
+               migrations/056_tree_phase3_truth.sql image/lib/tree_store.ml
                image/lib/store.ml image/lib/store_branch.ml image/lib/crud.ml)
    (details
     (doc (|
