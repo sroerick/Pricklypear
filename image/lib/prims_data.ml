@@ -284,6 +284,26 @@ let register (t : t) (tbl : Primitives.t) : unit =
       | _ ->
           ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("find-text", "need type, field, needle [, limit]", "bad-args"))))));
 
+  (* (find-text-fts 'type "field" "query" [limit]) *)
+  register_crud "find-text-fts"
+    (fun args ->
+      match args with
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VStr field;
+          Pricklypear_lisp.Ast.VStr query ] ->
+          Crud.find_text_fts t.store ~type_name ~field ~query ()
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VStr field;
+          Pricklypear_lisp.Ast.VStr query;
+          Pricklypear_lisp.Ast.VInt n ] ->
+          Crud.find_text_fts t.store ~type_name ~field ~query
+            ~limit:(Int64.to_int n) ()
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("find-text-fts", "need type, field, query [, limit]", "bad-args"))));
+
   (* (find-random 'type) -> (id . fields) | () *)
   register_crud "find-random"
     (fun args ->

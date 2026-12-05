@@ -763,8 +763,16 @@
 (define bible/search
   (lambda
     (q)
-    (find-text (quote bible-verse) "text" (as-str q) 40))
-  "Find up to 40 bible-verse rows whose text contains q.")
+    (let
+      ((fts
+        (guard
+          (lambda (e) ())
+          (find-text-fts (quote bible-verse) "text" (as-str q) 40))))
+      (if
+        (null? fts)
+        (find-text (quote bible-verse) "text" (as-str q) 40)
+        fts)))
+  "Find up to 40 bible-verse rows matching q (ranked FTS via find-text-fts when available, falling back to ILIKE find-text).")
 
 (define bible/search-form
   (lambda
