@@ -19,6 +19,7 @@
     notify/badge-html
     notify/nav-badge
     notify/badge-route
+    notify/safe-link?
     notify/row-html
     notify/feed-fragment
     notify/feed-route
@@ -222,6 +223,24 @@
     (render-html (notify/badge-html (notify/unread-count))))
   "Fragment route /partials/notify/badge (no chrome) for layout hx-poll.")
 
+(define notify/safe-link?
+  (lambda
+    (url)
+    (let
+      ((u (if (null? url) "" (string-trim (as-str url)))))
+      (if
+        (string-eq u "")
+        #f
+        (let
+          ((lo (string-downcase u)))
+          (if
+            (string-starts-with? u "/")
+            (not (string-starts-with? u "//"))
+            (or
+              (string-starts-with? lo "http://")
+              (string-starts-with? lo "https://")))))))
+  "True only for relative paths starting with / (not //) or http(s):// URLs; rejects javascript:, data:, protocol-relative, etc.")
+
 (define notify/row-html
   (lambda
     (row)
@@ -251,9 +270,9 @@
                         (if (string-eq source "") "habitat" source)
                         "] ")))
                   (if
-                    (string-eq link "")
-                    (html/strong title)
-                    (html/a link (html/text title)))
+                    (notify/safe-link? link)
+                    (html/a (string-trim link) (html/text title))
+                    (html/strong title))
                   (if
                     (string-eq created "")
                     ""

@@ -532,6 +532,47 @@ let test_notify_fragments_and_hx_poll () =
   let post_redir = expect_vstr "post non-hx" (h.eval_str "(notify/page)") in
   Alcotest.(check string) "non-hx redirects to /notify" "__redirect__:/notify" post_redir
 
+let test_notify_safe_link_blocks_xss () =
+  let h = make_harness () in
+  let expect_bool label expected expr =
+    match h.eval_str expr with
+    | VBool b -> Alcotest.(check bool) label expected b
+    | v -> Alcotest.failf "%s: expected VBool, got %s" label (Reader.pp_value v)
+  in
+  (* Unsafe schemes & protocol-relative URLs rejected *)
+  expect_bool "javascript:" false {|(notify/safe-link? "javascript:alert(1)")|};
+  expect_bool "JavaScript: mixed case" false {|(notify/safe-link? "JavaScript:alert(1)")|};
+  expect_bool "leading whitespace javascript:" false {|(notify/safe-link? "  javascript:alert(1)")|};
+  expect_bool "data:" false {|(notify/safe-link? "data:text/html,<script>alert(1)</script>")|};
+  expect_bool "protocol-relative //" false {|(notify/safe-link? "//evil.test/phish")|};
+  expect_bool "vbscript:" false {|(notify/safe-link? "vbscript:msgbox(1)")|};
+  expect_bool "empty" false {|(notify/safe-link? "")|};
+  (* Safe relative paths & http(s) allowed *)
+  expect_bool "relative /notes/1" true {|(notify/safe-link? "/notes/1")|};
+  expect_bool "https://wyo.town" true {|(notify/safe-link? "https://wyo.town")|};
+  expect_bool "http://example.com" true {|(notify/safe-link? "http://example.com/ok")|};
+  (* Rendered feed HTML omits <a href=...> for unsafe links and keeps safe anchors *)
+  ignore (h.eval_str {|(notify/from "evil" "Bad JS" "x" "javascript:alert(1)")|});
+  ignore (h.eval_str {|(notify/from "evil" "Bad Data" "x" "data:text/html,<b>hi</b>")|});
+  ignore (h.eval_str {|(notify/from "evil" "Bad Proto" "x" "//evil.test")|});
+  ignore (h.eval_str {|(notify/from "notes" "Good Note" "x" "/notes/1")|});
+  ignore (h.eval_str {|(notify/from "web" "Good Web" "x" "https://wyo.town")|});
+  let feed = expect_vstr "safe-link feed" (h.eval_str "(notify/feed-route)") in
+  Alcotest.(check bool) "no javascript: href" false
+    (contains ~needle:"javascript:" feed);
+  Alcotest.(check bool) "no data: href" false
+    (contains ~needle:"data:text/html" feed);
+  Alcotest.(check bool) "no //evil.test href" false
+    (contains ~needle:{|href="//evil.test"|} feed);
+  Alcotest.(check bool) "unsafe titles render as <strong>" true
+    (contains ~needle:"<strong>Bad JS</strong>" feed
+     && contains ~needle:"<strong>Bad Data</strong>" feed
+     && contains ~needle:"<strong>Bad Proto</strong>" feed);
+  Alcotest.(check bool) "safe relative link renders anchor" true
+    (contains ~needle:{|<a href="/notes/1">Good Note</a>|} feed);
+  Alcotest.(check bool) "safe https link renders anchor" true
+    (contains ~needle:{|<a href="https://wyo.town">Good Web</a>|} feed)
+
 let () =
   Alcotest.run "pricklypear-notify"
     [ ( "ntfy-delivery"
@@ -551,4 +592,6 @@ let () =
         ; ("notify/deliver writes in-habitat and fans out to ntfy", `Quick,
            test_notify_deliver_fanout)
         ; ("hx-poll badge and chrome-free feed fragments + /notify POST", `Quick,
-           test_notify_fragments_and_hx_poll) ] ) ]
+           test_notify_fragments_and_hx_poll)
+        ; ("safe-link? blocks javascript:/data:// XSS and allows / and http(s)", `Quick,
+           test_notify_safe_link_blocks_xss) ] ) ]

@@ -81,21 +81,27 @@
     (test "Spec section pp/borge/notify.borg#notify/in-habitat-feed is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|
-         DESIGN (named, deliberately unbuilt): one package-owned type
-         notification {title, body, link, read bool, created_at} in
-         data.u.<user>, written by a plain package fn (no new prim —
-         create + a badge fragment; ship it as libs/notify when built).
-         The layout chrome gains one hx-poll fragment for unread
-         count. Delivery adapters (ntfy, in-habitat, future web-push)
-         fan out FROM this write when it exists: today dabar/daily-
-         deliver calls ntfy/send directly and that is FINE — the feed
-         is additive when it lands, not a prerequisite.
+         SHIPPED DESIGN (libs/notify/lib.pp): one package-owned type
+         notification {title, body, link, source, read, created_at} in
+         data.u.<user>, written by plain package fns with no new kernel
+         prim — (notify title body link) and (notify/from source title
+         body link). Packages tag their own source (todo, flashcards,
+         chat, dabar, habitat) and aggregate into a uniform newest-first
+         pull-side feed.
 
-         REASON FOR DEFERRAL: daily scripture doesn't need it; the
-         badge is chrome work across themes; and the notification
-         register's exact shape (per-type read cursors? retention?
-         issue-register reuse?) deserves its own dogfood round rather
-         than being rushed as daily-scripture scaffolding.
+         CHROME & FRAGMENTS: the package manifest contributes
+         (nav notify/nav-badge), which renders an hx-poll link
+         (hx-get="/partials/notify/badge" hx-trigger="load, every 30s")
+         without touching the DB during nav shell render. /partials/notify/badge
+         and /partials/notify/feed return chrome-free fragments; /notify
+         renders either the fragment (on HX-Request) or the full page and
+         handles POST mark-read / mark-all-read. Links are scheme-checked
+         (notify/safe-link?: relative /… except //, or http(s)://) before
+         rendering anchors.
+
+         FAN-OUT: (notify/deliver source title body link) writes the
+         in-habitat notification row first and fans out to ntfy/send/click
+         when ntfy-config is present (additive over direct ntfy/send).
     |))
    )
   )

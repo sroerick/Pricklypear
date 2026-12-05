@@ -108,7 +108,7 @@ type captured_req = {
   body : string;
 }
 
-let with_loopback_http_server ~status_line ~resp_headers ~resp_body f =
+let with_loopback_http_server ?(prelude = "") ~status_line ~resp_headers ~resp_body f =
   with_eio @@ fun env sw ->
   let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, 0) in
   let sock = Eio.Net.listen ~reuse_addr:true ~backlog:4 ~sw env#net addr in
@@ -155,8 +155,8 @@ let with_loopback_http_server ~status_line ~resp_headers ~resp_body f =
                   (List.map (fun (k, v) -> k ^ ": " ^ v) resp_headers)
               in
               let raw_resp =
-                Printf.sprintf "HTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n%s%s\r\n%s"
-                  status_line (String.length resp_body) hdr_lines
+                Printf.sprintf "%sHTTP/1.1 %s\r\nContent-Length: %d\r\nConnection: close\r\n%s%s\r\n%s"
+                  prelude status_line (String.length resp_body) hdr_lines
                   (if hdr_lines = "" then "" else "\r\n")
                   resp_body
               in
@@ -198,7 +198,7 @@ let tests = [
       ; "http://[fd00::1]:9/"
       ; "http://[fe80::1]:9/"
       ; "http://localhost:9/" ]);
-  ("url scheme validation blocks non-http(s) and CRLF", `Quick, fun () ->
+  ("url scheme & authority validation blocks non-http(s), CRLF, backslash, and glob braces", `Quick, fun () ->
     List.iter
       (fun bad_url ->
          match PN.do_http_post bad_url [] "x" with
@@ -211,14 +211,57 @@ let tests = [
       ; "gopher://127.0.0.1:70/"
       ; "ftp://example.com/a"
       ; "http://example.com/\r\nX-Injected: 1"
+      ; "http://example.com\\@127.0.0.1/"
+      ; "http://127.0.0.1\\@example.com/"
+      ; "http://{169.254.169.254,169.254.169.254}/"
+      ; "http://example .com/"
+      ; "http://"
       ; "not-a-url" ]);
-  ("hdrs_of_json strict parsing + CRLF rejection", `Quick, fun () ->
+  ("curl URL globbing cannot bypass SSRF guard (-g / --globoff)", `Quick, fun () ->
+    with_eio @@ fun env sw ->
+    Unix.putenv "PP_NET_EGRESS_UNRESTRICTED" "0";
+    let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, 0) in
+    let sock = Eio.Net.listen ~reuse_addr:true ~backlog:4 ~sw env#net addr in
+    let port =
+      match Eio.Net.listening_addr sock with
+      | `Tcp (_, p) -> p
+      | _ -> Alcotest.fail "expected TCP listening addr"
+    in
+    let hit = ref false in
+    let stop_p, stop_r = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+        Eio.Fiber.first
+          (fun () -> Eio.Promise.await stop_p)
+          (fun () ->
+            Eio.Net.accept_fork sock ~sw ~on_error:(fun _ -> ()) (fun flow _ ->
+                hit := true;
+                Eio.Flow.copy_string
+                  "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npwnd"
+                  flow;
+                Eio.Flow.close flow)));
+    let glob_bracket_url = Printf.sprintf "http://127.0.0.[1-1]:%d/" port in
+    (match PN.do_http_post glob_bracket_url [ ("_timeout_ms", "2000") ] "x" with
+     | v ->
+         Eio.Promise.resolve stop_r ();
+         Alcotest.failf "expected glob URL %s to fail, got %s" glob_bracket_url
+           (Pricklypear_lisp.Reader.pp_value v)
+     | exception Interp_error (Prim_error ("http-post", _msg, ("transient" | "denied" | "bad-args"))) -> ());
+    let glob_brace_url = Printf.sprintf "http://{127.0.0.1,127.0.0.1}:%d/" port in
+    (match PN.do_http_post glob_brace_url [ ("_timeout_ms", "2000") ] "x" with
+     | v ->
+         Eio.Promise.resolve stop_r ();
+         Alcotest.failf "expected brace URL %s to fail, got %s" glob_brace_url
+           (Pricklypear_lisp.Reader.pp_value v)
+     | exception Interp_error (Prim_error ("http-post", _msg, "bad-args")) -> ());
+    Eio.Promise.resolve stop_r ();
+    Alcotest.(check bool) "loopback server never contacted via glob URL" false !hit);
+  ("hdrs_of_json strict parsing + header name & CRLF + _timeout_ms validation", `Quick, fun () ->
     let ok_hdrs =
       PN.hdrs_of_json ~prim:"http-post"
-        {|{"Title":"Daily","Priority":4,"X-Tag":"a,b"}|}
+        {|{"Title":"Daily","Priority":4,"X-Tag":"a,b","_timeout_ms":5000}|}
     in
     Alcotest.(check (list (pair string string))) "valid headers"
-      [ ("Title", "Daily"); ("Priority", "4"); ("X-Tag", "a,b") ]
+      [ ("Title", "Daily"); ("Priority", "4"); ("X-Tag", "a,b"); ("_timeout_ms", "5000") ]
       ok_hdrs;
     List.iter
       (fun (label, bad_json) ->
@@ -234,8 +277,23 @@ let tests = [
       ; ("null value", {|{"X-A":null}|})
       ; ("bool value", {|{"X-A":true}|})
       ; ("empty header name", {|{"":"v"}|})
+      ; ("colon in header name", {|{"Bad:Name":"v"}|})
+      ; ("space in header name", {|{"Bad Name":"v"}|})
+      ; ("leading @ in header name", {|{"@/etc/passwd":"v"}|})
+      ; ("control char in header name", "{\"X-\\u0001\":\"v\"}")
+      ; ("DEL char in header value", "{\"X-A\":\"v\\u007f\"}")
       ; ("CRLF in header value", "{\"X-A\":\"ok\\r\\nEvil: 1\"}")
-      ; ("LF in header name", "{\"X-A\\nEvil\":\"ok\"}") ]);
+      ; ("LF in header name", "{\"X-A\\nEvil\":\"ok\"}") ];
+    (* Invalid _timeout_ms rejected as bad-args *)
+    List.iter
+      (fun bad_t ->
+         match PN.do_http_post "https://example.com/" [ ("_timeout_ms", bad_t) ] "x" with
+         | _ -> Alcotest.failf "expected bad-args for _timeout_ms=%S" bad_t
+         | exception Interp_error (Prim_error ("http-post", _msg, "bad-args")) -> ()
+         | exception exn ->
+             Alcotest.failf "expected bad-args for _timeout_ms=%S, got %s" bad_t
+               (Printexc.to_string exn))
+      [ "abc"; "0"; "-100"; "" ]);
   ("http-post identity gates and arity via Session.make", `Quick, fun () ->
     with_eio @@ fun _env _sw ->
     (* anonymous -> User_error *)
@@ -385,6 +443,31 @@ let tests = [
         Alcotest.(check int) "status=500" 500 (j |> member "status" |> to_int);
         Alcotest.(check string) "kind=http-server-error" "http-server-error"
           (j |> member "kind" |> to_string)
+    | other ->
+        Alcotest.failf "expected VStr JSON dict, got %s"
+          (Pricklypear_lisp.Reader.pp_value other));
+  ("http-post loopback round-trip: 100 Continue prelude followed by 500 reports 500 (not 100)", `Quick, fun () ->
+    let (res, _cap) =
+      with_loopback_http_server
+        ~prelude:"HTTP/1.1 100 Continue\r\n\r\n"
+        ~status_line:"500 Internal Server Error"
+        ~resp_headers:[ ("Content-Type", "text/plain") ]
+        ~resp_body:"after-continue"
+        (fun port ->
+          let url = Printf.sprintf "http://127.0.0.1:%d/continue" port in
+          PN.do_http_post url [ ("_timeout_ms", "5000") ] (String.make 2048 'a'))
+    in
+    match res with
+    | VStr json_str ->
+        let j = Yojson.Safe.from_string json_str in
+        let open Yojson.Safe.Util in
+        Alcotest.(check bool) "ok=false (not 100)" false (j |> member "ok" |> to_bool);
+        Alcotest.(check int) "status=500 (last HTTP line)" 500 (j |> member "status" |> to_int);
+        Alcotest.(check string) "err=HTTP 500" "HTTP 500" (j |> member "err" |> to_string);
+        Alcotest.(check string) "kind=http-server-error" "http-server-error"
+          (j |> member "kind" |> to_string);
+        Alcotest.(check string) "body preserved" "after-continue"
+          (j |> member "body" |> to_string)
     | other ->
         Alcotest.failf "expected VStr JSON dict, got %s"
           (Pricklypear_lisp.Reader.pp_value other));

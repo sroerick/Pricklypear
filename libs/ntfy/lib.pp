@@ -41,7 +41,7 @@
       ((t (string-trim (as-str s))))
       (if
         (string-starts-with? t "/")
-        (ntfy/trim-leading-slash (substring t 1 (string-length t)))
+        (ntfy/trim-leading-slash (substring t 1))
         t)))
   "Strip leading slashes from a topic name.")
 
