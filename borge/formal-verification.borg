@@ -1,21 +1,27 @@
 (project pricklypear-formal-verification
  (doc "Book chapter: formal verification of the OCaml outer shell.")
- (status partial)
+ (status implemented)
  (* agent note (|2026-08-02 status reconcile: correctly still planned — design in archive/plans/formal-verification-plan.md; no QCheck/proof islands shipped as product gate yet.|) *)
   (* agent note (|2026-09: FIRST ISLAND SHIPPED — image/lib/branch_algebra.ml is the branch semantics as a pure, executable spec (override resolution, pin hygiene, the status decision table, merge-application set) and image/test/branch_algebra_test.ml property-tests it with QCheck (8 properties, 300-800 cases each): naive-reference equality for resolve, soundness (resolved body comes from the walked chain), cycle termination, pin-hygiene truth table, classify re-derivation + partition equations, merge-never-applies-diverged (the 2026-09 merge decision), and lifecycle transitions. store.ml's classify_status DELEGATES to Branch_algebra.classify — one decision table shared by store and tests. Scope note: this verifies the ALGEBRA, not the SQL — plpgsql triggers (009/017/019/020 mirrors + gen bumps), the GUC recursion guard, and pgx isolation defaults are explicitly OUTSIDE the verified fragment; they are guarded by the DB-backed suites (branch_status_test, tree_version_shadow_test cross-writer hash test) instead. Tooling: qcheck 0.91 + qcheck-core.runner installed on the poohstack switch (new switch-level dep, image/test/dune).|) *)
+  (* agent note (|2026-12: V1 FOOTHOLD COMPLETE — Island A pure Nopales kernel QCheck suites shipped in lisp/test/ and wired into `dune runtest --root=pp lisp`:
+     - Pass A (lisp/test/properties_effect.ml): 13 QCheck properties over Pricklypear_lisp.Effect (EffSet union associativity/commutativity/idempotence, empty bottom identity, Pure absorption, top absorption, normalize canonical order, subset partial order & LUB monotonicity, unions fold, policy_allows monotonicity/fail-closed top, string round-trip, infer composition monotonicity).
+     - Pass B (lisp/test/properties_reader.ml): 7 QCheck properties over Ast / Reader / Prims_pure (11-constructor AST JSON round-trip shallow & deep, store-body JSONB string round-trip + canonical idempotence, value JSON round-trip, Prims_pure wire value round-trip, malformed body totality, reader-native surface round-trip).
+     - Pass D (lisp/test/properties_budget.ml): 7 QCheck properties over Budget / Eval (deterministic tick exhaustion at limit+1, per-function step accounting, fiber scope isolation on inner exhaustion, bounded finite outcomes on arbitrary pure programs, budget monotonicity, divergent program trips, exact step-boundary threshold).
+     Promoted chapter and root section to (status implemented); pinned by image/test/formal_verification_pin_test.ml.|) *)
   (convention ocaml-dune)
  (section formal-verification
    (doc "Machine-checked stability for the pure OCaml core; the Nopales garden may stay janky.
           Formal verification proceeds via property-based testing (QCheck) and proof tools.
           The detailed plan (islands, tooling, passes, success criteria) lives in
           archive/plans/formal-verification-plan.md. First island (branch algebra) shipped 2026-09;
-          see the agent note above.")
-   (status in-progress)
+          Island A v1 foothold (effect lattice, AST/JSON codec round-trips, budget termination
+          and exhaustion) shipped 2026-12; see the agent notes above.")
+   (status implemented)
    (execution
     (scope m1)
     (kind test))
    (verify
     (test "Spec section pp/borge/formal-verification.borg#formal-verification is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-   (implements image/lib/branch_algebra.ml image/test/branch_algebra_test.ml)
+   (implements image/lib/branch_algebra.ml image/test/branch_algebra_test.ml lisp/test/properties_effect.ml lisp/test/properties_reader.ml lisp/test/properties_budget.ml)
  )
 )
