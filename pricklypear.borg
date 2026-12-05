@@ -358,7 +358,7 @@
  )
  (section object-model
   (doc "Book chapter — full text inlined from borge/object-model.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -948,7 +948,7 @@
  )
  (section workout-ksf-cjc
   (doc "Book chapter — the first program-as-sub-module: the workout-ksf-cjc agenda page composed over the core workout lib, its render-assert tests and the seed-crystal loop. Full text inlined from borge/workout-ksf-cjc.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
