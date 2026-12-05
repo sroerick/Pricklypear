@@ -80,6 +80,22 @@ BEGIN
           tree_uuid_label(id))::ltree;
 END $$;
 
+-- Mirror 051_data_grants.sql: grant SELECT on data_public_types and EXECUTE
+-- on tree_is_seed_type(text) to pp_rls_definer and pp_rls_probe when present
+-- so SECURITY DEFINER wrappers and RLS equivalence probes can evaluate the
+-- extended anonymous read floor without permission denied.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pp_rls_definer') THEN
+    GRANT SELECT ON data_public_types TO pp_rls_definer;
+    GRANT EXECUTE ON FUNCTION tree_is_seed_type(text) TO pp_rls_definer;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pp_rls_probe') THEN
+    GRANT SELECT ON data_public_types TO pp_rls_probe;
+    GRANT EXECUTE ON FUNCTION tree_is_seed_type(text) TO pp_rls_probe;
+  END IF;
+END $$;
+
 INSERT INTO schema_migrations (version, description)
 SELECT 55, 'row-type public visibility: data_public_types declaration table, tree_is_seed_type extends to declared-public types, tree_datum_path routes them to data.shared (card 806d582c)'
 WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 55);

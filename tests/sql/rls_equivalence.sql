@@ -103,8 +103,8 @@ BEGIN
         'data.u.' || enc || '.todo-item.' || tree_enc_label('a1'),
         'data.u.' || enc || '.todo-item.' || tree_enc_label('b1'),
         'data.shared.todo-item.' || tree_enc_label('s1'),
-        tree_datum_path('rls-pub-landmark', '11111111-1111-1111-1111-111111111111'::uuid, 'alice', NULL, '')::text,
-        tree_datum_path('rls-priv-secret', '22222222-2222-2222-2222-222222222222'::uuid, 'alice', NULL, '')::text,
+        'data.shared.' || tree_enc_label('rls-pub-landmark') || '.' || tree_uuid_label('11111111-1111-1111-1111-111111111111'::uuid),
+        'data.u.' || tree_enc_label('alice') || '.' || tree_enc_label('rls-priv-secret') || '.' || tree_uuid_label('22222222-2222-2222-2222-222222222222'::uuid),
         'data.s.' || tree_enc_label('closed-space') || '.todo-item.' || tree_enc_label('p1'),
         'data.note.u.' || enc || '.note.' || tree_enc_label('n1'),
         'data.l.' || tree_enc_label('lens-one') || '.' || enc || '.todo-item.' || tree_enc_label('l1'),
@@ -282,17 +282,17 @@ BEGIN
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pp_node_get(
-      tree_datum_path('rls-pub-landmark', '11111111-1111-1111-1111-111111111111'::uuid, 'alice', NULL, ''))
+      ('data.shared.' || tree_enc_label('rls-pub-landmark') || '.' || tree_uuid_label('11111111-1111-1111-1111-111111111111'::uuid))::ltree)
   ) THEN
     bad := bad + 1;
-    msg := msg || E'\n  055: anonymous pp_node_get missed declared-public row';
+    msg := msg || E'\n  055: anonymous pp_node_get missed declared-public row at data.shared.<type>.<id>';
   END IF;
   IF EXISTS (
     SELECT 1 FROM pp_node_get(
-      tree_datum_path('rls-priv-secret', '22222222-2222-2222-2222-222222222222'::uuid, 'alice', NULL, ''))
+      ('data.u.' || tree_enc_label('alice') || '.' || tree_enc_label('rls-priv-secret') || '.' || tree_uuid_label('22222222-2222-2222-2222-222222222222'::uuid))::ltree)
   ) THEN
     bad := bad + 1;
-    msg := msg || E'\n  055: anonymous pp_node_get leaked undeclared private row';
+    msg := msg || E'\n  055: anonymous pp_node_get leaked undeclared private row at data.u.alice.<type>.<id>';
   END IF;
   cases := cases + 4;
 
