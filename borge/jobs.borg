@@ -563,11 +563,12 @@
 
   (subsection non-goals
    (doc "no guest async/fibers/await; no fleet control plane; no multi-queue v1; out-of-process workers via shared claim protocol only")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
    (verify
-    (test "conformance: no Nopales binding exposes await/promise/fiber (surface lint over prim table)")))
+    (test "conformance: no Nopales binding exposes await/promise/fiber (surface lint over prim table)")
+    (test "pure/test: prims_surface_lint_test.ml — the lint itself: Prims_pure.catalog_names (the frozen pure surface every host installs: image / client / agent / remote) and the special-form catalog are split into lowercase word segments on every non-alphanumeric char, and no segment is await/promise/fiber (singular or plural); job-shaped names (submit-job, job/status) are the sanctioned data-shaped async surface, and a smuggled job-await / make-promise / fiber? is flagged, so the lint can never go vacuous")))
  )
 )
