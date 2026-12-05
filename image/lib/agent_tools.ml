@@ -443,6 +443,77 @@ let app_check_line ~(path : string) ~(handler : string) ~(shape : string)
     ~(vis : string) : string =
   Printf.sprintf "  %-26s  %-24s  %-9s  [%s]" path handler shape vis
 
+(** Pure: render the (help [topic]) orientation guide (bumpers
+    discovery-surfaces). With no topic, emits a short start-here derived
+    directly from [Pricklypear_lisp.Special_forms.catalog] plus the
+    discovery/quiet orientation loop for anyone who never read /agent.txt.
+    With a topic, renders the matching special-form card or prim summary +
+    effect badge, or points at [(describe topic)] / [(apropos-docs topic)]. *)
+let help_text ?(topic : string option) () : string =
+  let first_sentence (s : string) : string =
+    match String.index_opt s '.' with
+    | Some i -> String.sub s 0 (i + 1)
+    | None -> s
+  in
+  let topic =
+    match topic with
+    | Some s ->
+        let t = String.trim s in
+        if t = "" then None else Some t
+    | None -> None
+  in
+  match topic with
+  | Some name -> (
+      match Pricklypear_lisp.Special_forms.find name with
+      | Some e ->
+          Printf.sprintf
+            "%s — special form\n  arity:   %s\n  summary: %s\n  example: %s"
+            e.name e.arity e.summary e.examples
+      | None ->
+          let blurb = Primitives.prim_summary name in
+          if blurb <> "built-in primitive" then
+            let badge =
+              Pricklypear_lisp.Effect.EffSet.badge
+                (Pricklypear_lisp.Effect.default_prim_lookup name)
+            in
+            Printf.sprintf
+              "%s [%s] — primitive\n  summary: %s\n  next: (describe %S) (function-doc %S)"
+              name badge blurb name name
+          else
+            Printf.sprintf
+              "%s: not a special form or built-in primitive. Try (describe %S) or (apropos-docs %S)."
+              name name name)
+  | None ->
+      let form_lines =
+        List.map
+          (fun (e : Pricklypear_lisp.Special_forms.entry) ->
+            Printf.sprintf "  %-18s %s — %s" e.name e.arity
+              (first_sentence e.summary))
+          Pricklypear_lisp.Special_forms.catalog
+      in
+      String.concat "\n"
+        [ "Pricklypear / Nopales — start here"
+        ; ""
+        ; "Discovery loop (no /agent.txt required):"
+        ; "  (list-packages)           — installed packages"
+        ; "  (describe \"pkg\")          — package exports with effect badges + doc coverage"
+        ; "  (describe \"name\")         — single binding doc, arity, effect badge, scope"
+        ; "  (apropos-docs \"pat\")      — search binding names + docstrings"
+        ; "  (function-doc \"name\")     — docstring for one binding"
+        ; "  (docs-missing [\"pkg\"])    — visible bindings without docstrings"
+        ; "  (app-check \"pkg\")         — advisory route fragment/shell classification"
+        ; "  (verify-route \"/path\")    — dry-run a route under budget"
+        ; "  (help \"form\")             — detailed card for one special form or primitive"
+        ; ""
+        ; "Notices & quiet mode (narrowest wins: request > session > durable):"
+        ; "  (quiet! #t|#f|'auto)      — mute/unmute notices for this session"
+        ; "  (agent-profile 'quiet #t) — durable per-identity quiet preference"
+        ; ""
+        ; Printf.sprintf "Special forms (%d, from Special_forms.catalog):"
+            (List.length Pricklypear_lisp.Special_forms.catalog)
+        ; String.concat "\n" form_lines
+        ]
+
 (** Is [name] missing a docstring? Mirrors the function-doc prim: store
     doc, else special-form summary, else prim blurb — function-doc ()
     means missing. *)
@@ -622,18 +693,23 @@ let describe (t : t) (needle : string) : string =
       (Printf.sprintf
            "%s\n  doc: %s%s\n  next: (function-source %S) (function-ast %S)"
            (binding_annot ~known_fn t needle) doc scope_line needle needle)
-    else if read_scope t needle <> None then
-      (* A known read prim (not stored, not a special form): it has no body
-         to describe, but the branch-resolved-reads SCOPE grammar still
-         requires a line. Emit the exact-binding shape with the prim
-         summary instead of a fuzzy apropos list. *)
+    else if read_scope t needle <> None
+            || Primitives.prim_summary needle <> "built-in primitive"
+    then
+      (* A known built-in primitive (not stored, not a special form): it has no
+         stored body, so emit the exact-binding shape with its effect badge,
+         prim summary, and optional branch-resolved-reads SCOPE line. *)
       let summary = Primitives.prim_summary needle in
       let doc =
         if summary = "built-in primitive" then "(no docstring)" else summary
       in
-      (Printf.sprintf "%s\n  doc: %s\n  scope: %s"
-         (binding_annot ~known_fn t needle) doc
-         (match read_scope t needle with Some s -> s | None -> "chain"))
+      let scope_line =
+        match read_scope t needle with
+        | Some s -> Printf.sprintf "\n  scope: %s" s
+        | None -> ""
+      in
+      (Printf.sprintf "%s\n  doc: %s%s"
+         (binding_annot ~known_fn t needle) doc scope_line)
     else if is_pkg then
       let exports = package_export_names t needle in
       let lines =

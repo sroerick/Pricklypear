@@ -1605,13 +1605,13 @@ let json_error (reqd : Httpun.Reqd.t) ~(status : int) (j : Yojson.Safe.t) : unit
 
 let api_eval (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
   let body = read_body reqd in
-  let expr_opt, quiet =
+  let expr_opt, request_quiet =
     match parse_body body with
     | Body_fields items ->
         let q =
           match List.assoc_opt "quiet" items with
-          | Some (`Bool true) -> true
-          | _ -> false
+          | Some (`Bool b) -> Some b
+          | _ -> None
         in
         ( (match List.assoc_opt "expr" items with
           | Some (`String s) -> Some s
@@ -1620,10 +1620,10 @@ let api_eval (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
     | Body_other -> (
         (* a bare JSON string is accepted as the expression *)
         match Yojson.Safe.from_string body with
-        | `String s -> (Some s, false)
-        | _ -> (None, false))
+        | `String s -> (Some s, None)
+        | _ -> (None, None))
     | Body_form ->
-        if String.trim body = "" then (None, false) else (Some body, false)
+        if String.trim body = "" then (None, None) else (Some body, None)
   in
   match expr_opt with
   | None ->
@@ -1631,15 +1631,6 @@ let api_eval (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
         (`Assoc [("ok", `Bool false); ("error", `String "expr required")]);
       ()
   | Some expr ->
-      (* bumpers M6 (borge/bumpers.borg notices-envelope quiet tiers):
-         the THIRD quiet tier — the durable per-identity preference
-         stored by (agent-profile 'quiet) on the identity's personal
-         branch, loaded once at session-make (Session.load_agent_profile)
-         and updated in-memory by the prim on set. Tier ordering,
-         narrowest wins: (a) the per-request {"quiet": true} flag takes
-         precedence, (b) the automatic session taper (M2, internal), then
-         (c) the durable preference. quiet = request_flag || durable. *)
-      let quiet = quiet || Session.durable_quiet session in
       (try
       let trace = Sys.getenv_opt "PP_EVAL_TRACE" <> None in
       let t0 = if trace then Unix.gettimeofday () else 0.0 in
@@ -1652,20 +1643,17 @@ let api_eval (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
              output. value_to_json re-parses JSON-lookalike VStrs into
              real JSON objects/arrays so field data round-trips as
              clean, valid JSON (i-fields-as-string-2026-08-12). *)
-          (* bumpers M1 (borge/bumpers.borg notices-envelope): the
-             notices field is ADDITIVE on the success envelope
-             {"ok","value"[,"error"]} + "notices":[...]; the request
-             flag {"quiet": true} suppresses the field entirely, so a
-             quiet request is wire-identical to an old-style client.
-             Notices never touch "value" (define's contract invariant;
-             docs/plans/bumpers-m1-notices.md). M1 shipped the DRAIN
-             (plumbing only); M2 added the first producers (Session
-             notice_define on interactive defines, gated off in bulk
-             load/seed) and the response budget cap inside
-             take_notices. Pending-notice producers append to the
-             session buffer; this drain is the only intentional
-             consumer. *)
-          let notices = Session.take_notices session in
+          (* bumpers notice-budget (borge/bumpers.borg notice-budget):
+             three-tier quiet mode, narrowest wins:
+               (a) per-request {"quiet": true|false}
+               (b) session (quiet! #t|#f) or automatic taper after N evals
+               (c) durable per-identity (agent-profile 'quiet)
+             Evaluated AFTER eval_one so the current eval's eval_count
+             and any (quiet! ...) / (agent-profile ...) call take effect
+             immediately. When quiet, omit "notices" server-side so a
+             quiet response is wire-identical to an old-style client. *)
+          let quiet = Session.effective_quiet ?request_quiet session in
+          let notices = Session.take_notices ?request_quiet session in
           let base =
             [ ("ok", `Bool true); ("value", Prims_pure.value_to_json v) ]
           in
