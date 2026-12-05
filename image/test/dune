@@ -52,8 +52,8 @@
 (test
  (name row_type_public_visibility_test)
  (modules row_type_public_visibility_test)
- (libraries pricklypear-image pricklypear-lisp alcotest)
- (deps (source_tree ../migrations)))
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main unix)
+ (deps ../../migrations/055_data_public_types.sql ../../tests/sql/rls_equivalence.sql))
 
 
 (test

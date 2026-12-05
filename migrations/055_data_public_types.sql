@@ -21,7 +21,7 @@
 -- Idempotent; strictly additive.
 
 CREATE TABLE IF NOT EXISTS data_public_types (
-  type_name   text PRIMARY KEY,
+  type_name   text PRIMARY KEY CHECK (btrim(type_name) <> ''),
   declared_by text,
   created_at  timestamptz NOT NULL DEFAULT now()
 );

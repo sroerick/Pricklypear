@@ -361,6 +361,8 @@ let prim_summary (name : string) : string =
   | "space-add-member" -> "add a member to a space (owner only)"
   | "space-remove-member" -> "remove a member from a space (owner only)"
   | "space-admit" -> "admit a type into a space; writes route to data.s.<space>.* (owner only)"
+  | "declare-public-type" -> "admin: declare a row type world-readable via data_public_types (routes future rows to data.shared.*)"
+  | "undeclare-public-type" -> "admin: remove a row type from data_public_types (restores private per-user routing)"
   | "space-list" -> "spaces the caller is a member of"
   | "data-scope" -> "read-only JSON of the caller's effective data scope (user root, shared seed, member spaces, data lenses)"
   | "space-members" -> "members (with roles) of a space (caller must be member)"
