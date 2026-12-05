@@ -64,7 +64,7 @@ let test_primitive_field_types () =
       "count": 42,
       "active": true,
       "start": "2026-10-18T14:30:00Z",
-      "owner": {"ref": ["user", "u-1"]},
+      "owner": {"__ref__": ["user", "u-1"]},
       "tags": ["ops", "weekly"],
       "meta": {"anything": [1, true, null]}
     }|}
@@ -77,7 +77,7 @@ let test_primitive_field_types () =
       "count": -9223372036854775808,
       "active": false,
       "start": "2026-10-18 14:30:00.123456-07:00",
-      "owner": {"ref": ["user", "u-2"]},
+      "owner": {"__ref__": ["user", "u-2"]},
       "tags": [],
       "meta": null,
       "extra": "allowed"
@@ -153,9 +153,9 @@ let test_homogeneous_arrays () =
   assert_err_contains "non-array rejected for :array" ~needle:":array"
     (T.validate_field_value (T.TArray T.TString) (`String "not-array"));
   (* :array (ref user) *)
-  let ref_u1 = `Assoc [ ("ref", `List [ `String "user"; `String "u-1" ]) ] in
-  let ref_u2 = `Assoc [ ("ref", `List [ `String "user"; `String "u-2" ]) ] in
-  let ref_cal = `Assoc [ ("ref", `List [ `String "calendar"; `String "c-1" ]) ] in
+  let ref_u1 = `Assoc [ ("__ref__", `List [ `String "user"; `String "u-1" ]) ] in
+  let ref_u2 = `Assoc [ ("__ref__", `List [ `String "user"; `String "u-2" ]) ] in
+  let ref_cal = `Assoc [ ("__ref__", `List [ `String "calendar"; `String "c-1" ]) ] in
   assert_ok "array of matching refs"
     (T.validate_field_value (T.TArray (T.TRef "user")) (`List [ ref_u1; ref_u2 ]));
   assert_err_contains "array of mismatched ref rejected" ~needle:"element 1"
@@ -169,9 +169,10 @@ let test_homogeneous_arrays () =
        (`List [ `List [ `Int 1; `String "bad" ] ]))
 
 let test_ref_field_validation () =
-  let ref_user = `Assoc [ ("ref", `List [ `String "user"; `String "u-1" ]) ] in
-  let ref_other = `Assoc [ ("ref", `List [ `String "admin"; `String "u-1" ]) ] in
-  let ref_empty = `Assoc [ ("ref", `List [ `String "user"; `String "" ]) ] in
+  let ref_user = `Assoc [ ("__ref__", `List [ `String "user"; `String "u-1" ]) ] in
+  let ref_other = `Assoc [ ("__ref__", `List [ `String "admin"; `String "u-1" ]) ] in
+  let ref_empty = `Assoc [ ("__ref__", `List [ `String "user"; `String "" ]) ] in
+  let plain_user_ref_obj = `Assoc [ ("ref", `List [ `String "user"; `String "u-1" ]) ] in
   assert_ok "matching ref"
     (T.validate_field_value (T.TRef "user") ref_user);
   assert_err_contains "mismatched ref tag rejected (no subtyping)"
@@ -179,6 +180,9 @@ let test_ref_field_validation () =
     (T.validate_field_value (T.TRef "user") ref_other);
   assert_err_contains "empty ref id rejected" ~needle:"non-empty id"
     (T.validate_field_value (T.TRef "user") ref_empty);
+  assert_err_contains "plain user {\"ref\":...} object is not a __ref__ sentinel"
+    ~needle:"__ref__"
+    (T.validate_field_value (T.TRef "user") plain_user_ref_obj);
   assert_err_contains "bare string rejected for :ref" ~needle:":ref user"
     (T.validate_field_value (T.TRef "user") (`String "u-1"))
 
@@ -246,6 +250,22 @@ let test_deftype_parsing () =
          (T.validate_fields_typed ~declared:[] "{}")
    | _ -> fail "zero-field deftype failed");
 
+  (* Ordinary field names `subtype`, `parent`, `fields` allowed inside (fields ...) *)
+  let reserved_names_args =
+    [ Ast.VStr "card"
+    ; Ast.VList
+        [ Ast.VSymbol "fields"
+        ; Ast.VList [ Ast.VSymbol "subtype"; Ast.VSymbol ":string" ]
+        ; Ast.VList [ Ast.VSymbol "parent"; Ast.VSymbol ":ref"; Ast.VSymbol "card" ]
+        ; Ast.VList [ Ast.VSymbol "fields"; Ast.VSymbol ":json" ] ]
+    ]
+  in
+  (match C.parse_deftype_args reserved_names_args with
+   | Ok ("card", specs) ->
+       check int "3 fields named subtype/parent/fields" 3 (List.length specs)
+   | Ok (n, _) -> failf "unexpected name %s" n
+   | Error e -> failf "fields named subtype/parent/fields should succeed: %s" e);
+
   (* Invalid types rejected *)
   let bad_cases =
     [ ("unknown type :float",
@@ -300,11 +320,11 @@ let test_cyclic_type_graphs () =
   in
   assert_ok "self-cyclic node valid"
     (T.validate_fields_typed ~declared:node_specs
-       {|{"label":"child","parent":{"ref":["node","n-root"]}}|});
+       {|{"label":"child","parent":{"__ref__":["node","n-root"]}}|});
   assert_err_contains "self-cyclic node rejects wrong ref tag"
     ~needle:"expected :ref node"
     (T.validate_fields_typed ~declared:node_specs
-       {|{"label":"child","parent":{"ref":["user","u-1"]}}|});
+       {|{"label":"child","parent":{"__ref__":["user","u-1"]}}|});
 
   (* Mutual cycle: user -> :ref calendar, calendar -> :ref user *)
   let user_specs =
@@ -337,16 +357,18 @@ let test_cyclic_type_graphs () =
   in
   assert_ok "mutual cycle user valid"
     (T.validate_fields_typed ~declared:user_specs
-       {|{"name":"alice","primary_cal":{"ref":["calendar","c-1"]}}|});
+       {|{"name":"alice","primary_cal":{"__ref__":["calendar","c-1"]}}|});
   assert_ok "mutual cycle calendar valid"
     (T.validate_fields_typed ~declared:cal_specs
-       {|{"title":"Work","owner":{"ref":["user","u-1"]},"editors":[{"ref":["user","u-2"]}]}|})
+       {|{"title":"Work","owner":{"__ref__":["user","u-1"]},"editors":[{"__ref__":["user","u-2"]}]}|})
 
 let test_single_field_validation () =
   let specs =
     [ { T.field_name = "title"; field_type = T.TString }
+    ; { T.field_name = "start"; field_type = T.TTimestamptz }
     ; { T.field_name = "age"; field_type = T.TInt }
     ; { T.field_name = "owner"; field_type = T.TRef "user" }
+    ; { T.field_name = "tags"; field_type = T.TArray T.TString }
     ]
   in
   assert_ok "single int field valid"
@@ -354,7 +376,51 @@ let test_single_field_validation () =
   assert_err_contains "single int field rejects string" ~needle:":int"
     (T.validate_single_field_typed ~declared:specs ~field:"age" (`String "thirty"));
   assert_err_contains "unknown single field rejected" ~needle:"unknown field"
-    (T.validate_single_field_typed ~declared:specs ~field:"bogus" (`String "x"))
+    (T.validate_single_field_typed ~declared:specs ~field:"bogus" (`String "x"));
+  (* Crud.validate_update_field_value: :string keeps "42"/"true"/"null" as JSON strings *)
+  List.iter
+    (fun s ->
+       match C.validate_update_field_value ~declared:specs ~field:"title" (Ast.VStr s) with
+       | Ok (`String got) -> check string ("update-field :string keeps " ^ s) s got
+       | Ok other ->
+           failf "update-field :string %S coerced unexpectedly to %s" s
+             (Yojson.Safe.to_string other)
+       | Error e -> failf "update-field :string %S rejected: %s" s e)
+    [ "42"; "true"; "null"; "[1,2]"; "hello" ];
+  (* :string still rejects an actual VInt *)
+  (match C.validate_update_field_value ~declared:specs ~field:"title" (Ast.VInt 42L) with
+   | Error msg -> check bool "VInt rejected for :string" true (contains ~needle:":string" msg)
+   | Ok _ -> fail "VInt should be rejected for :string");
+  (* :ref accepts VRef of matching type and rejects mismatched VRef *)
+  (match
+     C.validate_update_field_value ~declared:specs ~field:"owner"
+       (Ast.VRef ("user", "u-1"))
+   with
+   | Ok j ->
+       check string "VRef serialized with __ref__"
+         {|{"__ref__":["user","u-1"]}|} (Yojson.Safe.to_string j)
+   | Error e -> failf "VRef rejected for :ref user: %s" e);
+  (match
+     C.validate_update_field_value ~declared:specs ~field:"owner"
+       (Ast.VRef ("calendar", "c-1"))
+   with
+   | Error msg ->
+       check bool "mismatched VRef rejected" true (contains ~needle:"no subtyping" msg)
+   | Ok _ -> fail "mismatched VRef should be rejected");
+  (* :int accepts VInt and legacy numeric VStr, rejects non-numeric VStr *)
+  (match C.validate_update_field_value ~declared:specs ~field:"age" (Ast.VInt 7L) with
+   | Ok (`Intlit "7") -> ()
+   | _ -> fail "VInt 7 should pass :int");
+  (match C.validate_update_field_value ~declared:specs ~field:"age" (Ast.VStr "7") with
+   | Ok (`Int 7) -> ()
+   | _ -> fail "legacy numeric VStr \"7\" should pass :int");
+  (* :array :string accepts VList of VStr *)
+  (match
+     C.validate_update_field_value ~declared:specs ~field:"tags"
+       (Ast.VList [ Ast.VStr "a"; Ast.VStr "b" ])
+   with
+   | Ok (`List [ `String "a"; `String "b" ]) -> ()
+   | _ -> fail "VList of VStr should pass :array :string")
 
 (* ---- 4. Tagged (ref ...) values, JSON/dict codecs, and eager (deref ...) ---- *)
 
@@ -378,15 +444,40 @@ let test_ref_values_and_eager_deref () =
   check bool "equal? different types" true
     (eval_session sess "(equal? (ref 'user \"u-1\") (ref 'calendar \"u-1\"))"
      = Ast.VBool false);
-  (* JSON & dict-set / dict-get round-trip *)
+  (* JSON & dict-set / dict-get round-trip using reserved __ref__ marker *)
   check bool "dict-set + dict-get VRef roundtrip" true
     (eval_session sess
        "(equal? (dict-get (dict-set \"{}\" \"owner\" (ref 'user \"u-9\")) \"owner\") (ref 'user \"u-9\"))"
      = Ast.VBool true);
+  check bool "json-emit uses reserved __ref__ marker" true
+    (eval_session sess "(json-emit (ref 'user \"u-9\"))"
+     = Ast.VStr {|{"__ref__":["user","u-9"]}|});
   check bool "json-emit + json-parse VRef roundtrip" true
     (eval_session sess
        "(equal? (json-parse (json-emit (ref 'user \"u-9\"))) (ref 'user \"u-9\"))"
      = Ast.VBool true);
+  (* Arbitrary user JSON {"ref":["heads","main"]} must NOT be hijacked into VRef *)
+  check bool "user JSON {\"ref\":[\"heads\",\"main\"]} is NOT a VRef" true
+    (eval_session sess
+       "(ref? (json-parse \"{\\\"ref\\\":[\\\"heads\\\",\\\"main\\\"]}\"))"
+     = Ast.VBool false);
+  check bool "user JSON {\"ref\":[\"heads\",\"main\"]} stays a normal dict" true
+    (eval_session sess
+       "(equal? (dict-get (json-parse \"{\\\"ref\\\":[\\\"heads\\\",\\\"main\\\"]}\") \"ref\") (list \"heads\" \"main\"))"
+     = Ast.VBool true);
+  check bool "legacy dict-get does not hijack {\"ref\":[\"heads\",\"main\"]}" true
+    (eval_session sess
+       "(ref? (dict-get \"{\\\"x\\\":{\\\"ref\\\":[\\\"heads\\\",\\\"main\\\"]}}\" \"x\"))"
+     = Ast.VBool false);
+  (* Empty tags in __ref__ must NOT construct a VRef *)
+  check bool "{\"__ref__\":[\"\",\"\"]} does NOT decode as VRef" true
+    (eval_session sess
+       "(ref? (json-parse \"{\\\"__ref__\\\":[\\\"\\\",\\\"\\\"]}\"))"
+     = Ast.VBool false);
+  check bool "{\"__ref__\":[\"user\",\"   \"]} does NOT decode as VRef" true
+    (eval_session sess
+       "(ref? (json-parse \"{\\\"__ref__\\\":[\\\"user\\\",\\\"   \\\"]}\"))"
+     = Ast.VBool false);
   (* Invalid ref construction rejected *)
   let raises_interp code =
     try ignore (eval_session sess code); false
@@ -408,24 +499,35 @@ let test_ref_values_and_eager_deref () =
     (eval_session sess
        "(get 'user (ref 'user \"00000000-0000-0000-0000-000000000001\"))"
      = Ast.VNil);
-  (* Call-time mismatch MUST raise BEFORE touching DB *)
-  let check_type_mismatch label code =
+  (* Call-time mismatch MUST raise BEFORE touching DB and report the calling prim *)
+  let check_type_mismatch label ~expected_prim code =
     try
       ignore (eval_session sess code);
       failf "%s: expected type-mismatch error" label
     with
-    | Ast.Interp_error (Ast.Prim_error (_, msg, kind)) ->
+    | Ast.Interp_error (Ast.Prim_error (prim_name, msg, kind)) ->
+        check string (label ^ " prim") expected_prim prim_name;
         check string (label ^ " kind") "type-mismatch" kind;
         check bool (label ^ " mentions mismatch") true
           (contains ~needle:"ref type mismatch" msg)
     | exn -> failf "%s: unexpected exn %s" label (Printexc.to_string exn)
   in
-  check_type_mismatch "deref mismatched expected type"
+  check_type_mismatch "deref mismatched expected type" ~expected_prim:"deref"
     "(deref (ref 'calendar \"00000000-0000-0000-0000-000000000001\") 'user)";
-  check_type_mismatch "get mismatched ref tag"
+  check_type_mismatch "get mismatched ref tag" ~expected_prim:"get"
     "(get 'user (ref 'calendar \"00000000-0000-0000-0000-000000000001\"))";
   check bool "deref rejects plain string" true
     (raises_interp "(deref \"00000000-0000-0000-0000-000000000001\")");
+  (* update-field prim accepts VRef (reaches no-DB failed error, not bad-args) *)
+  (match
+     eval_session sess
+       "(update-field 'event \"00000000-0000-0000-0000-000000000001\" \"owner\" (ref 'user \"u-1\"))"
+   with
+   | _ -> fail "expected no-DB error on update-field with VRef"
+   | exception Ast.Interp_error (Ast.Prim_error ("update-field", _, "failed")) -> ()
+   | exception exn ->
+       failf "update-field with VRef raised unexpected exn: %s"
+         (Printexc.to_string exn));
 
   (* Real Nopales eval of spec (deftype ...) + rejection of inheritance *)
   check bool "eval spec deftype succeeds on no-DB store" true

@@ -136,7 +136,7 @@
             "")
           (html/tag "script" ""
             (string-append
-              "var raw='" (workout-ksf-cjc/cjc-data-js) "';"
+              "var raw=\"" (string-replace (json-escape (workout-ksf-cjc/cjc-data-js)) "<" "\\u003c") "\";"
               "var pts=raw?raw.split(',').map(function(s){var p=s.split(':');return[p[0],parseInt(p[1],10)||0];}):[];"
               "var c=document.getElementById('cjcChart');"
               "if(c&&typeof Chart!=='undefined'){new Chart(c,{type:'line',data:{labels:pts.map(function(x){return x[0];}),"
@@ -149,7 +149,7 @@
                 (html/text " · ")
                 (html/a "/workout/chart" "All-sets chart")
                 (html/text " · ")
-                (html/a "/workout" "<- Workout home"))))))))
+                (html/a "/workout" (html/text "<- Workout home")))))))))
   "KSF CJC 20kg agenda page: current program, what's next, recent 8 sessions, chart, and log links.")
 
 (route "/workout/cjc" "workout-ksf-cjc/agenda" "private")

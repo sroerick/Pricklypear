@@ -88,9 +88,23 @@ type mock_session = {
   sets_done : int;
 }
 
+let json_esc s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | '"' -> Buffer.add_string b "\\\""
+      | '\\' -> Buffer.add_string b "\\\\"
+      | '\n' -> Buffer.add_string b "\\n"
+      | '\r' -> Buffer.add_string b "\\r"
+      | '\t' -> Buffer.add_string b "\\t"
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.contents b
+
 let mk_session_pair (s : mock_session) : Ast.value =
   let json =
-    Printf.sprintf {|{"date":"%s","program":"%s"}|} s.date s.program
+    Printf.sprintf {|{"date":"%s","program":"%s"}|}
+      (json_esc s.date) (json_esc s.program)
   in
   Ast.VPair (Ast.VStr s.id, Ast.VStr json)
 
@@ -249,14 +263,16 @@ let test_agenda_render_assert () =
     (contains ~needle:"<canvas id=\"cjcChart\"" html);
   Alcotest.(check bool) "contains Chart.js init" true
     (contains ~needle:"new Chart(" html);
-  Alcotest.(check bool) "chart CSV is quoted and chronological" true
-    (contains ~needle:"var raw='2026-09-28:34," html
-     && contains ~needle:",2026-10-18:54';" html);
-  (* 5. Unescaped log-flow links *)
+  Alcotest.(check bool) "chart CSV is JSON-quoted and chronological" true
+    (contains ~needle:"var raw=\"2026-09-28:34," html
+     && contains ~needle:",2026-10-18:54\";" html);
+  (* 5. Unescaped log-flow links + escaped anchor text *)
   Alcotest.(check bool) "links to /workout/log" true
     (contains ~needle:"href=\"/workout/log\"" html);
   Alcotest.(check bool) "links to /workout" true
     (contains ~needle:"href=\"/workout\"" html);
+  Alcotest.(check bool) "home link text is HTML-escaped" true
+    (contains ~needle:"&lt;- Workout home" html);
   Alcotest.(check bool) "anchors are NOT HTML-escaped" false
     (contains ~needle:"&lt;a " html)
 
@@ -283,9 +299,33 @@ let test_agenda_empty_history () =
     (contains ~needle:"No KSF sessions logged yet." html);
   Alcotest.(check bool) "chart still present with empty raw" true
     (contains ~needle:"<canvas id=\"cjcChart\"" html
-     && contains ~needle:"var raw='';" html);
+     && contains ~needle:"var raw=\"\";" html);
   Alcotest.(check bool) "log link present on empty history" true
     (contains ~needle:"href=\"/workout/log\"" html)
+
+let test_agenda_cleared_60_branch () =
+  let sessions =
+    [ { id = "s-clear"; date = "2026-10-20"; program = "ksf"; sets_done = 60 } ]
+  in
+  let rt = make_env ~sessions () in
+  let html = html_of_val (eval rt "(workout-ksf-cjc/agenda)") in
+  Alcotest.(check bool) "cleared >= 60 branch rendered in what's next" true
+    (contains ~needle:"Cleared 60/60 on 2026-10-20" html)
+
+let test_agenda_xss_escaping () =
+  let evil_date = "2026-10-18'\"\\</script><script>alert(1)</script>" in
+  let sessions =
+    [ { id = "s-xss"; date = evil_date; program = "ksf"; sets_done = 42 } ]
+  in
+  let rt = make_env ~sessions () in
+  let html = html_of_val (eval rt "(workout-ksf-cjc/agenda)") in
+  (* Only the two legitimate closing script tags (Chart.js CDN + inline) may exist. *)
+  Alcotest.(check int) "no raw </script> breakout in HTML" 2
+    (count_occurrences ~needle:"</script>" html);
+  Alcotest.(check bool) "inline script escapes < as \\u003c" true
+    (contains ~needle:"\\u003c/script>" html);
+  Alcotest.(check bool) "inline script escapes double-quote and backslash" true
+    (contains ~needle:"'\\\"\\\\\\u003c/script>" html)
 
 let () =
   Alcotest.run "workout_ksf_cjc"
@@ -298,4 +338,8 @@ let () =
         ; Alcotest.test_case "agenda with in-progress KSF session" `Quick
             test_agenda_in_progress_resume
         ; Alcotest.test_case "agenda with empty history" `Quick
-            test_agenda_empty_history ] ) ]
+            test_agenda_empty_history
+        ; Alcotest.test_case "agenda cleared >= 60 next-session branch" `Quick
+            test_agenda_cleared_60_branch
+        ; Alcotest.test_case "agenda escapes adversarial script payload (no XSS)" `Quick
+            test_agenda_xss_escaping ] ) ]

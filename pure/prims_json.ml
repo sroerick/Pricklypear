@@ -112,7 +112,9 @@ let rec json_to_value (j : Yojson.Safe.t) : value =
   | `Float f -> VFloat f
   | `String s -> VStr s
   | `List xs -> VList (List.map json_to_value xs)
-  | `Assoc [ ("ref", `List [ `String t; `String i ]) ] -> VRef (t, i)
+  | `Assoc [ ("__ref__", `List [ `String t; `String i ]) ]
+    when String.trim t <> "" && String.trim i <> "" ->
+      VRef (String.trim t, String.trim i)
   | `Assoc kvs ->
       (* json-values-alist: an object decodes to an ALIST — VList of
          VPair (VStr key, value), recursive. Parsed data crosses the
@@ -170,7 +172,7 @@ let rec value_to_json (v : value) : Yojson.Safe.t =
         | tail -> List.rev (tail :: acc)
       in
       `List (List.map value_to_json (unwind [] (VPair (a, b))))
-  | VRef (t, i) -> `Assoc [ ("ref", `List [ `String t; `String i ]) ]
+  | VRef (t, i) -> `Assoc [ ("__ref__", `List [ `String t; `String i ]) ]
   | other -> `String (Pricklypear_lisp.Reader.pp_value other)
 
 (* alist operand detection: returns the (key, value) pairs in
@@ -211,8 +213,9 @@ let prim_dict_get args =
                  | Some (`Float f) -> VStr (string_of_float f)
                  | Some (`Bool b) -> VStr (string_of_bool b)
                  | Some (`Null) -> VNil
-                 | Some (`Assoc [ ("ref", `List [ `String t; `String i ]) ]) ->
-                     VRef (t, i)
+                 | Some (`Assoc [ ("__ref__", `List [ `String t; `String i ]) ])
+                   when String.trim t <> "" && String.trim i <> "" ->
+                     VRef (String.trim t, String.trim i)
                  | Some (#Yojson.Safe.t as v) ->
                      VStr (Yojson.Safe.to_string v)
                  | None -> VNil)
@@ -230,7 +233,7 @@ let prim_dict_set args =
       let key = coerce_str ~ctx:"dict-set" key_v in
       let v_json =
         match value_v with
-        | VRef (t, i) -> `Assoc [ ("ref", `List [ `String t; `String i ]) ]
+        | VRef (t, i) -> `Assoc [ ("__ref__", `List [ `String t; `String i ]) ]
         | _ ->
             let value = coerce_str ~ctx:"dict-set" value_v in
             (* Try parsing the value as JSON (so callers can pass nested

@@ -879,7 +879,7 @@ let rec validate_field_value (ty : field_type) (v : Yojson.Safe.t)
       else Error (Printf.sprintf "expected :timestamptz (ISO-8601 with tz), got %S" s)
   | TTimestamptz, other ->
       Error (Printf.sprintf "expected :timestamptz, got %s" (json_kind_name other))
-  | TRef expected, `Assoc [ ("ref", `List [ `String got_ty; `String id ]) ] ->
+  | TRef expected, `Assoc [ ("__ref__", `List [ `String got_ty; `String id ]) ] ->
       if String.trim id = "" then
         Error (Printf.sprintf "expected :ref %s with non-empty id" expected)
       else if String.equal got_ty expected then Ok ()
@@ -889,7 +889,7 @@ let rec validate_field_value (ty : field_type) (v : Yojson.Safe.t)
              expected got_ty)
   | TRef expected, other ->
       Error
-        (Printf.sprintf "expected :ref %s (tagged {\"ref\":[\"%s\",\"<id>\"]}), got %s"
+        (Printf.sprintf "expected :ref %s (tagged {\"__ref__\":[\"%s\",\"<id>\"]}), got %s"
            expected expected (json_kind_name other))
   | TArray elem_ty, `List xs ->
       let rec check idx = function

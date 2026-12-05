@@ -66,7 +66,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
           Crud.get t.store ~type_name ~id
       | [ Pricklypear_lisp.Ast.VStr type_name;
           Pricklypear_lisp.Ast.VRef (ref_type, id) ] ->
-          Crud.deref_typed t.store ~expected_type:type_name ~ref_type ~id
+          Crud.deref_typed ~prim:"get" t.store ~expected_type:type_name
+            ~ref_type ~id
       | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("get", "bad args (need type, id or ref)", "bad-args")))));
 
   (* (deref ref) | (deref ref 'expected-type) -> VStr fields-json | VNil.
@@ -131,9 +132,10 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("update", "bad args (need type, id, fields)", "bad-args"))))));
 
-  (* (update-field 'type id "field" "value") -> VStr id | VNil.
-      Ergonomic shorthand: composes get + dict-set + update in one prim.
-      Lands it18 (2026-07-06); resolves the it14 "verbose round-trip syntax" TODO. *)
+  (* (update-field 'type id "field" value) -> VStr id | VNil.
+      Accepts typed Lisp values (VStr, VInt, VBool, VRef, VList, etc.) so
+      typed fields (:string/:int/:bool/:ref/:array) update cleanly without
+      JSON-string coercion breaking numeric-looking strings or VRef values. *)
   register_crud "update-field"
     (fun args ->
       let uname = actor () in
@@ -143,8 +145,9 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | [ Pricklypear_lisp.Ast.VStr type_name;
             Pricklypear_lisp.Ast.VStr id;
             Pricklypear_lisp.Ast.VStr field;
-            Pricklypear_lisp.Ast.VStr value ] ->
-            Crud.update_field_guarded t.store ~type_name ~id ~field ~value ~caller:uname
+            value ] ->
+            Crud.update_field_value_guarded t.store ~type_name ~id ~field ~value
+              ~caller:uname
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("update-field", "bad args (need type, id, field, value)", "bad-args"))))));
 
