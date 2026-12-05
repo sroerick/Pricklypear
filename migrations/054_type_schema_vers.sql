@@ -1,6 +1,9 @@
--- Pricklypear migration 053: type_defs schema_vers + migrated projection
+-- Pricklypear migration 054: type_defs schema_vers + migrated projection
+-- and open broadcast space for user-plan.
 --
--- Spec: borge/migrations.borg#migrations/branching-interaction.
+-- Specs:
+--   - borge/migrations.borg#migrations/branching-interaction
+--   - borge/multi-user.borg#multi-user/user-plan
 --
 -- type_defs has carried `migrated boolean NOT NULL DEFAULT false` and
 -- `schema_vers integer NOT NULL DEFAULT 1` since 001_branches.sql, but the
@@ -9,8 +12,10 @@
 --   1. Mirrors `migrated` and `schema_vers` in tree_mirror_type_defs() and
 --      tree_from_nodes() (preserving every other branch of 039_acted_by.sql).
 --   2. Appends `migrated` and `schema_vers` to tree_type_defs via CREATE OR
---      REPLACE VIEW (no DROP, existing column order unchanged).
+--      REPLACE VIEW (preserving existing column order in place).
 --   3. Marks pre-existing system/main type_defs rows as migrated = true.
+--   4. Idempotently seeds the open `user-plans` data space and admits
+--      `user-plan` so fresh DBs work even when non-admin users write first.
 
 CREATE OR REPLACE FUNCTION tree_mirror_type_defs() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -132,10 +137,10 @@ LEFT JOIN type_defs td
 WHERE n.kind = 'type';
 
 -- Existing system/main declarations are already live on main; mark migrated=true
--- (guarded on schema_migrations version 53 so re-runs are no-ops).
+-- (guarded on schema_migrations version 54 so re-runs are no-ops).
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 53) THEN
+  IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 54) THEN
     UPDATE type_defs
        SET migrated = true
      WHERE branch_id = '00000000-0000-0000-0000-000000000001'::uuid
@@ -143,6 +148,17 @@ BEGIN
   END IF;
 END $$;
 
+-- Seed the open `user-plans` broadcast space and admit `user-plan`
+-- idempotently so non-admin first writers never stall waiting for admin
+-- admission (borge/multi-user.borg#multi-user/user-plan).
+INSERT INTO data_spaces (name, owner, open)
+VALUES ('user-plans', 'system', true)
+ON CONFLICT (name) DO UPDATE SET open = true;
+
+INSERT INTO data_space_types (type_name, space, admitted_by)
+VALUES ('user-plan', 'user-plans', 'system')
+ON CONFLICT (type_name) DO NOTHING;
+
 INSERT INTO schema_migrations (version, description)
-SELECT 53, 'type_defs schema_vers and migrated projection on tree_type_defs and mirrors'
-WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 53);
+SELECT 54, 'type_defs schema_vers/migrated projection and user-plans open space seed'
+WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 54);

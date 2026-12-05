@@ -1030,26 +1030,32 @@ let parse_pg_bool (s : string) : bool =
 
 let lookup_type_schema_on_conn (conn : Store_db.conn) ~(branch_id : string)
     ~(own_only : bool) ~(name : string) : Tree_store.type_schema option =
+  (* Read directly from tree_nodes.payload (with type_defs fallback for
+     pre-054 rows) so migrated/schema_vers writes are immediately visible
+     inside the same transaction before deferred mirror triggers fire. *)
   let sql =
     if own_only then
-      "SELECT td.fields::text, " ^
-      "       COALESCE(raw_td.schema_vers, 1)::text, " ^
-      "       COALESCE(raw_td.migrated, td.branch_id = '" ^ system_main_id ^ "'::uuid)::text " ^
-      "FROM " ^ Store_common.ty_rel () ^ " td " ^
+      "SELECT (n.payload->'body')::text, " ^
+      "       COALESCE((n.payload->>'schema_vers')::integer, raw_td.schema_vers, 1)::text, " ^
+      "       COALESCE((n.payload->>'migrated')::boolean, raw_td.migrated, " ^
+      "                tree_path_branch(n.path) = '" ^ system_main_id ^ "'::uuid)::text " ^
+      "FROM tree_nodes n " ^
       "LEFT JOIN type_defs raw_td " ^
-      "  ON raw_td.branch_id = td.branch_id AND raw_td.name = td.name " ^
-      "WHERE td.branch_id = $1 AND td.name = $2 " ^
+      "  ON raw_td.branch_id = tree_path_branch(n.path) AND raw_td.name = n.def_name " ^
+      "WHERE n.kind = 'type' " ^
+      "  AND tree_path_branch(n.path) = $1::uuid AND n.def_name = $2 " ^
       "LIMIT 1"
     else
       Store_common.chain_sql
-        ("SELECT td.fields::text, " ^
-         "       COALESCE(raw_td.schema_vers, 1)::text, " ^
-         "       COALESCE(raw_td.migrated, td.branch_id = '" ^ system_main_id ^ "'::uuid)::text " ^
-         "FROM " ^ Store_common.ty_rel () ^ " td " ^
-         "JOIN chain ON td.branch_id = chain.id " ^
+        ("SELECT (n.payload->'body')::text, " ^
+         "       COALESCE((n.payload->>'schema_vers')::integer, raw_td.schema_vers, 1)::text, " ^
+         "       COALESCE((n.payload->>'migrated')::boolean, raw_td.migrated, " ^
+         "                tree_path_branch(n.path) = '" ^ system_main_id ^ "'::uuid)::text " ^
+         "FROM tree_nodes n " ^
+         "JOIN chain ON tree_path_branch(n.path) = chain.id " ^
          "LEFT JOIN type_defs raw_td " ^
-         "  ON raw_td.branch_id = td.branch_id AND raw_td.name = td.name " ^
-         "WHERE td.name = $2 " ^
+         "  ON raw_td.branch_id = tree_path_branch(n.path) AND raw_td.name = n.def_name " ^
+         "WHERE n.kind = 'type' AND n.def_name = $2 " ^
          "ORDER BY chain.depth ASC LIMIT 1")
   in
   let rows =
@@ -1096,10 +1102,10 @@ let lookup_main_type_schema (t : Store_db.t) ~(name : string)
           ~own_only:true ~name
       with exn -> Store_db.reraise ~op:"lookup_main_type_schema" exn)
 
-let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
-    ~(author : string) : unit =
+let persist_type_checked (t : Store_db.t) ~(name : string)
+    ~(fields : string list) ~(author : string) : (unit, string) result =
   match t.conn with
-  | None -> ()
+  | None -> Ok ()
   | Some conn ->
       (try
           let is_main = t.branch_id = system_main_id in
@@ -1107,11 +1113,11 @@ let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
             lookup_type_schema_on_conn conn ~branch_id:system_main_id
               ~own_only:true ~name
           in
-          let next_fields, next_vers, migrated =
+          let planned =
             if is_main then
               match Tree_store.plan_type_migration ~main:main_schema ~proposal:fields with
-              | Ok plan -> (plan.next_fields, plan.next_schema_vers, true)
-              | Error msg -> failwith ("persist_type " ^ name ^ ": " ^ msg)
+              | Ok plan -> Ok (plan.next_fields, plan.next_schema_vers, true)
+              | Error msg -> Error (Printf.sprintf "deftype %s: %s" name msg)
             else
               (* Non-main branch proposes a type change (migrated=false).
                  Does NOT touch system/main or shared data tables until
@@ -1125,24 +1131,34 @@ let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
                     in
                     if added then m.schema_vers + 1 else m.schema_vers
               in
-              (fields, vers, false)
+              Ok (fields, vers, false)
           in
-          let fields_json =
-            Yojson.Safe.to_string
-              (`List (List.map (fun s -> `String s) next_fields)) in
-          ignore
-            (Tree_store.upsert_type ~migrated ~schema_vers:next_vers conn
-               ~branch_id:t.branch_id ~name ~fields_json ~author);
-          ignore
-            (Store_db.exec conn
-               ~params:
-                 [ Pgx.Value.of_string (if migrated then "true" else "false")
-                 ; Pgx.Value.of_string (string_of_int next_vers)
-                 ; Pgx.Value.of_string t.branch_id
-                 ; Pgx.Value.of_string name ]
-               "UPDATE type_defs SET migrated = $1::boolean, schema_vers = $2::int \
-                WHERE branch_id = $3 AND name = $4")
+          match planned with
+          | Error msg -> Error msg
+          | Ok (next_fields, next_vers, migrated) ->
+              let fields_json =
+                Yojson.Safe.to_string
+                  (`List (List.map (fun s -> `String s) next_fields)) in
+              ignore
+                (Tree_store.upsert_type ~migrated ~schema_vers:next_vers conn
+                   ~branch_id:t.branch_id ~name ~fields_json ~author);
+              ignore
+                (Store_db.exec conn
+                   ~params:
+                     [ Pgx.Value.of_string (if migrated then "true" else "false")
+                     ; Pgx.Value.of_string (string_of_int next_vers)
+                     ; Pgx.Value.of_string t.branch_id
+                     ; Pgx.Value.of_string name ]
+                   "UPDATE type_defs SET migrated = $1::boolean, schema_vers = $2::int \
+                    WHERE branch_id = $3 AND name = $4");
+              Ok ()
     with exn -> Store_db.reraise ~op:"persist_type" exn)
+
+let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
+    ~(author : string) : unit =
+  match persist_type_checked t ~name ~fields ~author with
+  | Ok () -> ()
+  | Error msg -> invalid_arg msg
 
 (** Migrate a branch's proposed [type_defs] entry for [name] onto system/main
     (borge/migrations.borg#migrations/branching-interaction).
@@ -1207,7 +1223,9 @@ let migrate_type_proposal (t : Store_db.t) ~(source_id : string)
                                ; Pgx.Value.of_string source_id
                                ; Pgx.Value.of_string name ]
                              "UPDATE type_defs SET migrated = true, schema_vers = $1::int \
-                              WHERE branch_id = $2 AND name = $3"));
+                              WHERE branch_id = $2 AND name = $3");
+                        Tree_store.recompute_head_hash conn
+                          ~branch_id:source_id);
                       Tree_store.recompute_head_hash conn
                         ~branch_id:system_main_id;
                       Ok plan)))

@@ -571,3 +571,11 @@
  (modules user_plan_test)
  (deps ../../libs/std/lib.pp ../../libs/html/lib.pp ../../libs/plan/lib.pp)
  (libraries pricklypear-image pricklypear-lisp alcotest unix))
+
+; Unit tests for the find-text-fts PostgreSQL FTS primitive
+; (borge/dabar.borg#dabar/search-fts): registration, effect classification,
+; SQL query builder, and no-DB Nopales eval / arg validation.
+(test
+ (name find_text_fts_test)
+ (modules find_text_fts_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest))

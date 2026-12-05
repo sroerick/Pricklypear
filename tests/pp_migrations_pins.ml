@@ -106,17 +106,18 @@ let () =
   check "migrations/006_route_visibility.sql" m006
     "ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'private'";
 
-  (* (d) the per-type migration state the chapter validates against, plus 053
-         mirror/view projection for migrated + schema_vers. *)
+  (* (d) the per-type migration state the chapter validates against, plus 054
+         mirror/view projection for migrated + schema_vers and user-plans seed. *)
   check "migrations/001_branches.sql" m001
     "migrated    boolean NOT NULL DEFAULT false";
   check "migrations/001_branches.sql" m001
     "schema_vers integer NOT NULL DEFAULT 1";
-  let m053 = read "../migrations/053_type_schema_vers.sql" in
-  check "migrations/053_type_schema_vers.sql" m053 "CREATE OR REPLACE VIEW tree_type_defs";
-  check "migrations/053_type_schema_vers.sql" m053 "'schema_vers', NEW.schema_vers";
-  check "migrations/053_type_schema_vers.sql" m053
-    "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 53)";
+  let m054 = read "../migrations/054_type_schema_vers.sql" in
+  check "migrations/054_type_schema_vers.sql" m054 "CREATE OR REPLACE VIEW tree_type_defs";
+  check "migrations/054_type_schema_vers.sql" m054 "'schema_vers', NEW.schema_vers";
+  check "migrations/054_type_schema_vers.sql" m054 "VALUES ('user-plans', 'system', true)";
+  check "migrations/054_type_schema_vers.sql" m054
+    "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 54)";
 
   (* (e) the chapter keeps its subsections and stays inlined + implemented. *)
   let chapter = read "../borge/migrations.borg" in

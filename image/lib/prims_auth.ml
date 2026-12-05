@@ -948,64 +948,73 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
 
   (* (migrate-type source-ref 'type-name) -> VStr summary.
      Admin-only additive migration of a branch's proposed type_defs onto
-     system/main (borge/migrations.borg#migrations/branching-interaction). *)
+     system/main (borge/migrations.borg#migrations/branching-interaction).
+     Delegated sessions are rejected FIRST (even when acting for an admin
+     owner); admin status is DB-verified via is_verified_admin (never
+     trusting stale mutable t.manifest.username). *)
   Primitives.register tbl "migrate-type"
     (fun args ->
-      let coerce_str = function
-        | Pricklypear_lisp.Ast.VStr s | Pricklypear_lisp.Ast.VSymbol s -> Some s
-        | _ -> None
-      in
-      match args with
-      | [ src_v; name_v ] -> (
-          match coerce_str src_v, coerce_str name_v with
-          | Some source_ref, Some type_name ->
-              if
-                not (Prims_db_common.is_verified_admin ~t ())
-                && t.manifest.username <> "admin"
-                && t.manifest.username <> "system"
-              then
+      if Session_types.restricted t then
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error
+                ("migrate-type", "denied for delegated sessions", "denied")))
+      else
+        let coerce_str = function
+          | Pricklypear_lisp.Ast.VStr s | Pricklypear_lisp.Ast.VSymbol s -> Some s
+          | _ -> None
+        in
+        match args with
+        | [ src_v; name_v ] -> (
+            match coerce_str src_v, coerce_str name_v with
+            | Some source_ref, Some type_name ->
+                let uname = caller_username () in
+                if
+                  not (Prims_db_common.is_verified_admin ~t ())
+                  && uname <> "system"
+                then
+                  raise
+                    (Pricklypear_lisp.Ast.Interp_error
+                       (Pricklypear_lisp.Ast.Prim_error
+                          ("migrate-type", "requires admin", "denied")))
+                else
+                  let owner, name =
+                    match String.split_on_char '/' source_ref with
+                    | [ o; n ] when o <> "" && n <> "" -> (o, n)
+                    | _ -> ("", source_ref)
+                  in
+                  (match Store.lookup_branch_id_by_name t.store ~owner ~name with
+                   | None ->
+                       raise
+                         (Pricklypear_lisp.Ast.Interp_error
+                            (Pricklypear_lisp.Ast.Prim_error
+                               ("migrate-type", "no such source branch: " ^ source_ref, "not-found")))
+                   | Some source_id -> (
+                       match
+                         Store.migrate_type_proposal t.store ~source_id
+                           ~name:type_name ~author:uname
+                       with
+                       | Error msg ->
+                           raise
+                             (Pricklypear_lisp.Ast.Interp_error
+                                (Pricklypear_lisp.Ast.Prim_error
+                                   ("migrate-type", msg, "failed")))
+                       | Ok plan ->
+                           Pricklypear_lisp.Ast.VStr
+                             (Printf.sprintf
+                                "migrated type %s -> system/main (schema_vers=%d, added=%d)"
+                                type_name plan.next_schema_vers
+                                (List.length plan.added_fields))))
+            | _ ->
                 raise
                   (Pricklypear_lisp.Ast.Interp_error
                      (Pricklypear_lisp.Ast.Prim_error
-                        ("migrate-type", "requires admin", "denied")))
-              else
-                let owner, name =
-                  match String.split_on_char '/' source_ref with
-                  | [ o; n ] when o <> "" && n <> "" -> (o, n)
-                  | _ -> ("", source_ref)
-                in
-                (match Store.lookup_branch_id_by_name t.store ~owner ~name with
-                 | None ->
-                     raise
-                       (Pricklypear_lisp.Ast.Interp_error
-                          (Pricklypear_lisp.Ast.Prim_error
-                             ("migrate-type", "no such source branch: " ^ source_ref, "not-found")))
-                 | Some source_id -> (
-                     match
-                       Store.migrate_type_proposal t.store ~source_id
-                         ~name:type_name ~author:(caller_username ())
-                     with
-                     | Error msg ->
-                         raise
-                           (Pricklypear_lisp.Ast.Interp_error
-                              (Pricklypear_lisp.Ast.Prim_error
-                                 ("migrate-type", msg, "failed")))
-                     | Ok plan ->
-                         Pricklypear_lisp.Ast.VStr
-                           (Printf.sprintf
-                              "migrated type %s -> system/main (schema_vers=%d, added=%d)"
-                              type_name plan.next_schema_vers
-                              (List.length plan.added_fields))))
-          | _ ->
-              raise
-                (Pricklypear_lisp.Ast.Interp_error
-                   (Pricklypear_lisp.Ast.Prim_error
-                      ("migrate-type", "need source-ref and type name", "bad-args"))))
-      | _ ->
-          raise
-            (Pricklypear_lisp.Ast.Interp_error
-               (Pricklypear_lisp.Ast.Prim_error
-                  ("migrate-type", "need source-ref and type name", "bad-args"))));
+                        ("migrate-type", "need source-ref and type name", "bad-args"))))
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("migrate-type", "need source-ref and type name", "bad-args"))));
 
   (* (current-branch) -> VStr *)
   Primitives.register_sync tbl "current-branch"

@@ -8,21 +8,32 @@
 
 (define plan/ensure-space
   (lambda ()
-    (if (space-exists? plan/open-space)
-      #t
+    (if (string-eq (as-str (whoami)) "anonymous")
+      #f
       (guard
         (lambda (e) #f)
         (seq
-          (space-create plan/open-space (quote open))
-          (space-admit (quote user-plan) plan/open-space)
+          (if (space-exists? plan/open-space)
+            #t
+            (space-create plan/open-space (quote open)))
+          (guard
+            (lambda (e) #f)
+            (space-admit (quote user-plan) plan/open-space))
           #t))))
   "Create the shared open user-plans space and admit user-plan (idempotent,
-best-effort; first writer races safely). Repair of post-013 confinement so
-(plan-of user) and (plan-list) are readable across authenticated users.")
+best-effort; mirrors todo/ensure-space). Anonymous is a no-op; space-admit
+always runs under guard even when the space already exists so a non-admin
+first writer never poisons later admin admission.")
 
 (define plan/all-rows
-  (lambda () (rows (quote user-plan) 200))
-  "Retrieve up to 200 plan rows")
+  (lambda ()
+    (list/filter
+      (lambda (row)
+        (string-eq
+          (plan/row-author row)
+          (plan/fields-username (plan/row-fields row))))
+      (rows-author (quote user-plan) 200)))
+  "Retrieve up to 200 verified plan rows where real DB author matches fields.username")
 
 (define plan/clear!
   (lambda () (plan/set! ""))
@@ -55,7 +66,7 @@ best-effort; first writer races safely). Repair of post-013 confinement so
               (html/a
                 (string-append "/u/" user)
                 (html/strong user)))
-            (html/p (html/text body)))))))
+            (html/p body))))))
   "Render plan entry HTML list item")
 
 (define plan/fields-body
@@ -157,7 +168,7 @@ best-effort; first writer races safely). Repair of post-013 confinement so
         (html/p*
           (html/attr "class" "muted")
           "No plan yet. What are you working on?")
-        (html/p (html/text body)))))
+        (html/p body))))
   "Render my plan display card")
 
 (define plan/of
@@ -246,7 +257,7 @@ best-effort; first writer races safely). Repair of post-013 confinement so
                   (html/attr "class" "card")
                   (html/join
                     (list
-                      (html/p (html/text body))
+                      (html/p body)
                       (if (blank? updated)
                         ""
                         (html/p*
@@ -256,13 +267,17 @@ best-effort; first writer races safely). Repair of post-013 confinement so
               (html/p* "" (html/a "/plan" "My plan"))))))))
   "Render /u/:username and /profile?user= finger profile page")
 
-(define plan/row-fields
-  (lambda (row) (cdr row))
-  "Extract fields JSON from a plan row pair")
-
 (define plan/row-id
   (lambda (row) (as-str (car row)))
-  "Extract row id from a plan row pair")
+  "Extract row id from a rows-author triple (id author fields)")
+
+(define plan/row-author
+  (lambda (row) (as-str (car (cdr row))))
+  "Extract real DB author from a rows-author triple (id author fields)")
+
+(define plan/row-fields
+  (lambda (row) (car (cdr (cdr row))))
+  "Extract fields JSON from a rows-author triple (id author fields)")
 
 (define plan/set!
   (lambda
