@@ -100,6 +100,8 @@ let catalog :
   ; ("string?", prim_string_p); ("symbol=?", prim_symbol_eq)
   ; ("symbol->string", prim_symbol_to_string)
   ; ("string->symbol", prim_string_to_symbol)
+  ; ("ref", prim_ref); ("ref?", prim_ref_p)
+  ; ("ref-type", prim_ref_type); ("ref-id", prim_ref_id)
   ; ("str", prim_str); ("as-str", prim_as_str)
   ; ("append", prim_append); ("reverse", prim_reverse)
   ; ("sort", prim_sort); ("nth", prim_nth)

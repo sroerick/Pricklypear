@@ -694,25 +694,42 @@ let register_request_prims (t : t) (tbl : Primitives.t) : unit =
    real DB result wrapped in a promise. Only [define] keeps an AST-level
    intercept: it's read-level special (the name arg is a Var that must
    not be evaluated), so it can't become a regular prim. *)
+(* bumpers notice-budget (borge/bumpers.borg notice-budget):
+   three-tier quiet mode, narrowest wins:
+     (a) per-request {"quiet": true|false}
+     (b) session-scoped (quiet! #t|#f), or automatic session taper after
+         the first [Effect.notice_taper_evals] interactive evals
+     (c) durable per-identity preference via (agent-profile 'quiet) *)
+let eval_count (t : t) : int = t.eval_count
+let session_quiet (t : t) : bool option = t.session_quiet
+let set_session_quiet (t : t) (q : bool option) : unit = t.session_quiet <- q
+
+let effective_quiet ?(request_quiet : bool option) (t : t) : bool =
+  Pricklypear_lisp.Effect.resolve_quiet ~request_quiet
+    ~session_quiet:t.session_quiet ~eval_count:t.eval_count
+    ~durable_quiet:t.durable_quiet ()
+
 (* bumpers M1: read-and-clear the per-eval notice buffer. The ONLY
    intentional drain is api_eval after a successful eval; the reset at
    the top of the next eval_one catches any leftovers. Pending-notice
    producers (M2+: define/route) append to [t.pending_notices].
 
-   bumpers M2 (borge/bumpers.borg notice-budget): the drain caps what it
-   serves at the per-response budget (first N win) — the eval response
-   is the budget unit, so a begin-wrapped multi-define batch cannot
-   burst past 2 notices. The cap shares [Effect.notice_budget], the one
-   budget constant (lisp/lib/effect.ml). *)
-let take_notices (t : t) : Wire_codec.notice list =
+   bumpers M2 + notice-budget: honors the three-tier quiet resolution
+   (narrowest wins: request flag > session (quiet! #t|#f) / eval taper >
+   durable profile) and caps what it serves at the per-response budget
+   (first N win, sharing [Effect.notice_budget] = 2). *)
+let take_notices ?(request_quiet : bool option) (t : t) :
+    Wire_codec.notice list =
   let ns = t.pending_notices in
   t.pending_notices <- [];
-  let rec take n acc = function
-    | _ when n = 0 -> List.rev acc
-    | x :: rest -> take (n - 1) (x :: acc) rest
-    | [] -> List.rev acc
-  in
-  take Pricklypear_lisp.Effect.notice_budget [] ns
+  if effective_quiet ?request_quiet t then []
+  else
+    let rec take n acc = function
+      | _ when n = 0 -> List.rev acc
+      | x :: rest -> take (n - 1) (x :: acc) rest
+      | [] -> List.rev acc
+    in
+    take Pricklypear_lisp.Effect.notice_budget [] ns
 
 (* bumpers M2 define-notices (borge/bumpers.borg notices-envelope):
    generate + buffer the notices for one interactive top-level define.
@@ -864,6 +881,8 @@ let rec eval_one (t : t) (input : string) : Pricklypear_lisp.Ast.value =
      BAND: nothing here ever adds to or reads from the return value, so
      define's contract is untouched. M1 is plumbing only (no producers). *)
   t.pending_notices <- [];
+  if not t.ui_shell.suppress_refresh_on_define && not t.seed_boot then
+    t.eval_count <- t.eval_count + 1;
   try
     let expr = Pricklypear_lisp.Reader.read_one input in
     (* Pre-eval intercept: (define name <body>) is the only AST-level
@@ -1661,6 +1680,8 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
       fired_tip_kinds = [];  (* bumpers M2: session taper (once per tip kind per session) *)
       standalone_routes = [];  (* bumpers M3: route annotations that silenced the fragment family *)
       durable_quiet = false;  (* bumpers M6: durable per-identity quiet preference, loaded at attach *)
+      eval_count = 0;  (* bumpers notice-budget: interactive eval counter for session taper *)
+      session_quiet = None;  (* bumpers notice-budget: explicit (quiet! #t|#f) session override *)
     }
   in
   (* Register session-aware primitives (whoami, current-author,
@@ -1796,6 +1817,28 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
                        ("agent-profile",
                         "expected () | ('quiet) | ('quiet #t|#f)",
                         "bad-args")))));
+  (* bumpers notice-budget: tier (b) explicit session-scoped quiet mode.
+     Forms:
+       (quiet!)       -> VBool effective quiet state for this session
+       (quiet! #t|#f) -> set explicit session override, return VBool
+       (quiet! 'auto) / (quiet! ()) -> clear override (back to auto-taper + durable)
+     Classified Pure in lisp/lib/effect.ml (session-memory state only, no DB). *)
+  Primitives.register prim_table "quiet!"
+    (fun args ->
+      match args with
+      | [] -> Pricklypear_lisp.Ast.VBool (effective_quiet !t)
+      | [ Pricklypear_lisp.Ast.VBool b ] ->
+          set_session_quiet !t (Some b);
+          Pricklypear_lisp.Ast.VBool b
+      | [ Pricklypear_lisp.Ast.VNil ]
+      | [ Pricklypear_lisp.Ast.VSymbol "auto" ] ->
+          set_session_quiet !t None;
+          Pricklypear_lisp.Ast.VBool (effective_quiet !t)
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("quiet!", "expected () | (#t|#f|'auto)", "bad-args"))));
   (* Register CRUD primitives (get/create/update/delete/list) over
      the shared data_rows table. Same pattern as control prims:
      they capture (!t) and return their real DB result under the Eio rim. *)

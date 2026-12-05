@@ -1,127 +1,388 @@
 #!/bin/ksh
-# doasq-queue.cgi — the web approval surface for the doasq queue.
+# doasq-queue — the web approval surface for the doasq queue.
+#
 # Served by OpenBSD httpd + slowcgi from the /var/www chroot, behind
 # htpasswd authentication (the REMOTE_USER gate). Phone-friendly.
 #
-# Security model (borge/doasq.borg phase-2):
-#   - the htpasswd credential is roerick's; hollis cannot authenticate
-#   - approvals written here carry approved-by: roerick (via web)
-#   - the sha discipline is unchanged: the approval covers the exact
-#     command bytes; doasq-exec re-verifies at run time
-#   - nothing runs at approval; execution stays doasq-exec-only
+# Security model (borge/doasq.borg phase-2 & threat-model):
+#   - htpasswd + REMOTE_USER: the location authenticates roerick's
+#     credential; the CGI double-checks REMOTE_USER matches the
+#     configured approver (DOASQ_APPROVER, default roerick) and refuses
+#     missing or non-approver identities on every method.
+#   - GET is strictly read-only: query-string actions (?action=approve)
+#     are ignored and never mutate queue state. Only POST mutates.
+#   - CSRF: every mutation form carries an action- and id-bound
+#     HMAC-SHA256 token derived from a per-install secret; POST verifies
+#     it via double-HMAC comparison and refuses missing, tampered,
+#     cross-action, or cross-id tokens.
+#   - Request ID safety: strict [A-Za-z0-9._-]+ with no leading dot,
+#     no '..', and no '/' on both GET and POST; symlinks are refused.
+#   - HTML escaping: every rendered value (& < > " ') is escaped
+#     (request text, command bytes, id, requester, why, username, errors).
+#   - SHA-256 discipline: the approval covers EXACTLY the submitted
+#     command bytes. The CGI verifies sha256 self-consistency before
+#     writing .ok (and refuses tampered requests); doasq-exec re-verifies
+#     at run time.
+#   - One-shot & atomic: already-approved, rejected, running, or used
+#     requests are refused; approvals/rejections are written to a temp
+#     file via mktemp and published atomically with ln (no partial files,
+#     concurrent writers lose cleanly).
+#   - Nothing executes at approval; execution stays doasq-exec-only.
+#
+# Written in POSIX-compatible ksh so it runs under OpenBSD /bin/ksh
+# (slowcgi), AT&T ksh, and POSIX /bin/sh.
+#
+# Environment (set by httpd): REQUEST_METHOD, QUERY_STRING,
+# CONTENT_LENGTH, REMOTE_USER, HTTPS. Tests override via env:
+#   DOASQ_DIR           queue dir (default /var/www/doasq)
+#   DOASQ_APPROVER      approver username (default roerick)
+#   DOASQ_CSRF_SECRET   literal secret (tests); else $DOASQ_DIR/approvals/.csrf-secret
 
-Q=/var/www/doasq
+set -u
+
+Q="${DOASQ_DIR:-/var/www/doasq}"
 REQ="$Q/requests"
 OK="$Q/approvals"
-RUNS="$Q/runs"
+APPROVER="${DOASQ_APPROVER:-roerick}"
 
-die_html() {
-  printf 'Content-Type: text/html\r\n\r\n'
+esc_stream() {
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&#39;/g"
+}
+
+esc_str() {
+  printf '%s' "$1" | esc_stream
+}
+
+die_status() {
+  _status="$1"
+  _msg="$2"
+  printf 'Status: %s\r\n' "$_status"
+  printf 'Content-Type: text/html; charset=utf-8\r\n'
+  printf 'Cache-Control: no-store\r\n'
+  printf 'X-Content-Type-Options: nosniff\r\n\r\n'
   printf '<!doctype html><html><head><meta charset="utf-8">'
   printf '<meta name="viewport" content="width=device-width, initial-scale=1">'
-  printf '<title>doasq</title></head><body style="font-family:sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem">'
-  printf '<h1>doasq</h1><p style="color:#a32020"><b>%s</b></p>' "$1"
-  printf '<p><a href="/cgi-bin/doasq-queue">back to the queue</a></p></body></html>'
+  printf '<title>doasq</title></head>'
+  printf '<body style="font-family:sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem">'
+  printf '<h1>doasq</h1><p style="color:#a32020"><b>%s</b></p>' "$(esc_str "$_msg")"
+  printf '<p><a href="/cgi-bin/doasq-queue">back to the queue</a></p></body></html>\n'
   exit 1
 }
 
+die_html() {
+  die_status "400 Bad Request" "$1"
+}
+
 html_head() {
-  printf 'Content-Type: text/html\r\n\r\n'
+  printf 'Content-Type: text/html; charset=utf-8\r\n'
+  printf 'Cache-Control: no-store\r\n'
+  printf 'X-Content-Type-Options: nosniff\r\n\r\n'
   printf '<!doctype html><html><head><meta charset="utf-8">'
   printf '<meta name="viewport" content="width=device-width, initial-scale=1">'
   printf '<title>doasq — the approval queue</title></head>'
-  printf '<body style="font-family:sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem">'
-  printf '<h1>doasq — the approval queue</h1>'
-  printf '<p style="color:#6b6458">authenticated as %s — every approval is attributed, sha-bound, and audited</p>' "$REMOTE_USER"
+  printf '<body style="font-family:sans-serif;max-width:52rem;margin:1rem auto;padding:0 1rem;font-size:1.05rem;line-height:1.45">'
+  printf '<h1 style="font-size:1.5rem">doasq — the approval queue</h1>'
+  printf '<p style="color:#6b6458">authenticated as %s — every approval is attributed, sha-bound, and audited</p>\n' "$(esc_str "$REMOTE_USER")"
 }
 
-esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+# Strict path-safe request id: [A-Za-z0-9._-]+, no leading dot, no '..', no '/'.
+valid_id() {
+  case "$1" in
+    ""|.|..|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
 
-# ---- POST actions (approve / reject) ----
-if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
-  read -r postdata
-  action="" ; rid=""
-  for pair in $(printf '%s' "$postdata" | tr '&' ' '); do
-    k="${pair%%=*}" ; v="${pair#*=}"
+valid_hex64() {
+  [ "${#1}" -eq 64 ] || return 1
+  case "$1" in
+    *[!0-9a-f]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+sha_of() {
+  printf '%s' "$1" | openssl dgst -sha256 -r 2>/dev/null | cut -d' ' -f1
+}
+
+hmac_sha256() {
+  _hkey="$1"
+  _hmsg="$2"
+  printf '%s' "$_hmsg" | openssl dgst -sha256 -hmac "$_hkey" -r 2>/dev/null | cut -d' ' -f1
+}
+
+csrf_secret() {
+  if [ -n "${DOASQ_CSRF_SECRET:-}" ]; then
+    printf '%s' "$DOASQ_CSRF_SECRET"
+    return 0
+  fi
+  _secfile="$OK/.csrf-secret"
+  [ -f "$_secfile" ] && [ ! -L "$_secfile" ] && [ -r "$_secfile" ] || return 1
+  _secval="$(sed -n '1p' "$_secfile")"
+  [ -n "$_secval" ] || return 1
+  printf '%s' "$_secval"
+}
+
+csrf_token() {
+  _cact="$1"
+  _cid="$2"
+  _csec="$(csrf_secret)" || return 1
+  hmac_sha256 "$_csec" "doasq-csrf:${_cact}:${_cid}"
+}
+
+csrf_verify() {
+  _vact="$1"
+  _vid="$2"
+  _vgot="$3"
+  valid_hex64 "$_vgot" || return 1
+  _vsec="$(csrf_secret)" || return 1
+  _vexp="$(hmac_sha256 "$_vsec" "doasq-csrf:${_vact}:${_vid}")"
+  valid_hex64 "$_vexp" || return 1
+  # Double-HMAC comparison avoids timing side channels in shell string equality.
+  _vmac_got="$(hmac_sha256 "$_vsec" "doasq-csrf-cmp:${_vgot}")"
+  _vmac_exp="$(hmac_sha256 "$_vsec" "doasq-csrf-cmp:${_vexp}")"
+  [ -n "$_vmac_got" ] && [ "$_vmac_got" = "$_vmac_exp" ]
+}
+
+# Parse request headers strictly before the first '---' separator and
+# extract the verbatim command bytes after it.
+parse_req() {
+  _pf="$1"
+  REQ_ID="$(sed -n '1,/^---$/s/^id: //p' "$_pf" | head -n 1)"
+  REQ_REQUESTER="$(sed -n '1,/^---$/s/^requester: //p' "$_pf" | head -n 1)"
+  REQ_CREATED="$(sed -n '1,/^---$/s/^created: //p' "$_pf" | head -n 1)"
+  REQ_WHY="$(sed -n '1,/^---$/s/^why: //p' "$_pf" | head -n 1)"
+  REQ_SHA="$(sed -n '1,/^---$/s/^sha256: //p' "$_pf" | head -n 1)"
+  CMD_TEXT="$(sed -n '1,/^---$/d; p' "$_pf")"
+}
+
+# Self-consistency: non-empty command, valid 64-hex sha, exact byte match.
+sha_ok() {
+  [ -n "$CMD_TEXT" ] || return 1
+  valid_hex64 "$REQ_SHA" || return 1
+  [ "$(sha_of "$CMD_TEXT")" = "$REQ_SHA" ]
+}
+
+# ---- Authentication & approver gate (every request method) ----
+[ -n "$APPROVER" ] || die_status "500 Internal Server Error" "approver not configured — refused"
+[ -n "${REMOTE_USER:-}" ] || die_status "401 Unauthorized" "not authenticated — the htpasswd gate is required"
+[ "$REMOTE_USER" = "$APPROVER" ] || die_status "403 Forbidden" "not the approver (REMOTE_USER=$REMOTE_USER) — refused"
+
+METHOD="${REQUEST_METHOD:-GET}"
+
+# ---- POST: approve / reject ----
+if [ "$METHOD" = "POST" ]; then
+  clen="${CONTENT_LENGTH:-}"
+  if [ -n "$clen" ]; then
+    case "$clen" in
+      *[!0-9]*) die_status "400 Bad Request" "bad content-length" ;;
+    esac
+    [ "$clen" -le 65536 ] || die_status "413 Payload Too Large" "request body too large"
+    if [ "$clen" -eq 0 ]; then
+      body=""
+    else
+      body="$(dd bs=1 count="$clen" 2>/dev/null)"
+    fi
+  else
+    body="$(dd bs=1 count=65536 2>/dev/null)"
+  fi
+
+  action="" ; rid="" ; token=""
+  seen_action=0 ; seen_id=0 ; seen_token=0
+  oldifs="$IFS"
+  IFS='&'
+  set -f
+  for pair in $body; do
+    [ -n "$pair" ] || continue
+    k="${pair%%=*}"
+    case "$pair" in
+      *=*) v="${pair#*=}" ;;
+      *)   v="" ;;
+    esac
     case "$k" in
-      action) action="$v" ;;
-      id) rid="$v" ;;
+      action)
+        [ "$seen_action" -eq 0 ] || { set +f; IFS="$oldifs"; die_html "duplicate action"; }
+        seen_action=1 ; action="$v" ;;
+      id)
+        [ "$seen_id" -eq 0 ] || { set +f; IFS="$oldifs"; die_html "duplicate id"; }
+        seen_id=1 ; rid="$v" ;;
+      token)
+        [ "$seen_token" -eq 0 ] || { set +f; IFS="$oldifs"; die_html "duplicate token"; }
+        seen_token=1 ; token="$v" ;;
     esac
   done
-  case "$rid" in *[!A-Za-z0-9_-]*|"") die_html "bad id" ;; esac
-  [ "$(id -un)" = "www" ] || die_html "cgi must run as www"
-  [ -f "$REQ/$rid.req" ] || die_html "no such request"
+  set +f
+  IFS="$oldifs"
+
+  valid_id "$rid" || die_status "400 Bad Request" "bad id"
   case "$action" in
-    approve)
-      [ -f "$OK/$id.ok" ] && die_html "already approved"
-      [ -f "$OK/$id.used" ] && die_html "already used (one-shot)"
-      req_sha="$(sed -n 's/^sha256: //p' "$REQ/$id.req")"
-      [ -n "$req_sha" ] || die_html "request has no sha"
-      umask 077
-      {
-        print -r -- "approved-by: roerick (via web, $REMOTE_USER)"
-        print -r -- "approved-at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        print -r -- "sha256: $req_sha"
-      } > "$OK/$id.ok" || die_html "cannot write the approval (dir perms)"
-      html_head
-      printf '<h2>approved %s</h2>' "$rid"
-      printf '<p>hollis runs: <code>doasq run %s</code></p>' "$rid"
-      printf '<p><a href="/cgi-bin/doasq-queue">back</a></p></body></html>'
-      ;;
-    reject)
-      umask 077
-      print -r -- "rejected-by: roerick (via web)" > "$OK/$id.rejected" 2>/dev/null \
-        || die_html "cannot write the rejection"
-      html_head
-      printf '<h2>rejected %s</h2><p><a href="/cgi-bin/doasq-queue">back</a></p></body></html>'
-      ;;
-    *) die_html "unknown action" ;;
+    approve|reject) ;;
+    *) die_status "400 Bad Request" "unknown action" ;;
   esac
+
+  [ -n "$token" ] || die_status "403 Forbidden" "missing CSRF token — refused"
+  csrf_secret >/dev/null || die_status "500 Internal Server Error" "no CSRF secret configured — refused"
+  csrf_verify "$action" "$rid" "$token" || die_status "403 Forbidden" "CSRF token mismatch — refused"
+
+  f="$REQ/$rid.req"
+  [ -f "$f" ] && [ ! -L "$f" ] || die_status "404 Not Found" "no such request"
+  parse_req "$f"
+  sha_ok || die_status "409 Conflict" "request tampered (sha mismatch) — refusing"
+
+  # One-shot & mutual exclusion across all terminal/active states
+  [ -f "$OK/$rid.used" ] && die_status "409 Conflict" "already used (one-shot) — refused"
+  [ -f "$OK/$rid.running" ] && die_status "409 Conflict" "already claimed (one-shot) — refused"
+  [ -f "$OK/$rid.ok" ] && die_status "409 Conflict" "already approved — refused"
+  [ -f "$OK/$rid.rejected" ] && die_status "409 Conflict" "already rejected — refused"
+
+  umask 077
+  if [ "$action" = "approve" ]; then
+    tmp="$(mktemp "$OK/.tmp.approve.$rid.XXXXXX")" \
+      || die_status "500 Internal Server Error" "cannot write the approval (dir perms)"
+    {
+      printf 'approved-by: %s (via web, %s)\n' "$APPROVER" "$REMOTE_USER"
+      printf 'approved-at: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      printf 'sha256: %s\n' "$REQ_SHA"
+    } > "$tmp" || { rm -f "$tmp"; die_status "500 Internal Server Error" "cannot write the approval (dir perms)"; }
+    # Atomic single-shot publish: ln fails with EEXIST if .ok appeared concurrently.
+    if ! ln "$tmp" "$OK/$rid.ok" 2>/dev/null; then
+      rm -f "$tmp"
+      die_status "409 Conflict" "already approved — refused"
+    fi
+    rm -f "$tmp"
+    if [ -f "$OK/$rid.rejected" ] || [ -f "$OK/$rid.running" ] || [ -f "$OK/$rid.used" ]; then
+      rm -f "$OK/$rid.ok"
+      die_status "409 Conflict" "request already finalized — refused"
+    fi
+    html_head
+    printf '<h2>approved %s</h2>\n' "$(esc_str "$rid")"
+    printf '<p>hollis runs: <code>doasq run %s</code></p>\n' "$(esc_str "$rid")"
+    printf '<p><a href="/cgi-bin/doasq-queue">back to the queue</a></p></body></html>\n'
+    exit 0
+  fi
+
+  # action = reject
+  tmp="$(mktemp "$OK/.tmp.reject.$rid.XXXXXX")" \
+    || die_status "500 Internal Server Error" "cannot write the rejection"
+  {
+    printf 'rejected-by: %s (via web, %s)\n' "$APPROVER" "$REMOTE_USER"
+    printf 'rejected-at: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf 'sha256: %s\n' "$REQ_SHA"
+  } > "$tmp" || { rm -f "$tmp"; die_status "500 Internal Server Error" "cannot write the rejection"; }
+  if ! ln "$tmp" "$OK/$rid.rejected" 2>/dev/null; then
+    rm -f "$tmp"
+    die_status "409 Conflict" "already rejected — refused"
+  fi
+  rm -f "$tmp"
+  if [ -f "$OK/$rid.ok" ] || [ -f "$OK/$rid.running" ] || [ -f "$OK/$rid.used" ]; then
+    rm -f "$OK/$rid.rejected"
+    die_status "409 Conflict" "already approved or used — cannot reject — refused"
+  fi
+  html_head
+  printf '<h2>rejected %s</h2>\n' "$(esc_str "$rid")"
+  printf '<p><a href="/cgi-bin/doasq-queue">back to the queue</a></p></body></html>\n'
   exit 0
 fi
 
-# ---- GET: the queue list, or one request ----
-html_head
-
-id=""
-case "${QUERY_STRING:-}" in
-  id=*[!A-Za-z0-9_-]*|"") id="" ;;
-  id=*) id="${QUERY_STRING#id=}"; id="${id%%&*}" ;;
+case "$METHOD" in
+  GET|HEAD) ;;
+  *) die_status "405 Method Not Allowed" "method not allowed" ;;
 esac
 
-if [ -n "$id" ]; then
+# ---- GET: read-only queue list or single request ----
+# Query mutations (?action=approve) are deliberately ignored.
+id=""
+has_id=0
+if [ -n "${QUERY_STRING:-}" ]; then
+  oldifs="$IFS"
+  IFS='&'
+  set -f
+  for pair in $QUERY_STRING; do
+    [ -n "$pair" ] || continue
+    k="${pair%%=*}"
+    case "$pair" in
+      *=*) v="${pair#*=}" ;;
+      *)   v="" ;;
+    esac
+    if [ "$k" = "id" ]; then
+      has_id=1
+      id="$v"
+    fi
+  done
+  set +f
+  IFS="$oldifs"
+fi
+
+if [ "$has_id" -eq 1 ]; then
+  valid_id "$id" || die_status "400 Bad Request" "bad id"
   f="$REQ/$id.req"
-  [ -f "$f" ] || die_html "no such request"
-  print '<h2>request</h2><pre style="background:#ebe4d4;padding:.6rem;overflow-x:auto">'
-  esc < "$f"
-  print '</pre>'
+  [ -f "$f" ] && [ ! -L "$f" ] || die_status "404 Not Found" "no such request"
+  parse_req "$f"
+  html_head
+  printf '<h2>request %s</h2>\n' "$(esc_str "$id")"
+  printf '<pre style="background:#ebe4d4;padding:.6rem;overflow-x:auto;max-width:100%%">'
+  esc_stream < "$f"
+  printf '</pre>\n'
   if [ -f "$OK/$id.used" ]; then
-    print '<p style="color:#1f6b3a"><b>used</b> (one-shot consumed)</p>'
+    printf '<p style="color:#1f6b3a"><b>used</b> (one-shot consumed)</p>\n'
+  elif [ -f "$OK/$id.running" ]; then
+    printf '<p style="color:#8a5a00"><b>running</b> (claimed by doasq-exec)</p>\n'
   elif [ -f "$OK/$id.ok" ]; then
-    print '<p style="color:#1f6b3a"><b>APPROVED</b> — hollis can run it</p>'
+    printf '<p style="color:#1f6b3a"><b>APPROVED</b> — hollis can run it</p>\n'
+  elif [ -f "$OK/$id.rejected" ]; then
+    printf '<p style="color:#a32020"><b>rejected</b></p>\n'
+  elif ! sha_ok; then
+    printf '<p style="color:#a32020"><b>TAMPERED (sha256 mismatch) — approval refused</b></p>\n'
   else
-    print '<form method="post" action="/cgi-bin/doasq-queue">'
-    printf '<input type="hidden" name="action" value="approve">'
-    printf '<input type="hidden" name="id" value="%s">' "$id"
-    printf '<p><button type="submit" style="font-size:1.2rem;padding:.6rem 1.4rem">APPROVE</button> '
-    printf '<button type="submit" name="action" value="reject" style="padding:.6rem 1.4rem">reject</button></p></form>'
+    tok_approve="$(csrf_token approve "$id")"
+    tok_reject="$(csrf_token reject "$id")"
+    if [ -z "$tok_approve" ] || [ -z "$tok_reject" ]; then
+      printf '<p style="color:#a32020"><b>no CSRF secret configured — approval disabled</b></p>\n'
+    else
+      id_esc="$(esc_str "$id")"
+      printf '<div style="margin:.8rem 0">\n'
+      printf '<form method="post" action="/cgi-bin/doasq-queue" style="display:inline-block;margin:0 .6rem .4rem 0">\n'
+      printf '<input type="hidden" name="action" value="approve">\n'
+      printf '<input type="hidden" name="id" value="%s">\n' "$id_esc"
+      printf '<input type="hidden" name="token" value="%s">\n' "$(esc_str "$tok_approve")"
+      printf '<button type="submit" style="font-size:1.2rem;padding:.7rem 1.6rem">APPROVE</button>\n'
+      printf '</form>\n'
+      printf '<form method="post" action="/cgi-bin/doasq-queue" style="display:inline-block;margin:0 .6rem .4rem 0">\n'
+      printf '<input type="hidden" name="action" value="reject">\n'
+      printf '<input type="hidden" name="id" value="%s">\n' "$id_esc"
+      printf '<input type="hidden" name="token" value="%s">\n' "$(esc_str "$tok_reject")"
+      printf '<button type="submit" style="font-size:1.2rem;padding:.7rem 1.6rem">reject</button>\n'
+      printf '</form>\n'
+      printf '</div>\n'
+    fi
   fi
-  print '<p><a href="/cgi-bin/doasq-queue">back to the queue</a></p></body></html>'
+  printf '<p><a href="/cgi-bin/doasq-queue">back to the queue</a></p></body></html>\n'
   exit 0
 fi
 
-print '<h2>pending</h2>'
+html_head
+printf '<h2>queue</h2>\n'
 found=0
 for f in "$REQ"/*.req; do
-  [ -f "$f" ] || continue
-  found=1
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
   rid="$(basename "$f" .req)"
-  who="$(sed -n 's/^requester: //p' "$f")"
-  why="$(sed -n 's/^why: //p' "$f")"
+  valid_id "$rid" || continue
+  found=1
+  who="$(sed -n '1,/^---$/s/^requester: //p' "$f" | head -n 1)"
+  why="$(sed -n '1,/^---$/s/^why: //p' "$f" | head -n 1)"
   st="pending"
-  [ -f "$OK/$rid.ok" ] && st="APPROVED"
-  [ -f "$OK/$rid.used" ] && st="used"
-  print -r -- "<p><a href=\"/cgi-bin/doasq-queue?id=$rid\"><b>$rid</b></a> — $st — by $who<br><span style=\"color:#6b6458\">$why</span></p>"
+  if [ -f "$OK/$rid.used" ]; then
+    st="used"
+  elif [ -f "$OK/$rid.running" ]; then
+    st="running"
+  elif [ -f "$OK/$rid.ok" ]; then
+    st="APPROVED"
+  elif [ -f "$OK/$rid.rejected" ]; then
+    st="rejected"
+  fi
+  rid_esc="$(esc_str "$rid")"
+  printf '<p style="padding:.4rem 0;border-bottom:1px solid #ddd"><a href="/cgi-bin/doasq-queue?id=%s"><b>%s</b></a> — %s — by %s<br><span style="color:#6b6458">%s</span></p>\n' \
+    "$rid_esc" "$rid_esc" "$(esc_str "$st")" "$(esc_str "$who")" "$(esc_str "$why")"
 done
-[ "$found" = 1 ] || print '<p><i>no requests</i></p>'
-print '</body></html>'
+[ "$found" -eq 1 ] || printf '<p><i>no requests</i></p>\n'
+printf '</body></html>\n'

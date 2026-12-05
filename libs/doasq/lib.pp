@@ -99,6 +99,9 @@
             (html/p*
               (html/attr "class" "muted")
               "Nothing runs at submission. roerick approves with the full command in view; the runner re-verifies the sha and the approval attribution before anything executes.")
+            (html/p*
+              (html/attr "class" "muted")
+              (html/a "https://wyo.town/cgi-bin/doasq-queue" "wyo.town CGI approval queue"))
             (html/join
               (list/map
                 (lambda

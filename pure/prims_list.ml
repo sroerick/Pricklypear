@@ -151,6 +151,7 @@ let rec value_equal (a : value) (b : value) : bool =
   | VBool x, VBool y -> x = y
   | VStr x, VStr y -> String.equal x y
   | VSymbol x, VSymbol y -> String.equal x y
+  | VRef (t1, i1), VRef (t2, i2) -> String.equal t1 t2 && String.equal i1 i2
   | VNil, VNil -> true
   | VList [], VNil | VNil, VList [] | VList [], VList [] -> true
   | VList (h1 :: t1), VList (h2 :: t2) ->

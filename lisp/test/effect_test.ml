@@ -425,6 +425,70 @@ let checks = [
     let fx = Effect.infer ~known_fn (Reader.read_one "(let ((q (p))) q)") in
     Alcotest.(check bool) "value scope unmasked" true
       (Effect.EffSet.mem Effect.WriteDb fx));
+  (* ---- bumpers notice-budget: multi-tip taper, eval-count taper, 3-tier quiet ---- *)
+  ("taper_tips tracks distinct tip kinds independently", `Quick, fun () ->
+    let tip_doc : Effect.define_notice =
+      { kind = "tip"; name = "f"; effects = None; text = "no docstring" }
+    in
+    let tip_other : Effect.define_notice =
+      { kind = "tip:bench"; name = "f"; effects = None; text = "try bench" }
+    in
+    let def_n : Effect.define_notice =
+      { kind = "define"; name = "f"; effects = Some "pure"; text = "defined" }
+    in
+    let kept1, fired1 = Effect.taper_tips ~fired:[] [ def_n; tip_doc ] in
+    Alcotest.(check int) "first keeps define + tip" 2 (List.length kept1);
+    let kept2, fired2 = Effect.taper_tips ~fired:fired1 [ def_n; tip_doc; tip_other ] in
+    Alcotest.(check int) "second drops tip, keeps define + tip:bench" 2 (List.length kept2);
+    Alcotest.(check bool) "tip:bench kept" true
+      (List.exists (fun (n : Effect.define_notice) -> n.kind = "tip:bench") kept2);
+    let kept3, _ = Effect.taper_tips ~fired:fired2 [ def_n; tip_doc; tip_other ] in
+    Alcotest.(check int) "third keeps only define" 1 (List.length kept3));
+  ("is_session_tapered threshold boundary", `Quick, fun () ->
+    Alcotest.(check bool) "0 not tapered" false (Effect.is_session_tapered 0);
+    Alcotest.(check bool) "1 not tapered" false (Effect.is_session_tapered 1);
+    Alcotest.(check bool) "exact N not tapered" false
+      (Effect.is_session_tapered Effect.notice_taper_evals);
+    Alcotest.(check bool) "N+1 tapered" true
+      (Effect.is_session_tapered (Effect.notice_taper_evals + 1)));
+  ("taper_by_eval_count mutes coaching after N, preserves warn", `Quick, fun () ->
+    let ns : Effect.define_notice list =
+      [ { kind = "define"; name = "f"; effects = Some "pure"; text = "defined" }
+      ; { kind = "tip"; name = "f"; effects = None; text = "no doc" }
+      ; { kind = "warn"; name = "/p"; effects = Some "db-write"; text = "public write" }
+      ]
+    in
+    Alcotest.(check int) "at N keeps all 3" 3
+      (List.length (Effect.taper_by_eval_count ~eval_count:Effect.notice_taper_evals ns));
+    let after = Effect.taper_by_eval_count ~eval_count:(Effect.notice_taper_evals + 1) ns in
+    Alcotest.(check int) "after N keeps only warn" 1 (List.length after);
+    Alcotest.(check string) "remaining is warn" "warn" (List.hd after).kind);
+  ("resolve_quiet 3-tier precedence (narrowest wins)", `Quick, fun () ->
+    (* Tier (a) request wins over everything *)
+    Alcotest.(check bool) "req true beats session false + durable false" true
+      (Effect.resolve_quiet ~request_quiet:(Some true)
+         ~session_quiet:(Some false) ~eval_count:1 ~durable_quiet:false ());
+    Alcotest.(check bool) "req false beats session true + taper + durable true" false
+      (Effect.resolve_quiet ~request_quiet:(Some false)
+         ~session_quiet:(Some true) ~eval_count:100 ~durable_quiet:true ());
+    (* Tier (b) explicit session beats auto-taper and durable *)
+    Alcotest.(check bool) "session true beats durable false" true
+      (Effect.resolve_quiet ~request_quiet:None
+         ~session_quiet:(Some true) ~eval_count:1 ~durable_quiet:false ());
+    Alcotest.(check bool) "session false beats taper + durable true" false
+      (Effect.resolve_quiet ~request_quiet:None
+         ~session_quiet:(Some false) ~eval_count:100 ~durable_quiet:true ());
+    (* Tier (b) auto-taper when session_quiet = None *)
+    Alcotest.(check bool) "taper triggers at N+1" true
+      (Effect.resolve_quiet ~request_quiet:None ~session_quiet:None
+         ~eval_count:(Effect.notice_taper_evals + 1) ~durable_quiet:false ());
+    (* Tier (c) durable when request + session are None and not tapered *)
+    Alcotest.(check bool) "durable true mutes early eval" true
+      (Effect.resolve_quiet ~request_quiet:None ~session_quiet:None
+         ~eval_count:1 ~durable_quiet:true ());
+    Alcotest.(check bool) "all off yields false" false
+      (Effect.resolve_quiet ~request_quiet:None ~session_quiet:None
+         ~eval_count:1 ~durable_quiet:false ()));
   ]
 
 let () =

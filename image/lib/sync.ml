@@ -438,15 +438,15 @@ let apply_client_node ?(asserted_author : string option)
                 typed-nodes declared-type gate); a declared type with zero
                 fields stays free-form. *)
              (let reject =
-                match Store.lookup_type_fields store ~name:ty with
+                match Store.lookup_type_specs store ~name:ty with
                 | None ->
                     Some
                       (Printf.sprintf
                          "sync: undeclared type %s (declare it with (deftype '%s ...))"
                          ty ty)
-                | Some fields ->
+                | Some specs ->
                     (match
-                       Tree_store.validate_fields ~declared:fields
+                       Tree_store.validate_fields_typed ~declared:specs
                          (Yojson.Safe.to_string b)
                      with
                     | Ok () -> None

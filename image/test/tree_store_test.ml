@@ -262,79 +262,52 @@ let test_branching_schema_validation () =
 
 let test_ref_field_specs_and_validation () =
   let open T in
-  (* Field spec parse + encode round-trips *)
-  let cases =
-    [ ("title", { field_name = "title"; field_type = Ft_any })
-    ; ("title:string", { field_name = "title"; field_type = Ft_string })
-    ; ("count:int", { field_name = "count"; field_type = Ft_int })
-    ; ("done:bool", { field_name = "done"; field_type = Ft_bool })
-    ; ("due:timestamptz", { field_name = "due"; field_type = Ft_timestamptz })
-    ; ("meta:json", { field_name = "meta"; field_type = Ft_json })
-    ; ("deck:ref:flash-deck", { field_name = "deck"; field_type = Ft_ref "flash-deck" })
-    ; ("owner:ref", { field_name = "owner"; field_type = Ft_ref "" })
-    ; ("attendees:array:ref:user", { field_name = "attendees"; field_type = Ft_array (Ft_ref "user") })
+  (* Canonical object-model field_spec JSON round-trip *)
+  let specs =
+    [ { field_name = "front"; field_type = TString }
+    ; { field_name = "back"; field_type = TString }
+    ; { field_name = "deck"; field_type = TRef "flash-deck" }
+    ; { field_name = "tags"; field_type = TArray (TRef "tag") }
+    ; { field_name = "note"; field_type = TAny }
     ]
   in
-  List.iter
-    (fun (s, expected) ->
-      let parsed = parse_field_spec s in
-      check string ("roundtrip " ^ s) s (encode_field_spec parsed);
-      check string ("field_name " ^ s) expected.field_name parsed.field_name;
-      check bool ("field_type " ^ s) true (parsed.field_type = expected.field_type))
-    cases;
-  let declared = [ "front:string"; "back:string"; "deck:ref:flash-deck" ] in
-  (* Valid :ref path passes *)
-  (match
-     validate_fields ~declared
-       "{\"front\":\"Q\",\"back\":\"A\",\"deck\":\"data.u.a.deck.0001\"}"
-   with
+  let rt_specs = field_specs_of_json (field_specs_to_json specs) in
+  check int "field_specs JSON roundtrip count" (List.length specs) (List.length rt_specs);
+  List.iter2
+    (fun a b ->
+      check string ("name " ^ a.field_name) a.field_name b.field_name;
+      check bool ("type " ^ a.field_name) true (a.field_type = b.field_type))
+    specs rt_specs;
+  (* Valid typed :ref and :array :ref payload passes *)
+  let good =
+    "{\"front\":\"Q\",\"back\":\"A\",\"deck\":{\"__ref__\":[\"flash-deck\",\"00000000-0000-0000-0000-000000000001\"]},\"tags\":[{\"__ref__\":[\"tag\",\"t-1\"]}],\"note\":null}"
+  in
+  (match validate_fields_typed ~declared:specs good with
    | Ok () -> ()
-   | Error e -> fail ("valid :ref should pass, got: " ^ e));
-  (* Empty or null :ref passes (unset reference) *)
-  (match
-     validate_fields ~declared "{\"front\":\"Q\",\"back\":\"A\",\"deck\":null}"
-   with
-   | Ok () -> ()
-   | Error e -> fail ("null :ref should pass, got: " ^ e));
-  (match
-     validate_fields ~declared "{\"front\":\"Q\",\"back\":\"A\",\"deck\":\"\"}"
-   with
-   | Ok () -> ()
-   | Error e -> fail ("empty :ref should pass, got: " ^ e));
-  (* Malformed :ref path rejects cleanly naming the field *)
-  (match
-     validate_fields ~declared
-       "{\"front\":\"Q\",\"back\":\"A\",\"deck\":\"not a path\"}"
-   with
-   | Ok () -> fail "malformed :ref path must reject"
+   | Error e -> fail ("valid typed :ref should pass, got: " ^ e));
+  (* Wrong target type on :ref rejects cleanly (no subtyping) *)
+  let wrong_ref =
+    "{\"front\":\"Q\",\"back\":\"A\",\"deck\":{\"__ref__\":[\"other\",\"d-1\"]},\"tags\":[],\"note\":null}"
+  in
+  (match validate_fields_typed ~declared:specs wrong_ref with
+   | Ok () -> fail "wrong :ref target type must reject"
    | Error msg -> check bool "mentions deck" true (contains msg "deck"));
   (* Missing :ref field rejects naming the field *)
-  (match validate_fields ~declared "{\"front\":\"Q\",\"back\":\"A\"}" with
+  (match validate_fields_typed ~declared:specs "{\"front\":\"Q\",\"back\":\"A\"}" with
    | Ok () -> fail "missing :ref field must reject"
-   | Error msg -> check bool "mentions missing deck" true (contains msg "deck"));
-  (* :array:ref validation *)
-  let arr_decl = [ "title"; "attendees:array:ref:user" ] in
-  (match
-     validate_fields ~declared:arr_decl
-       "{\"title\":\"mt\",\"attendees\":[\"data.u.a.user.1\",\"data.u.a.user.2\"]}"
-   with
-   | Ok () -> ()
-   | Error e -> fail ("valid :array:ref should pass, got: " ^ e));
-  (match
-     validate_fields ~declared:arr_decl
-       "{\"title\":\"mt\",\"attendees\":[\"bad path\"]}"
-   with
-   | Ok () -> fail "malformed :array:ref must reject"
-   | Error msg -> check bool "mentions attendees" true (contains msg "attendees"))
+   | Error msg -> check bool "mentions missing deck" true (contains msg "deck"))
 
 let test_deftype_args_parser () =
   let open Pricklypear_lisp.Ast in
   let module C = Pricklypear_image_lib.Crud in
-  (* Bare names *)
+  (* Bare names -> TAny specs *)
   (match C.parse_deftype_args [ VStr "todo"; VStr "title"; VStr "done" ] with
-   | Ok (name, fs) ->
-       check string "bare name" "todo" name;
-       check (list string) "bare fields" [ "title"; "done" ] fs
+   | Ok (name, specs) ->
+       Alcotest.(check string) "bare name" "todo" name;
+       Alcotest.(check (list string)) "bare field names" [ "title"; "done" ]
+         (List.map (fun (s : T.field_spec) -> s.field_name) specs);
+       Alcotest.(check bool) "bare fields are TAny" true
+         (List.for_all (fun (s : T.field_spec) -> s.field_type = T.TAny) specs)
    | Error e -> fail e);
   (* Structured (field :ref target) list form *)
   (match
@@ -344,10 +317,12 @@ let test_deftype_args_parser () =
        ; VList [ VSymbol "deck"; VSymbol ":ref"; VSymbol "flash-deck" ]
        ]
    with
-   | Ok (name, fs) ->
-       check string "typed name" "flash-card" name;
-       check (list string) "typed fields"
-         [ "front:string"; "deck:ref:flash-deck" ] fs
+   | Ok (name, specs) ->
+       Alcotest.(check string) "typed name" "flash-card" name;
+       Alcotest.(check bool) "typed specs match" true
+         (specs =
+            [ { T.field_name = "front"; field_type = T.TString }
+            ; { T.field_name = "deck"; field_type = T.TRef "flash-deck" } ])
    | Error e -> fail e);
   (* (fields ...) block form from one-tree.borg / object-model.borg *)
   (match
@@ -357,14 +332,17 @@ let test_deftype_args_parser () =
            [ VSymbol "fields"
            ; VList [ VSymbol "title"; VSymbol ":string" ]
            ; VList [ VSymbol "owner"; VSymbol ":ref"; VSymbol "user" ]
-           ; VList [ VSymbol "attendees"; VSymbol ":array"; VSymbol ":ref"; VSymbol "user" ]
+           ; VList [ VSymbol "attendees"; VSymbol ":array"; VList [ VSymbol "ref"; VSymbol "user" ] ]
            ]
        ]
    with
-   | Ok (name, fs) ->
-       check string "block name" "event" name;
-       check (list string) "block fields"
-         [ "title:string"; "owner:ref:user"; "attendees:array:ref:user" ] fs
+   | Ok (name, specs) ->
+       Alcotest.(check string) "block name" "event" name;
+       Alcotest.(check bool) "block specs match" true
+         (specs =
+            [ { T.field_name = "title"; field_type = T.TString }
+            ; { T.field_name = "owner"; field_type = T.TRef "user" }
+            ; { T.field_name = "attendees"; field_type = T.TArray (T.TRef "user") } ])
    | Error e -> fail e);
   (* Empty args rejects *)
   (match C.parse_deftype_args [] with
@@ -383,15 +361,31 @@ let test_ref_edge_materialization () =
   (match validate_link_body "{\"to\":\"bad path\",\"kind\":\"deck\"}" with
    | Error _ -> ()
    | Ok _ -> fail "bad target path must reject");
-  let source = "data.u.a.card.0001" in
-  let declared = [ "front:string"; "deck:ref:flash-deck"; "tags:array:ref:tag" ] in
-  (* Create: materializes :ref and :array:ref edges with deterministic paths *)
-  let planned1 =
-    plan_ref_edges ~source_path:source ~declared
-      ~body_json:
-        "{\"front\":\"Q\",\"deck\":\"data.u.a.deck.d1\",\"tags\":[\"data.u.a.tag.t1\",\"data.u.a.tag.t2\"]}"
+  let alice_card =
+    datum_path ~user:"alice" ~type_name:"flash-card"
+      ~id:"00000000-0000-0000-0000-000000000010" ()
   in
-  check int "three materialized ref edges" 3 (List.length planned1);
+  let specs =
+    [ { field_name = "front"; field_type = TString }
+    ; { field_name = "deck"; field_type = TRef "flash-deck" }
+    ; { field_name = "verse"; field_type = TRef "bible-verse" }
+    ; { field_name = "tags"; field_type = TArray (TRef "tag") }
+    ]
+  in
+  (* 1. Tagged object-model {"__ref__":[type, id]} values resolve to datum paths
+        (user datum -> data.u.<user>..., seed type -> data.shared...) *)
+  let deck_uuid = "00000000-0000-0000-0000-000000000001" in
+  let verse_uuid = "00000000-0000-0000-0000-000000000002" in
+  let tag_body =
+    Printf.sprintf
+      "{\"front\":\"Q\",\"deck\":{\"__ref__\":[\"flash-deck\",\"%s\"]},\"verse\":{\"__ref__\":[\"bible-verse\",\"%s\"]},\"tags\":[{\"__ref__\":[\"tag\",\"00000000-0000-0000-0000-000000000003\"]},\"data.u.a.tag.t2\"]}"
+      deck_uuid verse_uuid
+  in
+  let planned_tagged =
+    plan_ref_edges ~source_path:alice_card ~specs ~body_json:tag_body ()
+  in
+  check int "four materialized ref edges (tagged + path string)" 4
+    (List.length planned_tagged);
   List.iter
     (fun (ep, eb) ->
       check bool "edge path is valid" true (valid_path ep);
@@ -399,38 +393,54 @@ let test_ref_edge_materialization () =
       match validate_link_body eb with
       | Ok _ -> ()
       | Error e -> fail ("materialized edge invalid: " ^ e))
-    planned1;
-  let deck_ep = ref_edge_path ~source_path:source ~field_name:"deck" () in
-  let deck_body = List.assoc deck_ep planned1 in
-  check bool "edge body targets d1" true (contains deck_body "data.u.a.deck.d1");
-  check bool "edge kind is field name" true (contains deck_body "\"kind\":\"deck\"");
-  check bool "edge label is target type" true (contains deck_body "\"label\":\"flash-deck\"");
-  (* Update: change deck to d2, shrink tags to 1, preserve manual (link ...) edge *)
-  let manual_edge = source ^ ".lnk.00000000000000000000000000000099" in
-  let existing = manual_edge :: List.map fst planned1 in
-  let planned2 =
-    plan_ref_edges ~source_path:source ~declared
+    planned_tagged;
+  let expected_deck_target =
+    datum_path ~user:"alice" ~type_name:"flash-deck" ~id:deck_uuid ()
+  in
+  let expected_verse_target =
+    datum_path ~user:"alice" ~type_name:"bible-verse" ~id:verse_uuid ()
+  in
+  let deck_ep = ref_edge_path ~source_path:alice_card ~field_name:"deck" () in
+  let verse_ep = ref_edge_path ~source_path:alice_card ~field_name:"verse" () in
+  check bool "tagged user ref resolves to data.u.alice..." true
+    (contains (List.assoc deck_ep planned_tagged) expected_deck_target);
+  check bool "tagged seed ref resolves to data.shared..." true
+    (contains (List.assoc verse_ep planned_tagged) expected_verse_target);
+  check bool "edge kind is field name" true
+    (contains (List.assoc deck_ep planned_tagged) "\"kind\":\"deck\"");
+  check bool "edge label is target type" true
+    (contains (List.assoc deck_ep planned_tagged) "\"label\":\"flash-deck\"");
+  (* 2. Direct ltree path strings + update refresh preserving manual UUID link *)
+  let manual_edge = alice_card ^ ".lnk.00000000000000000000000000000099" in
+  let existing = manual_edge :: List.map fst planned_tagged in
+  let planned_updated =
+    plan_ref_edges ~source_path:alice_card ~specs
       ~body_json:
-        "{\"front\":\"Q\",\"deck\":\"data.u.a.deck.d2\",\"tags\":[\"data.u.a.tag.t1\"]}"
+        "{\"front\":\"Q\",\"deck\":\"data.u.a.deck.d2\",\"verse\":null,\"tags\":[\"data.u.a.tag.t1\"]}"
+      ()
   in
   let to_upsert, to_delete =
-    diff_ref_edges ~existing_edge_paths:existing ~planned:planned2
+    diff_ref_edges ~existing_edge_paths:existing ~planned:planned_updated
   in
   check int "two edges upserted on refresh" 2 (List.length to_upsert);
-  check int "one stale array ref edge deleted" 1 (List.length to_delete);
-  check bool "manual edge preserved" false (List.mem manual_edge to_delete);
-  (* Clear :ref field -> all materialized ref edges deleted, manual preserved *)
-  let planned3 =
-    plan_ref_edges ~source_path:source ~declared
-      ~body_json:"{\"front\":\"Q\",\"deck\":null,\"tags\":[]}"
+  check int "two stale ref edges deleted (cleared verse + shrunk tags)" 2
+    (List.length to_delete);
+  check bool "manual edge preserved on update" false (List.mem manual_edge to_delete);
+  (* 3. Move to a NON-REF destination type (specs = [] => planned = []):
+        ALL stale materialized ref_* edges are deleted while manual UUID link stays *)
+  let non_ref_specs = [ { field_name = "front"; field_type = TString } ] in
+  let planned_non_ref =
+    plan_ref_edges ~source_path:alice_card ~specs:non_ref_specs ~body_json:tag_body ()
   in
-  let to_upsert3, to_delete3 =
-    diff_ref_edges ~existing_edge_paths:(manual_edge :: List.map fst planned2)
-      ~planned:planned3
+  check int "non-ref type plans zero ref edges" 0 (List.length planned_non_ref);
+  let to_upsert_nr, to_delete_nr =
+    diff_ref_edges ~existing_edge_paths:existing ~planned:planned_non_ref
   in
-  check int "no upserts when cleared" 0 (List.length to_upsert3);
-  check int "both ref edges deleted" 2 (List.length to_delete3);
-  check bool "manual edge still preserved" false (List.mem manual_edge to_delete3)
+  check int "zero upserts on non-ref destination" 0 (List.length to_upsert_nr);
+  check int "all 4 stale ref_* edges cleared on non-ref move" 4
+    (List.length to_delete_nr);
+  check bool "manual UUID edge preserved on non-ref move" false
+    (List.mem manual_edge to_delete_nr)
 
 let test_migration_plan_phases_and_transform () =
   let open T in

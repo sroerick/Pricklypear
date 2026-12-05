@@ -580,3 +580,20 @@
  (name find_text_fts_test)
  (modules find_text_fts_test)
  (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest))
+
+; Unit tests for borge/object-model.borg#object-model/type-system: field-type
+; lattice (:string/:int/:bool/:timestamptz/:ref/:array/:json), typed deftype
+; parsing + legacy untyped compatibility + no-inheritance + cycle tolerance,
+; tagged (ref ...) values, and call-time eager (deref ...) verification. No DB.
+(test
+ (name object_model_type_system_test)
+ (modules object_model_type_system_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson))
+
+; Bumpers end-to-end session tests (borge/bumpers.borg#discovery-surfaces and
+; #notice-budget): (help) orientation loop, error hints, <=2 cap, once-per-tip,
+; eval-count taper, and 3-tier quiet mode (request > session (quiet!) > durable).
+(test
+ (name bumpers_test)
+ (modules bumpers_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp pricklypear-pure-prims alcotest))
