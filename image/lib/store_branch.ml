@@ -1015,19 +1015,221 @@ let list_routes (t : Store_db.t) : (string * string * string) list =
    function_defs / view_bindings: ancestors' types are visible, child's
    definition wins on name conflict. *)
 
-let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
-    ~(author : string) : unit =
+let parse_fields_json (fs : string) : string list =
+  try
+    match Yojson.Safe.from_string fs with
+    | `List lst ->
+        List.filter_map (function `String s -> Some s | _ -> None) lst
+    | _ -> []
+  with _ -> []
+
+let parse_pg_bool (s : string) : bool =
+  match String.lowercase_ascii (String.trim s) with
+  | "t" | "true" | "1" -> true
+  | _ -> false
+
+let lookup_type_schema_on_conn (conn : Store_db.conn) ~(branch_id : string)
+    ~(own_only : bool) ~(name : string) : Tree_store.type_schema option =
+  (* Read directly from tree_nodes.payload (with type_defs fallback for
+     pre-054 rows) so migrated/schema_vers writes are immediately visible
+     inside the same transaction before deferred mirror triggers fire. *)
+  let sql =
+    if own_only then
+      "SELECT (n.payload->'body')::text, " ^
+      "       COALESCE((n.payload->>'schema_vers')::integer, raw_td.schema_vers, 1)::text, " ^
+      "       COALESCE((n.payload->>'migrated')::boolean, raw_td.migrated, " ^
+      "                tree_path_branch(n.path) = '" ^ system_main_id ^ "'::uuid)::text " ^
+      "FROM tree_nodes n " ^
+      "LEFT JOIN type_defs raw_td " ^
+      "  ON raw_td.branch_id = tree_path_branch(n.path) AND raw_td.name = n.def_name " ^
+      "WHERE n.kind = 'type' " ^
+      "  AND tree_path_branch(n.path) = $1::uuid AND n.def_name = $2 " ^
+      "LIMIT 1"
+    else
+      Store_common.chain_sql
+        ("SELECT (n.payload->'body')::text, " ^
+         "       COALESCE((n.payload->>'schema_vers')::integer, raw_td.schema_vers, 1)::text, " ^
+         "       COALESCE((n.payload->>'migrated')::boolean, raw_td.migrated, " ^
+         "                tree_path_branch(n.path) = '" ^ system_main_id ^ "'::uuid)::text " ^
+         "FROM tree_nodes n " ^
+         "JOIN chain ON tree_path_branch(n.path) = chain.id " ^
+         "LEFT JOIN type_defs raw_td " ^
+         "  ON raw_td.branch_id = tree_path_branch(n.path) AND raw_td.name = n.def_name " ^
+         "WHERE n.kind = 'type' AND n.def_name = $2 " ^
+         "ORDER BY chain.depth ASC LIMIT 1")
+  in
+  let rows =
+    Store_db.exec conn
+      ~params:[ Pgx.Value.of_string branch_id; Pgx.Value.of_string name ]
+      sql
+  in
+  match rows with
+  | [ [ fields_c; vers_c; mig_c ] ] -> (
+      match
+        ( Pgx.Value.to_string fields_c
+        , Pgx.Value.to_string vers_c
+        , Pgx.Value.to_string mig_c )
+      with
+      | Some fs, Some vs, Some ms ->
+          Some
+            { Tree_store.fields = parse_fields_json fs
+            ; schema_vers = Option.value ~default:1 (int_of_string_opt vs)
+            ; migrated = parse_pg_bool ms
+            }
+      | _ -> None)
+  | _ -> None
+
+(** Look up the effective type schema (fields, schema_vers, migrated) visible
+    to the current branch via the recursive CTE walk. *)
+let lookup_type_schema (t : Store_db.t) ~(name : string)
+    : Tree_store.type_schema option =
   match t.conn with
-  | None -> ()
+  | None -> None
+  | Some conn -> (
+      try
+        lookup_type_schema_on_conn conn ~branch_id:t.branch_id
+          ~own_only:false ~name
+      with exn -> Store_db.reraise ~op:"lookup_type_schema" exn)
+
+(** Look up system/main's current migrated type schema for [name]. *)
+let lookup_main_type_schema (t : Store_db.t) ~(name : string)
+    : Tree_store.type_schema option =
+  match t.conn with
+  | None -> None
+  | Some conn -> (
+      try
+        lookup_type_schema_on_conn conn ~branch_id:system_main_id
+          ~own_only:true ~name
+      with exn -> Store_db.reraise ~op:"lookup_main_type_schema" exn)
+
+let persist_type_checked (t : Store_db.t) ~(name : string)
+    ~(fields : string list) ~(author : string) : (unit, string) result =
+  match t.conn with
+  | None -> Ok ()
   | Some conn ->
       (try
-      let fields_json =
-            Yojson.Safe.to_string
-              (`List (List.map (fun s -> `String s) fields)) in
-          ignore
-            (Tree_store.upsert_type conn ~branch_id:t.branch_id ~name
-               ~fields_json ~author)
+          let is_main = t.branch_id = system_main_id in
+          let main_schema =
+            lookup_type_schema_on_conn conn ~branch_id:system_main_id
+              ~own_only:true ~name
+          in
+          let planned =
+            if is_main then
+              match Tree_store.plan_type_migration ~main:main_schema ~proposal:fields with
+              | Ok plan -> Ok (plan.next_fields, plan.next_schema_vers, true)
+              | Error msg -> Error (Printf.sprintf "deftype %s: %s" name msg)
+            else
+              (* Non-main branch proposes a type change (migrated=false).
+                 Does NOT touch system/main or shared data tables until
+                 explicitly migrated to main via migrate_type_proposal. *)
+              let vers =
+                match main_schema with
+                | None -> 1
+                | Some m ->
+                    let added =
+                      List.exists (fun f -> not (List.mem f m.fields)) fields
+                    in
+                    if added then m.schema_vers + 1 else m.schema_vers
+              in
+              Ok (fields, vers, false)
+          in
+          match planned with
+          | Error msg -> Error msg
+          | Ok (next_fields, next_vers, migrated) ->
+              let fields_json =
+                Yojson.Safe.to_string
+                  (`List (List.map (fun s -> `String s) next_fields)) in
+              ignore
+                (Tree_store.upsert_type ~migrated ~schema_vers:next_vers conn
+                   ~branch_id:t.branch_id ~name ~fields_json ~author);
+              ignore
+                (Store_db.exec conn
+                   ~params:
+                     [ Pgx.Value.of_string (if migrated then "true" else "false")
+                     ; Pgx.Value.of_string (string_of_int next_vers)
+                     ; Pgx.Value.of_string t.branch_id
+                     ; Pgx.Value.of_string name ]
+                   "UPDATE type_defs SET migrated = $1::boolean, schema_vers = $2::int \
+                    WHERE branch_id = $3 AND name = $4");
+              Ok ()
     with exn -> Store_db.reraise ~op:"persist_type" exn)
+
+let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
+    ~(author : string) : unit =
+  match persist_type_checked t ~name ~fields ~author with
+  | Ok () -> ()
+  | Error msg -> invalid_arg msg
+
+(** Migrate a branch's proposed [type_defs] entry for [name] onto system/main
+    (borge/migrations.borg#migrations/branching-interaction).
+    Enforces [migrations.additive-only] via [Tree_store.plan_type_migration],
+    bumps [schema_vers], marks both main and the source proposal [migrated=true],
+    and runs inside one SERIALIZABLE transaction. *)
+let migrate_type_proposal (t : Store_db.t) ~(source_id : string)
+    ~(name : string) ~(author : string)
+    : (Tree_store.schema_proposal_plan, string) result =
+  match t.conn with
+  | None -> Error "no DB"
+  | Some _ -> (
+      try
+        Store_db.with_transaction t (function
+          | None -> Error "no DB"
+          | Some conn -> (
+              match
+                lookup_type_schema_on_conn conn ~branch_id:source_id
+                  ~own_only:true ~name
+              with
+              | None ->
+                  Error
+                    (Printf.sprintf "no type proposal %s on source branch" name)
+              | Some prop -> (
+                  let main_schema =
+                    lookup_type_schema_on_conn conn ~branch_id:system_main_id
+                      ~own_only:true ~name
+                  in
+                  match
+                    Tree_store.plan_type_migration ~main:main_schema
+                      ~proposal:prop.fields
+                  with
+                  | Error msg -> Error msg
+                  | Ok plan ->
+                      let fields_json =
+                        Yojson.Safe.to_string
+                          (`List
+                             (List.map (fun s -> `String s) plan.next_fields))
+                      in
+                      ignore
+                        (Tree_store.upsert_type ~migrated:true
+                           ~schema_vers:plan.next_schema_vers conn
+                           ~branch_id:system_main_id ~name ~fields_json
+                           ~author);
+                      ignore
+                        (Store_db.exec conn
+                           ~params:
+                             [ Pgx.Value.of_string (string_of_int plan.next_schema_vers)
+                             ; Pgx.Value.of_string system_main_id
+                             ; Pgx.Value.of_string name ]
+                           "UPDATE type_defs SET migrated = true, schema_vers = $1::int \
+                            WHERE branch_id = $2 AND name = $3");
+                      if source_id <> system_main_id then (
+                        ignore
+                          (Tree_store.upsert_type ~migrated:true
+                             ~schema_vers:plan.next_schema_vers conn
+                             ~branch_id:source_id ~name ~fields_json ~author);
+                        ignore
+                          (Store_db.exec conn
+                             ~params:
+                               [ Pgx.Value.of_string (string_of_int plan.next_schema_vers)
+                               ; Pgx.Value.of_string source_id
+                               ; Pgx.Value.of_string name ]
+                             "UPDATE type_defs SET migrated = true, schema_vers = $1::int \
+                              WHERE branch_id = $2 AND name = $3");
+                        Tree_store.recompute_head_hash conn
+                          ~branch_id:source_id);
+                      Tree_store.recompute_head_hash conn
+                        ~branch_id:system_main_id;
+                      Ok plan)))
+      with exn -> Store_db.reraise ~op:"migrate_type_proposal" exn)
 
 (* List all type declarations visible to this branch via the recursive
    CTE override walk. Returns (name, fields) pairs with closest
@@ -1052,20 +1254,7 @@ let list_types (t : Store_db.t) : (string * string list) list =
                  | [ name_cell; fields_cell ] ->
                      (match Pgx.Value.to_string name_cell,
                              Pgx.Value.to_string fields_cell with
-                      | Some name, Some fs ->
-                          (try
-                             let fs' =
-                               match Yojson.Safe.from_string fs with
-                               | `List lst ->
-                                   List.filter_map
-                                     (fun j ->
-                                       match j with
-                                       | `String s -> Some s
-                                       | _ -> None)
-                                     lst
-                               | _ -> []
-                             in Some (name, fs')
-                           with _ -> None)
+                      | Some name, Some fs -> Some (name, parse_fields_json fs)
                       | _ -> None)
                  | _ -> None)
                rows)

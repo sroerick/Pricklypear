@@ -2174,7 +2174,7 @@
 
   (subsection package-vendor
    (doc "External Nopales packages as a second root: a pinned vendor lock, materialized libs/<pkg>-shaped trees, and a loader/seed search path")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

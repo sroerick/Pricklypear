@@ -174,15 +174,18 @@ let check_type_fields (store : Store.t) ~(type_name : string)
   match Store.conn_of store with
   | None -> None (* no DB: defer to the write prim's loud no-DB path *)
   | Some _ ->
-      (match Store.lookup_type_fields store ~name:type_name with
+      (match Store.lookup_type_schema store ~name:type_name with
        | None ->
            Some
              (Printf.sprintf
                 "create/update %s: undeclared type (declare it with (deftype '%s ...))"
                 type_name type_name)
-       | Some [] -> None
-       | Some fields ->
-           (match Tree_store.validate_fields ~declared:fields fields_json with
+       | Some branch ->
+           let main = Store.lookup_main_type_schema store ~name:type_name in
+           (match
+              Tree_store.validate_fields_against_schemas ~type_name ~branch
+                ~main fields_json
+            with
             | Ok () -> None
             | Error msg ->
                 Some
@@ -313,9 +316,13 @@ let deftype (store : Store.t) ~(args : value list)
        raise (Pricklypear_lisp.Ast.Interp_error
                 (Pricklypear_lisp.Ast.Prim_error
                    ("deftype", "need at least a type name", "bad-args")))
-   | name :: fields ->
-       let _ = Store.persist_type store ~name ~fields ~author in
-       (VStr (Printf.sprintf "defined type %s" name)))
+   | name :: fields -> (
+       match Store.persist_type_checked store ~name ~fields ~author with
+       | Ok () -> VStr (Printf.sprintf "defined type %s" name)
+       | Error msg ->
+           raise
+             (Pricklypear_lisp.Ast.Interp_error
+                (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args")))))
 
 (** (get 'type id) -> VStr fields-json | VNil.
     Reads ONE row by (type_name, id). The id is a UUID string.
@@ -944,20 +951,21 @@ let update_field_impl
       match Store.conn_of store with
       | None -> None (* no DB: defer to the update-field no-DB path *)
       | Some _ ->
-          (match Store.lookup_type_fields store ~name:type_name with
+          (match Store.lookup_type_schema store ~name:type_name with
            | None ->
                Some
                  (Printf.sprintf
                     "update-field %s: undeclared type (declare it with (deftype '%s ...))"
                     type_name type_name)
-           | Some [] -> None
-           | Some declared ->
-               if List.mem field declared then None
-               else
-                 Some
-                   (Printf.sprintf
-                      "update-field %s: unknown field \"%s\" (declared: %s)"
-                      type_name field (String.concat ", " declared)))
+           | Some branch ->
+               let main = Store.lookup_main_type_schema store ~name:type_name in
+               (match
+                  Tree_store.validate_field_against_schemas ~type_name ~branch
+                    ~main ~field
+                with
+                | Ok () -> None
+                | Error msg ->
+                    Some (Printf.sprintf "update-field %s: %s" type_name msg)))
     in
   match reject with
   | Some msg -> VStr msg

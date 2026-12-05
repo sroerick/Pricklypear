@@ -722,7 +722,7 @@
  )
  (section migrations
   (doc "Book chapter — full text inlined from borge/migrations.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
