@@ -2,21 +2,27 @@
     (borge/habitat-workflow.borg#habitat-workflow/gen-drift,
      borge/habitat-workflow.borg#habitat-workflow/temporal-log).
 
-    Gen-drift compares the (branch, path, gen) of a spec/<pkg> section against
-    the bindings it owns, using tree-time's append-only [tree_versions] as the
-    record layer (no special tables):
+    CLOCK MODEL (migrations/018_tree_versions.sql, 038_tree_gen_sequence.sql):
+      Code paths ([b.<branch>.fn.*]) allocate gens from per-branch
+      [branch_generations(branch_id)], while note/heading paths
+      ([data.note.*]) allocate gens from tree-wide [tree_generations_seq].
+      Those two gen counters are disjoint clocks and MUST NOT be compared
+      as raw integers. Cross-clock temporal ordering therefore compares
+      [tree_versions.created_at] (shared Postgres timestamptz epoch), while
+      preserving each side's own [gen] coordinate as reported metadata:
 
-      - Direction A (unreviewed-code): [binding_gen > section_gen] — code moved
-        after the spec section last acknowledged it.
-      - Direction B (unimplemented-intent): [section_gen > every owned-binding
-        gen] (or no owned binding built yet) — spec intent is newer than code.
+      - Direction A (unreviewed-code): [binding_at > section_at] — code moved
+        after the spec section's last acknowledged edit (even if branch gen
+        is numerically smaller than tree gen).
+      - Direction B (unimplemented-intent): [section_at > every owned-binding
+        at] (or an owned binding is unbuilt) — spec intent is newer than code.
       - Synced: neither direction fires.
 
-    Temporal-log separates declarative chapter prose from in-place temporal
-    annotations: child nodes named [log-*] / [log/] (or kind/todo ["log"]) are
-    omitted from declarative book rendering and excluded from spec-health
-    binding counts/coverage, while the temporal log rendering projects them in
-    ascending gen order. *)
+    RLS & SCOPING:
+      Every DB query runs inside [Store.with_transaction_low] so [SET LOCAL
+      pp.user] arms Postgres RLS on [tree_nodes] / [tree_versions], filters
+      headings with [n.kind = 'heading'], and excludes [log/] headings AND
+      all of their nested ltree descendants from declarative drift/coverage. *)
 
 open Pricklypear_lisp.Ast
 
@@ -25,20 +31,27 @@ open Pricklypear_lisp.Ast
 type binding_gen = {
   b_name : string;
   b_gen : int64 option;
+      (** Per-branch gen coordinate ([branch_generations]), for metadata. *)
+  b_at : float option;
+      (** Write timestamp (epoch seconds from [tree_versions.created_at]),
+          used for cross-clock comparison against [section_ref.s_at]. *)
 }
 
 type section_ref = {
   s_id : string;
   s_title : string;
   s_gen : int64;
+      (** Tree-wide gen coordinate ([tree_generations_seq]), for metadata. *)
+  s_at : float;
+      (** Section write timestamp (epoch seconds from [tree_versions.created_at]). *)
   s_bindings : binding_gen list;
 }
 
 type drift_direction =
   | Unreviewed_code of (string * int64) list
-      (** Bindings newer than the section: [(binding_name, binding_gen - section_gen)]. *)
+      (** Bindings written after the section: [(binding_name, binding_branch_gen)]. *)
   | Unimplemented_intent of int64
-      (** Spec section newer than every owned binding: [section_gen - max_binding_gen]. *)
+      (** Spec section written after every owned binding: [section_tree_gen]. *)
   | Synced
 
 type section_drift = {
@@ -55,14 +68,16 @@ type pkg_drift = {
   unimplemented_count : int;
 }
 
-(** Classify one spec section against the gens of the bindings it owns. *)
+(** Classify one spec section against the write timestamps of the bindings it
+    owns (using the shared [created_at] epoch clock, never comparing disjoint
+    branch-gen vs tree-gen integers). *)
 let classify_section (sec : section_ref) : section_drift =
   let ahead =
     List.filter_map
       (fun b ->
-        match b.b_gen with
-        | Some bg when Int64.compare bg sec.s_gen > 0 ->
-            Some (b.b_name, Int64.sub bg sec.s_gen)
+        match (b.b_at, b.b_gen) with
+        | Some bt, Some bg when bt > sec.s_at -> Some (b.b_name, bg)
+        | Some bt, None when bt > sec.s_at -> Some (b.b_name, 0L)
         | _ -> None)
       sec.s_bindings
   in
@@ -72,25 +87,22 @@ let classify_section (sec : section_ref) : section_drift =
       let all_older =
         List.for_all
           (fun b ->
-            match b.b_gen with
+            match b.b_at with
             | None -> true
-            | Some bg -> Int64.compare sec.s_gen bg > 0)
+            | Some bt -> sec.s_at > bt)
           sec.s_bindings
       in
-      if all_older && Int64.compare sec.s_gen 0L > 0 then
-        let max_bg =
-          List.fold_left
-            (fun acc b ->
-              match b.b_gen with
-              | Some bg when Int64.compare bg acc > 0 -> bg
-              | _ -> acc)
-            0L sec.s_bindings
-        in
-        Unimplemented_intent (Int64.sub sec.s_gen max_bg)
+      if all_older && (sec.s_at > 0.0 || Int64.compare sec.s_gen 0L > 0) then
+        Unimplemented_intent sec.s_gen
       else Synced
     else Synced
   in
-  { sd_id = sec.s_id; sd_title = sec.s_title; sd_gen = sec.s_gen; sd_direction = dir }
+  {
+    sd_id = sec.s_id;
+    sd_title = sec.s_title;
+    sd_gen = sec.s_gen;
+    sd_direction = dir;
+  }
 
 let classify_package ~(pkg : string) (secs : section_ref list) : pkg_drift =
   let sections = List.map classify_section secs in
@@ -106,14 +118,13 @@ let classify_package ~(pkg : string) (secs : section_ref list) : pkg_drift =
   { pkg; sections; unreviewed_count; unimplemented_count }
 
 (** Pure bumpers Direction-A staleness notice producer: when a defined
-    binding's gen exceeds its owning spec section's gen, emit a ["warn"]
-    notice on the eval envelope (out of band; define's return value never
-    changes). *)
+    binding's write timestamp exceeds its owning spec section's write
+    timestamp, emit a ["warn"] notice on the eval envelope (out of band;
+    define's return value never changes), citing each side's own gen clock. *)
 let staleness_notice ~(binding : string) ~(binding_gen : int64)
-    ~(section_title : string) ~(section_gen : int64) :
-    Pricklypear_lisp.Effect.define_notice option =
-  if Int64.compare binding_gen section_gen > 0 then
-    let delta = Int64.sub binding_gen section_gen in
+    ~(binding_at : float) ~(section_title : string) ~(section_gen : int64)
+    ~(section_at : float) : Pricklypear_lisp.Effect.define_notice option =
+  if binding_at > section_at then
     Some
       {
         Pricklypear_lisp.Effect.kind = "warn";
@@ -121,9 +132,9 @@ let staleness_notice ~(binding : string) ~(binding_gen : int64)
         effects = None;
         text =
           Printf.sprintf
-            "spec drift (unreviewed-code): %s (gen %Ld) is %Ld gen(s) newer \
-             than spec section %S (gen %Ld)"
-            binding binding_gen delta section_title section_gen;
+            "spec drift (unreviewed-code): %s (branch gen %Ld) was updated \
+             after spec section %S (tree gen %Ld)"
+            binding binding_gen section_title section_gen;
       }
   else None
 
@@ -162,7 +173,8 @@ let is_log_node ~(id : string) ~(title : string) ~(kind : string) : bool =
 let is_log_outline_node (n : outline_node) : bool =
   is_log_node ~id:n.id ~title:n.title ~kind:n.todo
 
-(** Declarative chapter projection: recursively omit all [log/] children. *)
+(** Declarative chapter projection: recursively omit all [log/] children
+    (and their entire subtrees). *)
 let rec filter_declarative_outline (n : outline_node) : outline_node =
   let kids =
     n.kids
@@ -201,8 +213,9 @@ let collect_log_entries_ascending (root : outline_node) : log_entry list =
          if c <> 0 then c else Int.compare o1 o2)
   |> List.map (fun (_, _, e) -> e)
 
-(** Flatten outline titles + bodies EXCLUDING [log/] children so spec-health
-    binding counts and coverage never include temporal log annotations. *)
+(** Flatten outline titles + bodies EXCLUDING [log/] children and all of their
+    descendants so spec-health binding counts and coverage never include
+    temporal log annotations. *)
 let rec outline_text_excluding_logs (n : outline_node) : string =
   if is_log_outline_node n then ""
   else
@@ -214,6 +227,47 @@ let rec outline_text_excluding_logs (n : outline_node) : string =
       |> String.concat ""
     in
     here ^ kids_text
+
+(* ---- Flat heading-row log-subtree exclusion (DB path order) ------------ *)
+
+type heading_row = {
+  h_path : string;
+  h_id : string;
+  h_title : string;
+  h_body : string;
+  h_todo : string;
+  h_gen : int64;
+  h_at : float;
+}
+
+let is_under_prefix ~(path : string) (prefix : string) : bool =
+  String.equal path prefix || String.starts_with ~prefix:(prefix ^ ".") path
+
+(** Partition [ORDER BY path] heading rows into [(declarative_rows, log_rows)].
+    Any heading matching [is_log_node] AND every descendant whose ltree path
+    is under that heading's path prefix is excluded from [declarative_rows].
+    Top-level [log/] headings are returned in [log_rows] for [spec/log-gens]. *)
+let partition_heading_rows (rows : heading_row list) :
+    heading_row list * heading_row list =
+  let sorted =
+    List.sort (fun a b -> String.compare a.h_path b.h_path) rows
+  in
+  let excluded_prefixes = ref [] in
+  let decl_rev = ref [] in
+  let logs_rev = ref [] in
+  List.iter
+    (fun r ->
+      let under_log =
+        List.exists (is_under_prefix ~path:r.h_path) !excluded_prefixes
+      in
+      if under_log then ()
+      else if is_log_node ~id:r.h_id ~title:r.h_title ~kind:r.h_todo then begin
+        excluded_prefixes := r.h_path :: !excluded_prefixes;
+        logs_rev := r :: !logs_rev
+      end
+      else decl_rev := r :: !decl_rev)
+    sorted;
+  (List.rev !decl_rev, List.rev !logs_rev)
 
 (* ---- Token extraction (matches libs/spec/lib.pp heuristic) ------------- *)
 
@@ -259,138 +313,208 @@ let tokens_from_text (text : string) : string list =
          end);
   List.rev !out
 
-(* ---- DB-backed tree_versions joins (zero new tables) ------------------- *)
+(* ---- DB-backed tree_versions joins (RLS-guarded, zero new tables) ------ *)
 
-(** Latest non-tombstone gen of function binding [name] on [branch_id]'s
-    visible branch chain (closest branch wins via [Store.branch_chain]). *)
+let float_of_cell cell : float =
+  match Pgx.Value.to_string cell with
+  | Some s -> (match float_of_string_opt (String.trim s) with Some f -> f | None -> 0.0)
+  | None -> 0.0
+
+(** Latest non-tombstone [(branch_gen, created_at_epoch)] of function binding
+    [name] over [chain] (closest branch wins), running on an already-open
+    RLS-armed connection. *)
+let binding_head_meta_conn (conn : Store_db.conn) ~(chain : string list)
+    (name : string) : (int64 * float) option =
+  let rec find_in_chain = function
+    | [] -> None
+    | bid :: rest ->
+        let sql =
+          "SELECT gen::text, EXTRACT(EPOCH FROM created_at)::text, \
+           (body->>'_tombstone') " ^
+          "FROM tree_versions " ^
+          "WHERE branch_id = $1::uuid AND kind = 'fn' " ^
+          "  AND tree_dec_label((string_to_array(path::text,'.'))[4]) = $2 " ^
+          "ORDER BY gen DESC LIMIT 1"
+        in
+        let rows =
+          Store_db.exec conn
+            ~params:[ Pgx.Value.of_string bid; Pgx.Value.of_string name ]
+            sql
+        in
+        (match rows with
+         | [ [ gen_c; at_c; tomb_c ] ] -> (
+             match Pgx.Value.to_string tomb_c with
+             | Some _ -> find_in_chain rest
+             | None -> (
+                 match Pgx.Value.to_int64 gen_c with
+                 | Some g -> Some (g, float_of_cell at_c)
+                 | None -> find_in_chain rest))
+         | _ -> find_in_chain rest)
+  in
+  find_in_chain chain
+
+(** Latest non-tombstone [(branch_gen, created_at_epoch)] of [name] on
+    [branch_id]'s visible chain inside an RLS-guarded read transaction. *)
+let binding_head_meta (store : Store.t) ~(branch_id : string) (name : string) :
+    (int64 * float) option =
+  Store.with_transaction_low store (function
+    | None -> None
+    | Some conn -> (
+        try
+          let chain = Store.branch_chain store ~branch_id in
+          binding_head_meta_conn conn ~chain name
+        with exn ->
+          Printf.eprintf "[habitat_drift] binding_head_meta %s: %s\n%!" name
+            (Printexc.to_string exn);
+          None))
+
 let binding_head_gen (store : Store.t) ~(branch_id : string) (name : string) :
     int64 option =
-  match Store.conn_of store with
-  | None -> None
-  | Some conn -> (
-      try
-        let chain = Store.branch_chain store ~branch_id in
-        let rec find_in_chain = function
-          | [] -> None
-          | bid :: rest ->
-              let sql =
-                "SELECT gen::text, (body->>'_tombstone') " ^
-                "FROM tree_versions " ^
-                "WHERE branch_id = $1::uuid AND kind = 'fn' " ^
-                "  AND tree_dec_label((string_to_array(path::text,'.'))[4]) = $2 " ^
-                "ORDER BY gen DESC LIMIT 1"
-              in
-              let rows =
-                Store_db.exec conn
-                  ~params:
-                    [ Pgx.Value.of_string bid; Pgx.Value.of_string name ]
-                  sql
-              in
-              (match rows with
-               | [ [ gen_c; tomb_c ] ] -> (
-                   match Pgx.Value.to_string tomb_c with
-                   | Some _ -> find_in_chain rest
-                   | None -> (
-                       match Pgx.Value.to_int64 gen_c with
-                       | Some g -> Some g
-                       | None -> find_in_chain rest))
-               | _ -> find_in_chain rest)
-        in
-        find_in_chain chain
-      with exn ->
-        Printf.eprintf "[habitat_drift] binding_head_gen %s: %s\n%!" name
-          (Printexc.to_string exn);
-        None)
+  Option.map fst (binding_head_meta store ~branch_id name)
 
-(** Collect non-log spec sections and their gens for [spec/<pkg>] from
-    [tree_nodes] + [tree_versions]. Log children ([log-*], [log/], kind [log])
-    are excluded per temporal-log. *)
+(** Fetch all [kind = 'heading'] rows under the RLS-visible [spec/<pkg>] note
+    on an already-open [with_transaction_low] connection, partitioned into
+    [(declarative_headings, log_headings)] with [log/] subtrees excluded.
+    Deterministically prefers the caller's own [spec/<pkg>] note when multiple
+    visible notes share the slug. *)
+let spec_headings_conn (conn : Store_db.conn) ~(pkg : string) :
+    heading_row list * heading_row list =
+  let slug = "spec/" ^ pkg in
+  let root_rows =
+    Store_db.exec conn
+      ~params:[ Pgx.Value.of_string slug ]
+      "SELECT path::text FROM tree_nodes \
+       WHERE kind = 'note' AND payload->'body'->>'slug' = $1 \
+       ORDER BY (author = current_setting('pp.user', true)) DESC, \
+                updated_at DESC \
+       LIMIT 1"
+  in
+  match root_rows with
+  | [ root_path_c ] :: _ -> (
+      match Pgx.Value.to_string root_path_c with
+      | None -> ([], [])
+      | Some root_path ->
+          let sec_sql =
+            "SELECT n.path::text, " ^
+            "  COALESCE(n.payload->'body'->>'id', ''), " ^
+            "  COALESCE(n.payload->'body'->>'title', ''), " ^
+            "  COALESCE(n.payload->'body'->>'body', ''), " ^
+            "  COALESCE(n.payload->'body'->>'todo', ''), " ^
+            "  COALESCE(v.gen, 0)::text, " ^
+            "  COALESCE(EXTRACT(EPOCH FROM v.created_at), \
+                        EXTRACT(EPOCH FROM n.updated_at), 0)::text " ^
+            "FROM tree_nodes n " ^
+            "LEFT JOIN LATERAL ( " ^
+            "  SELECT gen, created_at FROM tree_versions " ^
+            "  WHERE path = n.path ORDER BY gen DESC LIMIT 1 " ^
+            ") v ON true " ^
+            "WHERE n.kind = 'heading' " ^
+            "  AND n.path <@ $1::ltree AND n.path <> $1::ltree " ^
+            "ORDER BY n.path"
+          in
+          let rows =
+            Store_db.exec conn
+              ~params:[ Pgx.Value.of_string root_path ]
+              sec_sql
+          in
+          let parsed =
+            List.filter_map
+              (fun row ->
+                match row with
+                | [ path_c; id_c; title_c; body_c; todo_c; gen_c; at_c ] ->
+                    Some
+                      {
+                        h_path =
+                          Option.value (Pgx.Value.to_string path_c) ~default:"";
+                        h_id =
+                          Option.value (Pgx.Value.to_string id_c) ~default:"";
+                        h_title =
+                          Option.value (Pgx.Value.to_string title_c) ~default:"";
+                        h_body =
+                          Option.value (Pgx.Value.to_string body_c) ~default:"";
+                        h_todo =
+                          Option.value (Pgx.Value.to_string todo_c) ~default:"";
+                        h_gen =
+                          Option.value (Pgx.Value.to_int64 gen_c) ~default:0L;
+                        h_at = float_of_cell at_c;
+                      }
+                | _ -> None)
+              rows
+          in
+          partition_heading_rows parsed)
+  | _ -> ([], [])
+
+(** Collect non-log spec sections and their owned-binding metadata for
+    [spec/<pkg>] inside one RLS-guarded read transaction. *)
 let spec_sections_from_store (store : Store.t) ~(pkg : string) :
     section_ref list =
   let branch_id = Store.current_branch_id store in
-  match Store.conn_of store with
-  | None -> []
-  | Some conn -> (
-      try
-        let slug = "spec/" ^ pkg in
-        let root_rows =
-          Store_db.exec conn
-            ~params:[ Pgx.Value.of_string slug ]
-            "SELECT path::text FROM tree_nodes \
-             WHERE kind = 'note' AND payload->'body'->>'slug' = $1 \
-             LIMIT 1"
-        in
-        match root_rows with
-        | [] -> []
-        | [ root_path_c ] :: _ -> (
-            match Pgx.Value.to_string root_path_c with
-            | None -> []
-            | Some root_path ->
-                let sec_sql =
-                  "SELECT n.path::text, " ^
-                  "  COALESCE(n.payload->'body'->>'id', ''), " ^
-                  "  COALESCE(n.payload->'body'->>'title', ''), " ^
-                  "  COALESCE(n.payload->'body'->>'body', ''), " ^
-                  "  COALESCE(n.payload->'body'->>'todo', ''), " ^
-                  "  COALESCE((SELECT MAX(v.gen) FROM tree_versions v " ^
-                  "            WHERE v.path = n.path), 0)::text " ^
-                  "FROM tree_nodes n " ^
-                  "WHERE n.path <@ $1::ltree AND n.path <> $1::ltree " ^
-                  "ORDER BY n.path"
-                in
-                let rows =
-                  Store_db.exec conn
-                    ~params:[ Pgx.Value.of_string root_path ]
-                    sec_sql
-                in
-                List.filter_map
-                  (fun row ->
-                    match row with
-                    | [ _path_c; id_c; title_c; body_c; todo_c; gen_c ] ->
-                        let id =
-                          Option.value (Pgx.Value.to_string id_c) ~default:""
-                        in
-                        let title =
-                          Option.value (Pgx.Value.to_string title_c) ~default:""
-                        in
-                        let body =
-                          Option.value (Pgx.Value.to_string body_c) ~default:""
-                        in
-                        let todo =
-                          Option.value (Pgx.Value.to_string todo_c) ~default:""
-                        in
-                        let s_gen =
-                          Option.value (Pgx.Value.to_int64 gen_c) ~default:0L
-                        in
-                        if is_log_node ~id ~title ~kind:todo then None
-                        else
-                          let toks = tokens_from_text (title ^ " " ^ body) in
-                          let s_bindings =
-                            List.map
-                              (fun b_name ->
-                                {
-                                  b_name;
-                                  b_gen = binding_head_gen store ~branch_id b_name;
-                                })
-                              toks
-                          in
-                          Some { s_id = id; s_title = title; s_gen; s_bindings }
-                    | _ -> None)
-                  rows)
-        | _ -> []
-      with exn ->
-        Printf.eprintf "[habitat_drift] spec_sections_from_store %s: %s\n%!"
-          pkg (Printexc.to_string exn);
-        [])
+  Store.with_transaction_low store (function
+    | None -> []
+    | Some conn -> (
+        try
+          let decl_headings, _ = spec_headings_conn conn ~pkg in
+          let chain = Store.branch_chain store ~branch_id in
+          let cache : (string, (int64 * float) option) Hashtbl.t =
+            Hashtbl.create 16
+          in
+          let lookup_binding b_name =
+            match Hashtbl.find_opt cache b_name with
+            | Some v -> v
+            | None ->
+                let v = binding_head_meta_conn conn ~chain b_name in
+                Hashtbl.replace cache b_name v;
+                v
+          in
+          List.map
+            (fun h ->
+              let toks = tokens_from_text (h.h_title ^ " " ^ h.h_body) in
+              let s_bindings =
+                List.map
+                  (fun b_name ->
+                    match lookup_binding b_name with
+                    | Some (bg, bt) -> { b_name; b_gen = Some bg; b_at = Some bt }
+                    | None -> { b_name; b_gen = None; b_at = None })
+                  toks
+              in
+              {
+                s_id = h.h_id;
+                s_title = h.h_title;
+                s_gen = h.h_gen;
+                s_at = h.h_at;
+                s_bindings;
+              })
+            decl_headings
+        with exn ->
+          Printf.eprintf "[habitat_drift] spec_sections_from_store %s: %s\n%!"
+            pkg (Printexc.to_string exn);
+          []))
 
 let pkg_drift_from_store (store : Store.t) ~(pkg : string) : pkg_drift =
   let secs = spec_sections_from_store store ~pkg in
   classify_package ~pkg secs
 
-(** Bumpers Direction-A hook for interactive [define]: check if [name]
-    (form ["pkg/fn"]) is owned by a [spec/<pkg>] section whose gen is older
-    than the binding's gen. Best-effort and zero-cost when DB is absent or
-    [name] is unscoped. *)
+(** Real [tree_versions] gen map [(heading_id, gen)] for all [log/] headings
+    under [spec/<pkg>] (used by [(spec/log-gens pkg)] and [?view=log] so
+    5-slot outline nodes from [notes/doc/get] sort by true tree-time gens). *)
+let spec_log_gens_from_store (store : Store.t) ~(pkg : string) :
+    (string * int64) list =
+  Store.with_transaction_low store (function
+    | None -> []
+    | Some conn -> (
+        try
+          let _, log_headings = spec_headings_conn conn ~pkg in
+          List.map (fun h -> (h.h_id, h.h_gen)) log_headings
+        with exn ->
+          Printf.eprintf "[habitat_drift] spec_log_gens_from_store %s: %s\n%!"
+            pkg (Printexc.to_string exn);
+          []))
+
+(** Bumpers Direction-A hook for interactive [define]: checks ONLY [name]
+    against declarative headings of [spec/<pkg>] that mention [name] inside a
+    single RLS-guarded read transaction (NO N+1 queries for unrelated
+    bindings in [spec/<pkg>]). Zero cost when DB is absent or [name] has no
+    [pkg/] prefix. *)
 let check_define_staleness (store : Store.t) ~(name : string) :
     Pricklypear_lisp.Effect.define_notice option =
   match (Store.conn_of store, String.index_opt name '/') with
@@ -400,31 +524,38 @@ let check_define_staleness (store : Store.t) ~(name : string) :
       try
         let pkg = String.sub name 0 slash in
         let branch_id = Store.current_branch_id store in
-        match binding_head_gen store ~branch_id name with
-        | None -> None
-        | Some b_gen ->
-            let secs = spec_sections_from_store store ~pkg in
-            let rec find_owner = function
-              | [] -> None
-              | sec :: rest ->
-                  let owns =
-                    List.exists
-                      (fun b -> String.equal b.b_name name)
-                      sec.s_bindings
-                  in
-                  if owns then
-                    match
-                      staleness_notice ~binding:name ~binding_gen:b_gen
-                        ~section_title:sec.s_title ~section_gen:sec.s_gen
-                    with
-                    | Some _ as hit -> hit
-                    | None -> find_owner rest
-                  else find_owner rest
-            in
-            find_owner secs
+        Store.with_transaction_low store (function
+          | None -> None
+          | Some conn ->
+              let decl_headings, _ = spec_headings_conn conn ~pkg in
+              let owning =
+                List.filter
+                  (fun h ->
+                    List.mem name
+                      (tokens_from_text (h.h_title ^ " " ^ h.h_body)))
+                  decl_headings
+              in
+              if owning = [] then None
+              else
+                let chain = Store.branch_chain store ~branch_id in
+                match binding_head_meta_conn conn ~chain name with
+                | None -> None
+                | Some (b_gen, b_at) ->
+                    let rec find_drift = function
+                      | [] -> None
+                      | h :: rest -> (
+                          match
+                            staleness_notice ~binding:name ~binding_gen:b_gen
+                              ~binding_at:b_at ~section_title:h.h_title
+                              ~section_gen:h.h_gen ~section_at:h.h_at
+                          with
+                          | Some _ as hit -> hit
+                          | None -> find_drift rest)
+                    in
+                    find_drift owning)
       with _ -> None)
 
-(* ---- Lisp value representation for (spec/drift pkg) -------------------- *)
+(* ---- Lisp value representations ---------------------------------------- *)
 
 let drift_to_lisp_value (d : pkg_drift) : value =
   let unreviewed_items =
@@ -434,7 +565,7 @@ let drift_to_lisp_value (d : pkg_drift) : value =
         | Unreviewed_code bindings ->
             let bs =
               List.map
-                (fun (bname, delta) -> VList [ VStr bname; VInt delta ])
+                (fun (bname, bgen) -> VList [ VStr bname; VInt bgen ])
                 bindings
             in
             Some (VList [ VStr sd.sd_title; VInt sd.sd_gen; VList bs ])
@@ -445,8 +576,8 @@ let drift_to_lisp_value (d : pkg_drift) : value =
     List.filter_map
       (fun sd ->
         match sd.sd_direction with
-        | Unimplemented_intent delta ->
-            Some (VList [ VStr sd.sd_title; VInt sd.sd_gen; VInt delta ])
+        | Unimplemented_intent sgen ->
+            Some (VList [ VStr sd.sd_title; VInt sd.sd_gen; VInt sgen ])
         | _ -> None)
       d.sections
   in
@@ -459,3 +590,6 @@ let drift_to_lisp_value (d : pkg_drift) : value =
       VList
         [ VStr "unimplemented-count"; VInt (Int64.of_int d.unimplemented_count) ];
     ]
+
+let log_gens_to_lisp_value (pairs : (string * int64) list) : value =
+  VList (List.map (fun (id, gen) -> VList [ VStr id; VInt gen ]) pairs)

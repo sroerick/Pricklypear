@@ -60,6 +60,14 @@ type verifier =
     return a fresh, isolated [Session.t] attached to that user's home branch. *)
 type session_factory = Auth_store.user -> Session.t
 
+(** Per-connection session cleanup hook: closes the ephemeral session's
+    Postgres connection on shell/exec completion or disconnect so connections
+    cannot leak Postgres backends or fds. *)
+type session_closer = Session.t -> unit
+
+let default_close_session (s : Session.t) : unit =
+  Store.close s.Session.store
+
 module Conn = struct
   type shell_state = {
     chan : int32;
@@ -75,7 +83,9 @@ module Conn = struct
     mutable in_buf : string;
     verify : verifier;
     make_session : session_factory;
+    close_session : session_closer;
     source_ip : string option;
+    mutable pty_requested : bool;
     mutable shell : shell_state option;
     mutable closed : bool;
   }
@@ -105,6 +115,13 @@ module Conn = struct
           t.server <- srv;
           emit_msgs t out frags
 
+  let close_active_session (t : t) : unit =
+    match t.shell with
+    | None -> ()
+    | Some sh ->
+        t.shell <- None;
+        (try t.close_session sh.session with _ -> ())
+
   let close_channel (t : t) (out : Buffer.t) (chan : int32) : unit =
     let srv, eof_bytes = Awa.Server.eof t.server chan in
     t.server <- srv;
@@ -112,7 +129,7 @@ module Conn = struct
     let srv, close_opt = Awa.Server.close t.server chan in
     t.server <- srv;
     (match close_opt with Some b -> Buffer.add_string out b | None -> ());
-    t.shell <- None;
+    close_active_session t;
     t.closed <- true
 
   let eval_in_session (session : Session.t) ~(source_ip : string option)
@@ -140,6 +157,7 @@ module Conn = struct
 
   let start_shell (t : t) (out : Buffer.t) (chan : int32)
       (user : Auth_store.user) : (unit, string) result =
+    close_active_session t;
     let session = t.make_session user in
     let uname = Session.username session in
     let branch = Session.branch_name session in
@@ -151,14 +169,14 @@ module Conn = struct
         le;
         line_buf = Buffer.create 128;
         turn_buf = Buffer.create 256;
-        crlf = false;
+        crlf = t.pty_requested;
       }
     in
     t.shell <- Some sh;
     let greeting =
       Printf.sprintf
-        "Pricklypear SSH REPL (whoami=%s, branch=%s). Type :quit to exit.\n%s"
-        uname branch (Lineedit.prompt le)
+        "Pricklypear SSH REPL (whoami=%s, branch=%s). Type :quit to exit.%s%s"
+        uname branch (nl sh) (Lineedit.prompt le)
     in
     emit_channel_data t out chan greeting
 
@@ -289,8 +307,12 @@ module Conn = struct
         | Some user ->
             let session = t.make_session user in
             let res =
-              if String.trim cmd = "" then ""
-              else eval_in_session session ~source_ip:t.source_ip cmd ^ "\n"
+              Fun.protect
+                ~finally:(fun () ->
+                  try t.close_session session with _ -> ())
+                (fun () ->
+                  if String.trim cmd = "" then ""
+                  else eval_in_session session ~source_ip:t.source_ip cmd ^ "\n")
             in
             let r = emit_channel_data t out chan res in
             close_channel t out chan;
@@ -300,6 +322,7 @@ module Conn = struct
         | Some _, Some sh when sh.chan = chan -> handle_shell_data t out sh data
         | _ -> Ok ())
     | Awa.Server.Pty _ ->
+        t.pty_requested <- true;
         (match t.shell with Some sh -> sh.crlf <- true | None -> ());
         Ok ()
     | Awa.Server.Pty_set _ | Awa.Server.Set_env _ -> Ok ()
@@ -313,13 +336,14 @@ module Conn = struct
         close_channel t out chan;
         Ok ()
     | Awa.Server.Disconnected _ ->
-        t.shell <- None;
+        close_active_session t;
         t.closed <- true;
         Ok ()
 
   let create ~(host_key : Awa.Hostkey.priv) ~(verify : verifier)
-      ~(make_session : session_factory) ?(source_ip : string option = None) () :
-      t * string =
+      ~(make_session : session_factory)
+      ?(close_session : session_closer = default_close_session)
+      ?(source_ip : string option = None) () : t * string =
     let server, init_msgs = Awa.Server.make host_key in
     let c =
       {
@@ -327,7 +351,9 @@ module Conn = struct
         in_buf = "";
         verify;
         make_session;
+        close_session;
         source_ip;
+        pty_requested = false;
         shell = None;
         closed = false;
       }
@@ -337,6 +363,12 @@ module Conn = struct
      | Ok () -> ()
      | Error e -> failwith ("ssh_repl: initial banner failed: " ^ e));
     (c, Buffer.contents out)
+
+  (** Idempotent cleanup for connection teardown (EOF, TCP reset, or error).
+      Always closes any active per-connection session store. *)
+  let cleanup (t : t) : unit =
+    close_active_session t;
+    t.closed <- true
 
   let feed (t : t) (bytes : string) : (string * bool, string) result =
     if t.closed then Ok ("", false)
@@ -427,13 +459,19 @@ let serve ~(boot : Session.t) ~(port : int) () : unit =
     | flow, peer ->
         Eio.Fiber.fork ~sw:ctx.sw (fun () ->
             let source_ip = peer_ip_string peer in
+            let conn_ref : Conn.t option ref = ref None in
             Fun.protect
-              ~finally:(fun () -> try Eio.Flow.close flow with _ -> ())
+              ~finally:(fun () ->
+                (match !conn_ref with
+                 | Some c -> Conn.cleanup c
+                 | None -> ());
+                try Eio.Flow.close flow with _ -> ())
               (fun () ->
                 try
                   let conn, init_bytes =
                     Conn.create ~host_key ~verify ~make_session ~source_ip ()
                   in
+                  conn_ref := Some conn;
                   Eio.Flow.copy_string init_bytes flow;
                   let buf = Cstruct.create 4096 in
                   let rec io_loop () =

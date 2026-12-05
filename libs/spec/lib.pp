@@ -99,13 +99,13 @@
                             " · "
                             (if is-log
                                 (html/a
-                                  (string-append "/book/" (as-str pkg))
+                                  (string-append "/book/" (html-escape (as-str pkg)))
                                   "chapter view")
                                 (html/a
-                                  (string-append "/book/" (as-str pkg) "?view=log")
+                                  (string-append "/book/" (html-escape (as-str pkg)) "?view=log")
                                   "temporal log")))))
                       (if is-log
-                          (spec/book-log-html ol)
+                          (spec/book-log-html-for pkg ol)
                           (spec/outline-chapter-html ol 0))))))))))
   "Private GET /book/<pkg> — declarative chapter (omits log/ children) or ?view=log temporal log in ascending gen order.")
 
@@ -422,19 +422,28 @@
         (spec/log-prefix? (outline/title n))))
   "True when outline node is a temporal-log annotation child (log-*, log/, or kind log).")
 
+(define spec/node-gen-from
+  (lambda (n gens-alist)
+    ;; Priority: (1) real tree_versions gen from (spec/log-gens pkg) alist for
+    ;; 5-slot notes/doc/get outline nodes; (2) optional 6th slot on the node;
+    ;; (3) numeric suffix from log-<gen> id (e.g. "log-42" -> 42); else 0.
+    (let ((hit (if (null? gens-alist) () (spec/assoc-get gens-alist (outline/id n)))))
+      (if (not (null? hit))
+          (parse-int hit)
+          (let ((tail (cdr (cdr (cdr (cdr (cdr n)))))))
+            (if (not (null? tail))
+                (parse-int (car tail))
+                (let ((id (string-downcase (as-str (outline/id n)))))
+                  (if (spec/starts-with? id "log-")
+                      (let ((rest (substring id 4 (- (string-length id) 4))))
+                        (parse-int (car (string-split rest "-"))))
+                      0)))))))
+  "Resolve integer gen coordinate for a temporal-log node using tree_versions gens map first.")
+
 (define spec/node-gen
   (lambda (n)
-    ;; Optional 6th slot carries an explicit gen int/string; else parse numeric
-    ;; suffix from log-<gen> id (e.g. "log-42" -> 42); else 0.
-    (let ((tail (cdr (cdr (cdr (cdr (cdr n)))))))
-      (if (not (null? tail))
-          (parse-int (car tail))
-          (let ((id (string-downcase (as-str (outline/id n)))))
-            (if (spec/starts-with? id "log-")
-                (let ((rest (substring id 4 (- (string-length id) 4))))
-                  (parse-int (car (string-split rest "-"))))
-                0)))))
-  "Extract integer gen coordinate for a temporal-log node.")
+    (spec/node-gen-from n (list)))
+  "Extract integer gen coordinate for a temporal-log node (offline fallback).")
 
 (define spec/insert-log-entry
   (lambda (entry sorted)
@@ -455,8 +464,8 @@
       entries))
   "Sort temporal-log entries in ascending gen order.")
 
-(define spec/collect-logs-under
-  (lambda (n section)
+(define spec/collect-logs-under-with
+  (lambda (n section gens-alist)
     (list/foldl
       (lambda (acc k)
         (if (spec/log-node? k)
@@ -468,52 +477,72 @@
                   (as-str (outline/id k))
                   (as-str (outline/title k))
                   (as-str (outline/body k))
-                  (spec/node-gen k))))
-            (spec/append acc (spec/collect-logs-under k (outline/title k)))))
+                  (spec/node-gen-from k gens-alist))))
+            (spec/append acc (spec/collect-logs-under-with k (outline/title k) gens-alist))))
       (list)
       (outline/kids n)))
+  "Walk outline collecting (section id title body gen) for all log/ children using gens-alist.")
+
+(define spec/collect-logs-under
+  (lambda (n section)
+    (spec/collect-logs-under-with n section (list)))
   "Walk outline collecting (section id title body gen) for all log/ children.")
+
+(define spec/log-entries-for
+  (lambda (pkg ol)
+    (let ((gens (spec/log-gens (as-str pkg))))
+      (spec/sort-log-entries
+        (spec/collect-logs-under-with ol (outline/title ol) gens))))
+  "All temporal-log children in ol sorted in ascending tree_versions gen order via (spec/log-gens pkg).")
 
 (define spec/log-entries
   (lambda (ol)
     (spec/sort-log-entries (spec/collect-logs-under ol (outline/title ol))))
   "All temporal-log children in ol sorted in ascending gen order.")
 
+(define spec/render-log-entries-html
+  (lambda (title entries)
+    (html/tag
+      "div"
+      (html/attr "class" "spec-temporal-log")
+      (html/join
+        (list
+          (html/h1 (string-append (html-escape (as-str title)) " — temporal log"))
+          (if (null? entries)
+              (html/p*
+                (html/attr "class" "muted")
+                "No log/ child annotations yet — tree-time still answers as-of reads via (tree/get path :gen N).")
+              (html/tag
+                "ol"
+                (html/attr "class" "spec-log-list")
+                (html/join
+                  (list/map
+                    (lambda (e)
+                      (let ((sec (car e))
+                            (id (car (cdr e)))
+                            (lt (car (cdr (cdr e))))
+                            (body (car (cdr (cdr (cdr e)))))
+                            (gen (car (cdr (cdr (cdr (cdr e)))))))
+                        (html/li
+                          (html/attr "class" "spec-log-entry")
+                          (html/join
+                            (list
+                              (html/tag "strong" ""
+                                (string-append "gen " (as-str gen) " · " (html-escape sec) " · " (html-escape lt)))
+                              (if (string-eq body "")
+                                  ""
+                                  (html/p (html-escape body))))))))
+                    entries))))))))
+  "Render temporal log HTML from already-sorted entries.")
+
+(define spec/book-log-html-for
+  (lambda (pkg ol)
+    (spec/render-log-entries-html (outline/title ol) (spec/log-entries-for pkg ol)))
+  "Temporal log rendering of spec/<pkg> using live tree_versions gens via (spec/log-gens pkg).")
+
 (define spec/book-log-html
   (lambda (ol)
-    (let ((entries (spec/log-entries ol))
-          (title (html-escape (as-str (outline/title ol)))))
-      (html/tag
-        "div"
-        (html/attr "class" "spec-temporal-log")
-        (html/join
-          (list
-            (html/h1 (string-append title " — temporal log"))
-            (if (null? entries)
-                (html/p*
-                  (html/attr "class" "muted")
-                  "No log/ child annotations yet — tree-time still answers as-of reads via (tree/get path :gen N).")
-                (html/tag
-                  "ol"
-                  (html/attr "class" "spec-log-list")
-                  (html/join
-                    (list/map
-                      (lambda (e)
-                        (let ((sec (car e))
-                              (id (car (cdr e)))
-                              (lt (car (cdr (cdr e))))
-                              (body (car (cdr (cdr (cdr e)))))
-                              (gen (car (cdr (cdr (cdr (cdr e)))))))
-                          (html/li
-                            (html/attr "class" "spec-log-entry")
-                            (html/join
-                              (list
-                                (html/tag "strong" ""
-                                  (string-append "gen " (as-str gen) " · " (html-escape sec) " · " (html-escape lt)))
-                                (if (string-eq body "")
-                                    ""
-                                    (html/p (html-escape body))))))))
-                      entries)))))))))
+    (spec/render-log-entries-html (outline/title ol) (spec/log-entries ol)))
   "Temporal log rendering of spec/<pkg>: log/ children in ascending gen order.")
 
 (define spec/outline-chapter-html

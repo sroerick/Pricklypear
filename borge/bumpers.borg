@@ -1,6 +1,6 @@
 (project pricklypear-bumpers
  (doc "Bumpers: the FEEDBACK half of the bowling-bumpers design — lane sensors that fire while you work, not a rulebook you read up front. North star: one-shot features again. As the system grew, features stopped landing in one pass: pages come back unformed, budgets blow at render time, endpoints reach prod broken. This chapter owns the layered feedback that catches those classes at the moment of writing, cheapest tier first: (0) static effects at define time, (1) notice nudges on define/route via an out-of-band side-channel on the eval envelope, (2) on-demand dry-run verification of routes (unformed pages, broken endpoints, budget blowups become a REPL-visible report, not a browser symptom), (3) live telemetry pointers (/timing, function_stat, bench). The CONSTRUCTION half of bumpers — scaffolds, golden paths, generators, tool allowlists — stays in the habitat design inbox (notes slug agent-bowling-bumpers) until dogfooded (see borge/ai-authoring.borg drift-policy note in the note's graduation section). Mechanism/policy split with existing chapters: prim-seam owns the wire codec, lisp-interpreter owns eval semantics (UNCHANGED — notices are strictly out-of-band; define still returns what it returns), image owns route legality (route_gate), product-experience owns the human REPL rendering. This chapter owns the CONCEPT: what a notice is, when one may fire, the budget that keeps them from becoming noise, and the quiet-mode tiers.")
- (status planned)
+ (status implemented)
  (* agent note (|2026-09-23 chapter created from discussion (roerick + pi). Origin: the habitat note agent-bowling-bumpers already catalogs the CONSTRUCTION-side bumpers (scaffold/crud generators, golden paths, allowlists, schema-as-data) and records "promote to borge only after dogfood." This chapter is the complementary FEEDBACK side, promoted directly to borge because its substrate is kernel (eval envelope, effect inference, route_gate) — the kernel already has every input the sensors need (effect inferencer, docstring parser, shared error codec), only the reporting surface is missing. Name dropped: 'areole' (botanical: the bump that bears the spines) — sounded wrong. Chapter name is the plain word from the note's vocabulary.|) *)
 
  (section notices-envelope
@@ -18,8 +18,15 @@
 
  (section notice-budget
   (doc "The channel dies if it nags. Hard rules: at most 2 notices per response; each tip kind fires at most once per session; a notice fires ONLY when actionable (missing docstring, strong effects, fragment violation — not on every well-formed quiet define); notices taper after the first N evals of a session (coach early, silent once fluent). QUIET MODE in three tiers, narrowest wins: (a) per-request {\"quiet\": true} (pp_eval -q, lens flag); (b) session taper (automatic); (c) durable per-identity preference via (agent-profile 'quiet) stored as a datum on <user>/personal. The human browser /repl defaults to the same budget as agent clients — no special-casing.")
-  ; status partial 2026-09-23: bumpers M2 (loop 2; docs/plans/bumpers-m1-notices.md) implemented the at-most-2-per-response budget (Session drain cap), the once-per-tip-kind-per-session taper, and fire-only-when-actionable in the define-notice path. bumpers M6 (loop 8; docs/plans/bumpers-m1-notices.md M6) shipped tier-c — the durable per-identity quiet preference via (agent-profile 'quiet): forms () | ('quiet getter) | ('quiet #t|#f setter), registered inline in image/lib/session.ml make (beside analyze/explain, past the module-cycle boundary), persisted as a user datum type "profile" (author = the identity; mirrored data.u.<user>.profile.<id>; find_profile_datum / set_agent_profile_quiet / load_agent_profile + session_types.durable_quiet), loaded once per identity-session at registry make and consulted in api_eval as quiet = request-flag || durable (tier a > tier c; tier b is the automatic taper). Anonymous/public stay in-memory only. Still open to full: the taper-after-N-evals auto-mute.
-  (status in-progress)
+  ; status implemented 2026-12-05: bumpers M2 shipped the <=2-per-response budget (Session drain cap),
+  ; once-per-tip-kind-per-session taper, and fire-only-when-actionable define notices; M6 shipped tier-c
+  ; durable quiet via (agent-profile 'quiet) (user datum type "profile", loaded once per identity-session
+  ; at make); completed with eval-count auto-taper (Effect.notice_taper_evals = 20 / is_session_tapered /
+  ; taper_by_eval_count / session_types.eval_count + remote.local_eval_count), multi-tip-kind taper_tips,
+  ; tier-b session (quiet! #t|#f|'auto) prim, and narrowest-wins 3-tier Effect.resolve_quiet wired into
+  ; Session.effective_quiet / Session.take_notices / Http_pages.api_eval. Verified by lisp/test/effect_test
+  ; and image/test/bumpers_test.
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -79,21 +86,16 @@
 
  (section discovery-surfaces
   (doc "The reference side of the same channel — discovery prims that already exist (describe / apropos-docs / function-doc) gain the missing affordances: effect badges in their text output (read-db vs write-db visible in every listing — an agent learns a package's capability structure from ONE describe), a doc-coverage footer on package describe (\"documented 12/15 — (docs-missing \\\"pkg\\\")\"), and a (docs-missing [pkg]) prim listing visible bindings without docstrings. Error-occasion teaching rides the shared codec: known error classes carry an optional \"hint\" field (Unbound_var -> (apropos ...), bad-args on a prim -> (function-doc ...)) so discovery arrives at the moment it is wanted. A (help) prim renders a short start-here from the existing Special_forms catalog for anyone who never read /agent.txt.")
-  ; status partial 2026-09-23: bumpers M5 (loop 7; docs/plans/bumpers-m1-notices.md M5) shipped the
-  ; reference half: effect badges + arity ("name (args) [read-db]") in describe single-binding,
-  ; package listing, and apropos fallback (image/lib/agent_tools.ml binding_annot / lambda_params,
-  ; which reads BOTH the constructor Lambda body and the reader App-lambda form the boot seed and
-  ; load-library persist); the doc-coverage footer "documented X/Y — (docs-missing \"pkg\")" on
-  ; package describe; and the (docs-missing [pkg]) prim listing visible bindings without docstrings
-  ; (function-doc () = missing: store doc, else special-form summary, else prim blurb). These
-  ; discovery prims are classified ReadDb in lisp/lib/effect.ml (discovery never writes). bumpers M6
-  ; (loop 8; docs/plans/bumpers-m1-notices.md M6) shipped the error-codec hint field
-  ; (pure/wire_codec.ml error_hint — known classes only, unknown carry NONE: Unbound_var "a/b" ->
-  ; (apropos "a/"), Unbound_var "name" -> (apropos "name"), Prim_error (p,_,"bad-args") ->
-  ; (function-doc "p"); additive-only on the existing error envelope, absent for unknown classes).
-  ; Still
-  ; open to full: the (help) prim.
-  (status in-progress)
+  ; status implemented 2026-12-05: bumpers M5 shipped effect badges + arity ("name (args) [read-db]")
+  ; in describe single-binding, package listing, and apropos fallback (image/lib/agent_tools.ml
+  ; binding_annot / lambda_params), the doc-coverage footer "documented X/Y — (docs-missing \"pkg\")"
+  ; on package describe, and the (docs-missing [pkg]) prim (ReadDb in lisp/lib/effect.ml); M6 shipped
+  ; the error-codec hint field (pure/wire_codec.ml error_hint — known classes only, unknown carry NONE);
+  ; completed with the (help [topic]) prim (Agent_tools.help_text rendered from Special_forms.catalog +
+  ; discovery loop pointers, registered in image/lib/prims_code.ml, classified Pure in lisp/lib/effect.ml,
+  ; plus prim_summary entries and describe bad-args hint fix). Verified by image/test/agent_tools_test,
+  ; image/test/bumpers_test, and image/test/prim_classification_test.
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

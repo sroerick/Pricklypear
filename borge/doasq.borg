@@ -5,7 +5,8 @@
    doas command (doasq-exec), and every use of it ties to an approved,
    hashed, fully audited request. CLI first (this chapter); the pp
    surface rides on top later.")
- (status partial)
+ (status implemented)
+ (* agent note (|2026-12-05: phase-2 hardened and verified. EVIDENCE: pp/scripts/doasq/cgi/doasq-queue (POSIX-compatible ksh CGI behind htpasswd/REMOTE_USER + DOASQ_APPROVER gate, read-only GET ignoring query mutations, action+id-bound HMAC-SHA256 CSRF with double-HMAC verify, strict request ID validation rejecting path traversal and symlinks, full HTML escaping, SHA-256 self-consistency check before approval, one-shot atomic mktemp+ln publish, doasq-exec compatibility); pp/scripts/doasq/web-install.ksh (.csrf-secret provisioning and doasq-exec path rewrite); pp/libs/doasq/lib.pp (habitat face link to https://wyo.town/cgi-bin/doasq-queue); automated suite pp/scripts/doasq/test_doasq_cgi.py passing under /bin/ksh and /bin/sh plus end-to-end doasq-exec verification. UNRUN: live wyo.town OpenBSD httpd/slowcgi deployment.|) *)
  (convention ksh-openbsd)
 
  (section model
@@ -88,11 +89,13 @@
     phone-friendly; the habitat face links to it. The queue itself stays
     file-based here; the CGI is just another writer to approvals/ with
     the same sha discipline.")
-  (status in-progress)
+  (status implemented)
+  (implements scripts/doasq/cgi/doasq-queue scripts/doasq/web-install.ksh libs/doasq/lib.pp)
   (execution
    (scope m1)
    (kind code))
   (verify
+   (test "python3 pp/scripts/doasq/test_doasq_cgi.py passes (auth/approver gate, GET read-only & XSS escaping, HMAC-SHA256 CSRF, path-traversal refusal, SHA-256 tamper refusal, atomic one-shot approve/reject, doasq-exec compatibility, habitat face link).")
    (test "Spec section pp/borge/doasq.borg#phase-2 is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
  (section threat-model
@@ -111,5 +114,4 @@
    (scope m1)
    (kind code))
   (verify
-   (test "Spec section pp/borge/doasq.borg#threat-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
- (status partial))
+   (test "Spec section pp/borge/doasq.borg#threat-model is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))))

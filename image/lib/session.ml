@@ -422,7 +422,7 @@ let build_at_gen_context (t : t)
           | None -> ())
       | _ -> ())
     cp_pins;
-  Request_context.make ~manifest:t.manifest ~env ~is_admin:t.is_admin
+  Request_context.make_pinned ~manifest:t.manifest ~env ~is_admin:t.is_admin
     ~routes ~source_ip
 
 (** DB-backed wrapper around [build_at_gen_context] for ?at=<cp-name>
@@ -812,37 +812,53 @@ let register_request_prims (t : t) (tbl : Primitives.t) : unit =
    real DB result wrapped in a promise. Only [define] keeps an AST-level
    intercept: it's read-level special (the name arg is a Var that must
    not be evaluated), so it can't become a regular prim. *)
+(* bumpers notice-budget (borge/bumpers.borg notice-budget):
+   three-tier quiet mode, narrowest wins:
+     (a) per-request {"quiet": true|false}
+     (b) session-scoped (quiet! #t|#f), or automatic session taper after
+         the first [Effect.notice_taper_evals] interactive evals
+     (c) durable per-identity preference via (agent-profile 'quiet) *)
+let eval_count (t : t) : int = t.eval_count
+let session_quiet (t : t) : bool option = t.session_quiet
+let set_session_quiet (t : t) (q : bool option) : unit = t.session_quiet <- q
+
+let effective_quiet ?(request_quiet : bool option) (t : t) : bool =
+  Pricklypear_lisp.Effect.resolve_quiet ~request_quiet
+    ~session_quiet:t.session_quiet ~eval_count:t.eval_count
+    ~durable_quiet:t.durable_quiet ()
+
 (* bumpers M1: read-and-clear the per-eval notice buffer. The ONLY
    intentional drain is api_eval after a successful eval; the reset at
    the top of the next eval_one catches any leftovers. Pending-notice
    producers (M2+: define/route) append to [t.pending_notices].
 
-   bumpers M2 (borge/bumpers.borg notice-budget): the drain caps what it
-   serves at the per-response budget (first N win) — the eval response
-   is the budget unit, so a begin-wrapped multi-define batch cannot
-   burst past 2 notices. The cap shares [Effect.notice_budget], the one
-   budget constant (lisp/lib/effect.ml). *)
-let take_notices (t : t) : Wire_codec.notice list =
+   bumpers M2 + notice-budget: honors the three-tier quiet resolution
+   (narrowest wins: request flag > session (quiet! #t|#f) / eval taper >
+   durable profile) and caps what it serves at the per-response budget
+   (first N win, sharing [Effect.notice_budget] = 2). *)
+let take_notices ?(request_quiet : bool option) (t : t) :
+    Wire_codec.notice list =
   let ns = t.pending_notices in
   t.pending_notices <- [];
-  let rec take n acc = function
-    | _ when n = 0 -> List.rev acc
-    | x :: rest -> take (n - 1) (x :: acc) rest
-    | [] -> List.rev acc
-  in
-  take Pricklypear_lisp.Effect.notice_budget [] ns
+  if effective_quiet ?request_quiet t then []
+  else
+    let rec take n acc = function
+      | _ when n = 0 -> List.rev acc
+      | x :: rest -> take (n - 1) (x :: acc) rest
+      | [] -> List.rev acc
+    in
+    take Pricklypear_lisp.Effect.notice_budget [] ns
 
 (* bumpers M2 define-notices (borge/bumpers.borg notices-envelope):
    generate + buffer the notices for one interactive top-level define.
    Gated on BULK LOAD/SEED windows via the existing
    [suppress_refresh_on_define] flag — load_string/load_library and the
-   boot seed set it for their whole window, and per-define notices there
-   would be pure noise (a library load is not a coaching moment). The
-   per-session taper drops tip-kinds that already fired; the ≤2
-   response budget is enforced at drain ([take_notices]). All of this is
-   pure AST work + session state — no tree/notes reads, so nothing here
-   touches the notes-tree eval path before /health serves (2026-09-14
-   promote incident invariant). *)
+   boot seed set it for their whole window, so boot/seed never touches
+   notes/tree_versions before /health serves (2026-09-14 promote incident
+   invariant). On interactive [pkg/fn] defines when not quiet, [notice_define]
+   also runs [Habitat_drift.check_define_staleness] (one targeted tree_versions
+   lookup for [name] only; zero N+1) and prioritizes any drift warning ahead
+   of docstring tips inside the <=2 response budget. *)
 let notice_define_with_staleness (t : t) ~(name : string)
     ~(body : Pricklypear_lisp.Ast.expr) ~(doc : string option)
     ~(staleness : Pricklypear_lisp.Effect.define_notice option) : unit =
@@ -1002,6 +1018,8 @@ let rec eval_one (t : t) (input : string) : Pricklypear_lisp.Ast.value =
      BAND: nothing here ever adds to or reads from the return value, so
      define's contract is untouched. M1 is plumbing only (no producers). *)
   t.pending_notices <- [];
+  if not t.ui_shell.suppress_refresh_on_define && not t.seed_boot then
+    t.eval_count <- t.eval_count + 1;
   try
     let expr = Pricklypear_lisp.Reader.read_one input in
     (* Pre-eval intercept: (define name <body>) is the only AST-level
@@ -1799,6 +1817,8 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
       fired_tip_kinds = [];  (* bumpers M2: session taper (once per tip kind per session) *)
       standalone_routes = [];  (* bumpers M3: route annotations that silenced the fragment family *)
       durable_quiet = false;  (* bumpers M6: durable per-identity quiet preference, loaded at attach *)
+      eval_count = 0;  (* bumpers notice-budget: interactive eval counter for session taper *)
+      session_quiet = None;  (* bumpers notice-budget: explicit (quiet! #t|#f) session override *)
     }
   in
   (* Register session-aware primitives (whoami, current-author,
@@ -1934,6 +1954,28 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
                        ("agent-profile",
                         "expected () | ('quiet) | ('quiet #t|#f)",
                         "bad-args")))));
+  (* bumpers notice-budget: tier (b) explicit session-scoped quiet mode.
+     Forms:
+       (quiet!)       -> VBool effective quiet state for this session
+       (quiet! #t|#f) -> set explicit session override, return VBool
+       (quiet! 'auto) / (quiet! ()) -> clear override (back to auto-taper + durable)
+     Classified Pure in lisp/lib/effect.ml (session-memory state only, no DB). *)
+  Primitives.register prim_table "quiet!"
+    (fun args ->
+      match args with
+      | [] -> Pricklypear_lisp.Ast.VBool (effective_quiet !t)
+      | [ Pricklypear_lisp.Ast.VBool b ] ->
+          set_session_quiet !t (Some b);
+          Pricklypear_lisp.Ast.VBool b
+      | [ Pricklypear_lisp.Ast.VNil ]
+      | [ Pricklypear_lisp.Ast.VSymbol "auto" ] ->
+          set_session_quiet !t None;
+          Pricklypear_lisp.Ast.VBool (effective_quiet !t)
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("quiet!", "expected () | (#t|#f|'auto)", "bad-args"))));
   (* Register CRUD primitives (get/create/update/delete/list) over
      the shared data_rows table. Same pattern as control prims:
      they capture (!t) and return their real DB result under the Eio rim. *)
@@ -2568,9 +2610,14 @@ let heal_miss_cache : (string * string, unit) Hashtbl.t = Hashtbl.create 16
 
 let heal_unbound_binding (t : t) (env : Pricklypear_lisp.Ast.env)
     (name : string) : bool =
+  let pinned =
+    match Request_context.get () with
+    | Some ctx -> Request_context.is_pinned ctx
+    | None -> false
+  in
   let kernel = List.exists (fun (n, _) -> n = name) t.kernel_catalog in
   let bound = Pricklypear_lisp.Env.bound_raw env name in
-  if kernel || bound then false
+  if pinned || kernel || bound then false
   else
     let rebind body =
       let force _env' expr' = force_thunk_body t expr' in
@@ -2652,18 +2699,22 @@ let call_handler (t : t) ?request (handler_name : string)
   match Pricklypear_lisp.Env.lookup env handler_name with
   | None -> Handler_unbound
   | Some fn when callable_value fn ->
-      (* i-1788669761 (TOCTOU): the publish-time gate is not enough —
-         (define h …) AFTER (route "/x" "h" 'public) re-points the route
-         with zero re-gate, and boot rehydrate loads stored routes
-         unchecked. Re-run the public-route effect gate here at every
-         dispatch of a handler currently bound to a public route. No
-         cache: define swaps the body under the same name, so a cached
-         verdict would be stale by construction. *)
+      (* i-1788669761 (TOCTOU) + auth.branch-faces (?at=<cp-name>):
+         re-run the public-route effect gate at every dispatch of a handler
+         bound to a public route in the ACTIVE route table — using the
+         per-request Request_context snapshot when bound (so checkpoint-public
+         routes that became private/removed at HEAD are still gated!),
+         falling back to live [t.routes] outside HTTP dispatch. *)
       let is_public_handler () =
+        let routes =
+          match Request_context.get () with
+          | Some ctx -> Request_context.routes ctx
+          | None -> t.routes
+        in
         Hashtbl.fold
           (fun _route (h, vis) acc ->
             acc || (vis = "public" && h = handler_name))
-          t.routes false
+          routes false
       in
       let public_gate_result = ref (Ok ()) in
         let run () =
@@ -2688,13 +2739,19 @@ let call_handler (t : t) ?request (handler_name : string)
                 Store_db.is_invalid_input_syntax exn
                 || Store_db.is_syntax_error exn
               in
+              let is_pinned =
+                match Request_context.get () with
+                | Some ctx -> Request_context.is_pinned ctx
+                | None -> false
+              in
               Ops_incidents.emit_and_maybe_file t
                 ~level:(if client_fault then Ops_log.Info else Ops_log.Error)
                 ~component:"handler"
                 ~file:
-                  (not
-                     (client_fault
-                     || Ops_incidents.is_expected_runtime_error exn))
+                  (Option.is_some (Store.current_conn t.store) && (not is_pinned)
+                  && not
+                       (client_fault
+                       || Ops_incidents.is_expected_runtime_error exn))
                 ~context:[ ("handler", handler_name) ] msg;
               (* i-1787971008: the CLIENT-facing message must not carry raw
                  exception text. Controlled surface (Interp_error / Reader
@@ -2721,12 +2778,16 @@ let call_handler (t : t) ?request (handler_name : string)
            with
            | Pricklypear_lisp.Ast.Interp_error
                (Pricklypear_lisp.Ast.Unbound_var miss) as exn ->
-               (* card b851a9a0 ("[ops] handler: unbound: stream/drop-n"):
-                  a lost package binding heals from the cached body
-                  registry / the branch chain and the handler retries
-                  ONCE. A name the store does not know stays on the same
-                  precise error path — no loop, no masking. *)
-               if heal_unbound_binding t env miss then begin
+               (* card b851a9a0 + auth.branch-faces (?at=<cp-name>):
+                  a lost package binding heals from the cached body registry /
+                  the branch chain ONLY for non-pinned contexts; a gen-pinned
+                  checkpoint lens MUST NOT leak HEAD bindings. *)
+               let is_pinned =
+                 match Request_context.get () with
+                 | Some ctx -> Request_context.is_pinned ctx
+                 | None -> false
+               in
+               if (not is_pinned) && heal_unbound_binding t env miss then begin
                  Ops_incidents.emit_and_maybe_file t
                    ~level:Ops_log.Warn ~component:"handler" ~file:false
                    ~context:[("handler", handler_name); ("rebound", miss)]

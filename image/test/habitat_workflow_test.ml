@@ -77,41 +77,46 @@ let call_prim t name args =
 (* ---- 1. Gen-drift pure algebra ----------------------------------------- *)
 
 let test_gen_drift_classification () =
-  (* Direction A: binding written after spec section's last edit *)
+  (* Direction A (cross-clock!): binding has SMALL branch gen=3 but was written
+     AFTER the spec section (tree gen=50000, s_at=1000.0 vs b_at=2000.0).
+     Must classify as Unreviewed_code, NOT Unimplemented_intent! *)
   let sec_a : D.section_ref =
     {
       s_id = "f1";
       s_title = "Add flow";
-      s_gen = 10L;
+      s_gen = 50000L;
+      s_at = 1000.0;
       s_bindings =
         [
-          { b_name = "todo/add"; b_gen = Some 50L };
-          { b_name = "todo/render"; b_gen = Some 10L };
+          { b_name = "todo/add"; b_gen = Some 3L; b_at = Some 2000.0 };
+          { b_name = "todo/render"; b_gen = Some 2L; b_at = Some 1000.0 };
         ];
     }
   in
   let res_a = D.classify_section sec_a in
   (match res_a.sd_direction with
-   | D.Unreviewed_code [ ("todo/add", 40L) ] -> ()
-   | _ -> Alcotest.fail "expected Unreviewed_code [(todo/add, 40)]");
+   | D.Unreviewed_code [ ("todo/add", 3L) ] -> ()
+   | _ -> Alcotest.fail "expected Unreviewed_code [(todo/add, 3)] across clocks");
 
-  (* Direction B: spec section edited after EVERY owned binding *)
+  (* Direction B (cross-clock!): spec section edited AFTER every owned binding
+     even though binding branch gen=999 > section tree gen=35. *)
   let sec_b : D.section_ref =
     {
       s_id = "f2";
       s_title = "Archive flow";
       s_gen = 35L;
+      s_at = 3000.0;
       s_bindings =
         [
-          { b_name = "todo/archive"; b_gen = Some 12L };
-          { b_name = "todo/list"; b_gen = Some 20L };
+          { b_name = "todo/archive"; b_gen = Some 999L; b_at = Some 1200.0 };
+          { b_name = "todo/list"; b_gen = Some 500L; b_at = Some 2000.0 };
         ];
     }
   in
   let res_b = D.classify_section sec_b in
   (match res_b.sd_direction with
-   | D.Unimplemented_intent 15L -> ()
-   | _ -> Alcotest.fail "expected Unimplemented_intent 15");
+   | D.Unimplemented_intent 35L -> ()
+   | _ -> Alcotest.fail "expected Unimplemented_intent 35");
 
   (* Direction B also covers unbuilt (missing) owned bindings *)
   let sec_unbuilt : D.section_ref =
@@ -119,23 +124,25 @@ let test_gen_drift_classification () =
       s_id = "f3";
       s_title = "Planned export";
       s_gen = 18L;
-      s_bindings = [ { b_name = "todo/export-csv"; b_gen = None } ];
+      s_at = 1500.0;
+      s_bindings = [ { b_name = "todo/export-csv"; b_gen = None; b_at = None } ];
     }
   in
   (match (D.classify_section sec_unbuilt).sd_direction with
    | D.Unimplemented_intent 18L -> ()
    | _ -> Alcotest.fail "expected Unimplemented_intent 18 for unbuilt binding");
 
-  (* Synced: binding gen equals section gen, none newer *)
+  (* Synced: binding timestamp equals section timestamp, none newer *)
   let sec_sync : D.section_ref =
     {
       s_id = "f4";
       s_title = "Synced flow";
       s_gen = 25L;
+      s_at = 2500.0;
       s_bindings =
         [
-          { b_name = "todo/get"; b_gen = Some 25L };
-          { b_name = "todo/fmt"; b_gen = Some 10L };
+          { b_name = "todo/get"; b_gen = Some 4L; b_at = Some 2500.0 };
+          { b_name = "todo/fmt"; b_gen = Some 2L; b_at = Some 1000.0 };
         ];
     }
   in
@@ -160,22 +167,25 @@ let test_gen_drift_classification () =
 
 let test_bumpers_staleness_notice () =
   with_eio (fun () ->
-      (* Pure staleness_notice check *)
-      Alcotest.(check bool) "no notice when binding_gen <= section_gen" true
-        (D.staleness_notice ~binding:"todo/add" ~binding_gen:10L
-           ~section_title:"FLOWS" ~section_gen:10L
+      (* Pure staleness_notice check across disjoint clocks *)
+      Alcotest.(check bool) "no notice when binding_at <= section_at" true
+        (D.staleness_notice ~binding:"todo/add" ~binding_gen:50L
+           ~binding_at:1000.0 ~section_title:"FLOWS" ~section_gen:10L
+           ~section_at:1000.0
          = None);
       let warn =
         match
-          D.staleness_notice ~binding:"todo/add" ~binding_gen:50L
-            ~section_title:"Add flow" ~section_gen:10L
+          D.staleness_notice ~binding:"todo/add" ~binding_gen:3L
+            ~binding_at:2000.0 ~section_title:"Add flow" ~section_gen:50000L
+            ~section_at:1000.0
         with
         | Some w -> w
-        | None -> Alcotest.fail "expected staleness notice"
+        | None -> Alcotest.fail "expected staleness notice across clocks"
       in
       Alcotest.(check string) "notice kind is warn" "warn" warn.E.kind;
-      Alcotest.(check bool) "notice mentions 40 gen(s)" true
-        (contains ~needle:"40 gen(s)" warn.E.text);
+      Alcotest.(check bool) "notice cites branch gen 3 and tree gen 50000" true
+        (contains ~needle:"branch gen 3" warn.E.text
+         && contains ~needle:"tree gen 50000" warn.E.text);
 
       (* Session notice buffer: warn prioritized ahead of tip inside budget=2 *)
       let t = make_session ~username:"alice" in
@@ -187,7 +197,7 @@ let test_bumpers_staleness_notice () =
       Alcotest.(check bool) "staleness warn surfaced on eval envelope" true
         (List.exists
            (fun (n : Wire_codec.notice) ->
-             n.kind = "warn" && contains ~needle:"40 gen(s)" n.text)
+             n.kind = "warn" && contains ~needle:"branch gen 3" n.text)
            drained);
 
       (* Suppressed during bulk load / seed window *)
@@ -213,6 +223,11 @@ let test_spec_drift_prim () =
   Alcotest.(check bool) "spec/drift is ReadDb" true (E.EffSet.mem E.ReadDb fx);
   Alcotest.(check bool) "spec/drift is NOT WriteDb" false
     (E.EffSet.mem E.WriteDb fx);
+  let fx_lg = E.strict_prim_effects "spec/log-gens" in
+  Alcotest.(check bool) "spec/log-gens is ReadDb" true
+    (E.EffSet.mem E.ReadDb fx_lg);
+  Alcotest.(check bool) "spec/log-gens is NOT WriteDb" false
+    (E.EffSet.mem E.WriteDb fx_lg);
   with_eio (fun () ->
       let anon = make_session ~username:"anonymous" in
       (match call_prim anon "spec/drift" [ Ast.VStr "todo" ] with
@@ -224,12 +239,25 @@ let test_spec_drift_prim () =
              "spec/drift: denied for anonymous" m
        | exception e ->
            Alcotest.fail ("unexpected exn: " ^ Printexc.to_string e));
+      (match call_prim anon "spec/log-gens" [ Ast.VStr "todo" ] with
+       | v ->
+           Alcotest.fail
+             ("expected anon denial for spec/log-gens, got "
+              ^ Pricklypear_lisp.Reader.pp_value v)
+       | exception Ast.Interp_error (Ast.User_error (m, _)) ->
+           Alcotest.(check string) "spec/log-gens anon denied"
+             "spec/log-gens: denied for anonymous" m
+       | exception e ->
+           Alcotest.fail ("unexpected exn: " ^ Printexc.to_string e));
       let alice = make_session ~username:"alice" in
       let res = call_prim alice "spec/drift" [ Ast.VStr "todo" ] in
       let pp = Pricklypear_lisp.Reader.pp_value res in
       Alcotest.(check bool) "authed no-DB returns drift alist" true
         (contains ~needle:"unreviewed-count" pp
-         && contains ~needle:"unimplemented-count" pp))
+         && contains ~needle:"unimplemented-count" pp);
+      let lg = call_prim alice "spec/log-gens" [ Ast.VStr "todo" ] in
+      Alcotest.(check string) "authed no-DB spec/log-gens returns empty list"
+        "()" (Pricklypear_lisp.Reader.pp_value lg))
 
 (* ---- 4. Temporal-log pure OCaml algebra -------------------------------- *)
 
@@ -317,7 +345,60 @@ let test_temporal_log_pure () =
   let logs = D.collect_log_entries_ascending outline in
   Alcotest.(check (list int64)) "temporal log sorted ascending by gen"
     [ 10L; 20L; 30L ]
-    (List.map (fun (e : D.log_entry) -> e.le_gen) logs)
+    (List.map (fun (e : D.log_entry) -> e.le_gen) logs);
+
+  (* Finding 5 regression: partition_heading_rows MUST exclude nested
+     descendants under a log/ heading (even if the descendant's own title/id
+     does not start with log-). *)
+  let flat_rows : D.heading_row list =
+    [
+      {
+        h_path = "data.note.u.alice.n1.flows";
+        h_id = "flows";
+        h_title = "FLOWS";
+        h_body = "todo/add";
+        h_todo = "";
+        h_gen = 5L;
+        h_at = 100.0;
+      };
+      {
+        h_path = "data.note.u.alice.n1.flows.log_1";
+        h_id = "log-entry";
+        h_title = "log/session-1";
+        h_body = "Note body";
+        h_todo = "log";
+        h_gen = 10L;
+        h_at = 200.0;
+      };
+      {
+        h_path = "data.note.u.alice.n1.flows.log_1.sub_detail";
+        h_id = "detail-1";
+        h_title = "Nested detail under log";
+        h_body = "Mentions todo/phantom-nested";
+        h_todo = "";
+        h_gen = 11L;
+        h_at = 210.0;
+      };
+      {
+        h_path = "data.note.u.alice.n1.flows.log_1.sub_detail.deep";
+        h_id = "deep-1";
+        h_title = "Deep child";
+        h_body = "Mentions todo/deep-phantom";
+        h_todo = "";
+        h_gen = 12L;
+        h_at = 220.0;
+      };
+    ]
+  in
+  let decl_rows, log_rows = D.partition_heading_rows flat_rows in
+  Alcotest.(check (list string))
+    "declarative rows exclude log/ AND all nested descendants"
+    [ "flows" ]
+    (List.map (fun (r : D.heading_row) -> r.h_id) decl_rows);
+  Alcotest.(check (list string))
+    "log rows capture top-level log heading only"
+    [ "log-entry" ]
+    (List.map (fun (r : D.heading_row) -> r.h_id) log_rows)
 
 (* ---- 5. Live Nopales libs/spec/lib.pp evaluation (no DB!) -------------- *)
 
@@ -442,6 +523,49 @@ let test_libs_spec_book_and_health () =
        | _ ->
            Alcotest.fail
              ("temporal log missing gen 5/12/30 entries: " ^ log_html));
+
+      (* 2b. Finding 7 regression: 5-slot outline nodes (exact notes/doc/get
+         shape with NO 6th slot and non-numeric IDs) resolve real tree_versions
+         gens via (spec/log-gens pkg) and sort ascending! *)
+      Pricklypear_image_lib.Primitives.register prims "spec/log-gens"
+        (function
+          | [ Ast.VStr "todo" ] ->
+              Ast.VList
+                [
+                  Ast.VList [ Ast.VStr "log-gamma"; Ast.VInt 99L ];
+                  Ast.VList [ Ast.VStr "log-alpha"; Ast.VInt 7L ];
+                  Ast.VList [ Ast.VStr "log-beta"; Ast.VInt 42L ];
+                ]
+          | _ -> Ast.VList []);
+      (match
+         S.load_string t
+           {|
+             (define five-slot-outline
+               (outline/node* "root" "spec/todo" "Overview" ""
+                 (list
+                   (outline/node* "flows" "FLOWS" "todo/add" ""
+                     (list
+                       (outline/node* "log-gamma" "log-third" "At gen 99" "log" (list))
+                       (outline/node* "log-alpha" "log-first" "At gen 7" "log" (list))
+                       (outline/node* "log-beta"  "log-second" "At gen 42" "log" (list)))))))
+           |}
+       with
+       | Ok _ -> ()
+       | Error e -> Alcotest.fail ("load five-slot fixture failed: " ^ e));
+      let live_log_html =
+        eval_str t "(spec/book-log-html-for \"todo\" five-slot-outline)"
+      in
+      let g7 = index_of ~needle:"gen 7" live_log_html in
+      let g42 = index_of ~needle:"gen 42" live_log_html in
+      let g99 = index_of ~needle:"gen 99" live_log_html in
+      (match (g7, g42, g99) with
+       | Some a, Some b, Some c ->
+           Alcotest.(check bool)
+             "5-slot notes/doc/get nodes sort by live (spec/log-gens) ascending"
+             true (a < b && b < c)
+       | _ ->
+           Alcotest.fail
+             ("live spec/log-gens missing gen 7/42/99: " ^ live_log_html));
 
       (* 3. Section with NO log children still renders cleanly and points to
          tree-time as-of reads. *)

@@ -206,15 +206,26 @@ let test_at_gen_checkpoint_rendering () =
       let parent_routes = [ ("/base", "demo/inherited", "public") ] in
 
       (* Checkpoint cp1 captured BEFORE head rewrote demo/page, added
-         demo/only-at-head, removed demo/removed-later, and opened /secret. *)
+         demo/only-at-head, removed demo/removed-later, and opened /secret.
+         Also includes:
+         - /old-pub (public at cp1, REMOVED at HEAD) pointing to a handler that
+           invokes WriteDb (create): MUST still trigger Route_gate under cp_ctx!
+         - demo/calls-head (calling demo/only-at-head, which exists on HEAD
+           only): MUST fail unbound under pinned cp_ctx, never healing HEAD! *)
       let cp_pins =
         [
           fn_pin ~name:"demo/page" ~src:"(lambda () \"CP1-v1\")" ~author:"alice";
           fn_pin ~name:"demo/removed-later"
             ~src:"(lambda () \"existed-at-cp1\")" ~author:"alice";
+          fn_pin ~name:"demo/old-pub-write"
+            ~src:"(lambda () (create \"item\" \"{}\"))" ~author:"alice";
+          fn_pin ~name:"demo/calls-head"
+            ~src:"(lambda () (demo/only-at-head))" ~author:"alice";
           (* Attempt to shadow a kernel prim in a checkpoint pin — must be ignored! *)
           fn_pin ~name:"+" ~src:"(lambda (a b) 999)" ~author:"alice";
           route_pin ~route:"/demo" ~handler:"demo/page" ~visibility:"public";
+          route_pin ~route:"/old-pub" ~handler:"demo/old-pub-write"
+            ~visibility:"public";
           route_pin ~route:"/secret" ~handler:"demo/page" ~visibility:"private";
         ]
       in
@@ -223,6 +234,8 @@ let test_at_gen_checkpoint_rendering () =
         S.build_at_gen_context session ~parent_defs ~parent_routes ~cp_pins
           ~source_ip:(Some "127.0.0.1") ()
       in
+      Alcotest.(check bool) "cp_ctx is marked pinned" true
+        (RC.is_pinned cp_ctx);
 
       (* 1. Inside cp_ctx, /demo evaluates to CP1-v1 (differing from head HEAD-v2). *)
       RC.with_current cp_ctx (fun () ->
@@ -246,6 +259,32 @@ let test_at_gen_checkpoint_rendering () =
           (match S.call_handler session "demo/only-at-head" with
            | S.Handler_unbound -> ()
            | _ -> Alcotest.fail "head-only binding must be unbound at cp1");
+          (* Finding 1 regression: /old-pub was public at cp1 (not in live HEAD
+             t.routes at all), so call_handler MUST read Request_context.routes
+             and reject its WriteDb handler via Route_gate! *)
+          (match S.call_handler session "demo/old-pub-write" with
+           | S.Handler_error msg ->
+               Alcotest.(check bool)
+                 "checkpoint-public route gated by Route_gate" true
+                 (contains ~needle:"denied" (String.lowercase_ascii msg)
+                  || contains ~needle:"public" (String.lowercase_ascii msg)
+                  || contains ~needle:"write" (String.lowercase_ascii msg))
+           | S.Handler_ok v ->
+               Alcotest.fail
+                 ("checkpoint-public WriteDb handler bypassed gate: "
+                  ^ Pricklypear_lisp.Reader.pp_value v)
+           | _ -> Alcotest.fail "expected Handler_error from Route_gate");
+          (* Finding 2 regression: cp1 handler calling a HEAD-only helper MUST
+             stay unbound — heal_unbound_binding must NOT leak live HEAD env! *)
+          (match S.call_handler session "demo/calls-head" with
+           | S.Handler_error msg ->
+               Alcotest.(check bool) "pinned ctx rejects HEAD-only callee" true
+                 (contains ~needle:"demo/only-at-head" msg)
+           | S.Handler_ok v ->
+               Alcotest.fail
+                 ("pinned ctx leaked HEAD binding via heal_unbound_binding: "
+                  ^ Pricklypear_lisp.Reader.pp_value v)
+           | _ -> Alcotest.fail "expected Handler_error for unbound HEAD callee");
           (* Kernel prim '+' could NOT be shadowed by cp_pins. *)
           let sum =
             Pricklypear_image_lib.Control_rim.run

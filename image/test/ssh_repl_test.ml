@@ -181,10 +181,10 @@ let make_registry_verifier ?(log : (string * bool) list ref = ref []) () :
     log := (username, hit <> None) :: !log;
     hit
 
-let connect_client ~user ~auth ~verify ~make_session =
+let connect_client ?close_session ~user ~auth ~verify ~make_session () =
   let server, server_init =
-    Ssh.Conn.create ~host_key ~verify ~make_session ~source_ip:(Some "127.0.0.1")
-      ()
+    Ssh.Conn.create ~host_key ~verify ~make_session ?close_session
+      ~source_ip:(Some "127.0.0.1") ()
   in
   let c0, c_init = Awa.Client.make ~user auth in
   let client = ref c0 in
@@ -201,10 +201,15 @@ let connect_client ~user ~auth ~verify ~make_session =
 let test_valid_ssh_shell_repl () =
   with_eio (fun () ->
       let auth_log = ref [] in
+      let closed_count = ref 0 in
       let client, server, evs, err =
-        connect_client ~user:"alice" ~auth:(`Pubkey alice_priv)
+        connect_client
+          ~close_session:(fun s ->
+            incr closed_count;
+            Pricklypear_image_lib.Store.close s.S.store)
+          ~user:"alice" ~auth:(`Pubkey alice_priv)
           ~verify:(make_registry_verifier ~log:auth_log ())
-          ~make_session:make_isolated_session
+          ~make_session:make_isolated_session ()
       in
       Alcotest.(check (option string)) "no client error" None err;
       Alcotest.(check bool) "SSH session established" true (has_established evs);
@@ -249,14 +254,23 @@ let test_valid_ssh_shell_repl () =
       let out_bye = send_cmd ":quit\n" in
       Alcotest.(check bool) ":quit says bye" true (contains ~needle:"bye" out_bye);
       Alcotest.(check bool) "connection closed after :quit" true
-        (Ssh.Conn.is_closed server))
+        (Ssh.Conn.is_closed server);
+      Alcotest.(check int) "session store closed on :quit" 1 !closed_count;
+      (* Repeated cleanup is idempotent. *)
+      Ssh.Conn.cleanup server;
+      Alcotest.(check int) "cleanup is idempotent" 1 !closed_count)
 
 let test_valid_ssh_exec () =
   with_eio (fun () ->
+      let closed_count = ref 0 in
       let client, server, evs, err =
-        connect_client ~user:"alice" ~auth:(`Pubkey alice_priv)
+        connect_client
+          ~close_session:(fun s ->
+            incr closed_count;
+            Pricklypear_image_lib.Store.close s.S.store)
+          ~user:"alice" ~auth:(`Pubkey alice_priv)
           ~verify:(make_registry_verifier ())
-          ~make_session:make_isolated_session
+          ~make_session:make_isolated_session ()
       in
       Alcotest.(check (option string)) "no client error" None err;
       Alcotest.(check bool) "SSH session established" true (has_established evs);
@@ -270,7 +284,46 @@ let test_valid_ssh_exec () =
       Alcotest.(check bool) "exec returns \"alice\"" true
         (contains ~needle:"\"alice\"" out);
       Alcotest.(check bool) "exec closes channel when done" true
-        (Ssh.Conn.is_closed server))
+        (Ssh.Conn.is_closed server);
+      Alcotest.(check int) "exec closes per-connection store" 1 !closed_count)
+
+let test_abrupt_disconnect_and_pty_crlf () =
+  with_eio (fun () ->
+      let closed_count = ref 0 in
+      let client, server, evs, err =
+        connect_client
+          ~close_session:(fun s ->
+            incr closed_count;
+            Pricklypear_image_lib.Store.close s.S.store)
+          ~user:"alice" ~auth:(`Pubkey alice_priv)
+          ~verify:(make_registry_verifier ())
+          ~make_session:make_isolated_session ()
+      in
+      Alcotest.(check (option string)) "no client error" None err;
+      Alcotest.(check bool) "established" true (has_established evs);
+      (* Send Pty_req BEFORE Start_shell (standard OpenSSH order). *)
+      let c', pty_bytes =
+        Result.get_ok
+          (Awa.Client.outgoing_request !client
+             (Awa.Ssh.Pty_req ("xterm-256color", 80l, 24l, 0l, 0l, "")))
+      in
+      client := c';
+      ignore (send_client_bytes ~client ~server pty_bytes);
+      let c', shell_bytes =
+        Result.get_ok (Awa.Client.outgoing_request !client Awa.Ssh.Shell)
+      in
+      client := c';
+      let banner =
+        send_client_bytes ~client ~server shell_bytes |> collect_channel_data
+      in
+      Alcotest.(check bool) "pty before shell enables CRLF in greeting" true
+        (contains ~needle:"\r\n" banner);
+      (* Abrupt disconnect (without :quit) -> Conn.cleanup closes store once. *)
+      Alcotest.(check int) "store open while shell active" 0 !closed_count;
+      Ssh.Conn.cleanup server;
+      Alcotest.(check int) "abrupt teardown closes store" 1 !closed_count;
+      Ssh.Conn.cleanup server;
+      Alcotest.(check int) "double cleanup is idempotent" 1 !closed_count)
 
 let test_unknown_key_denied () =
   with_eio (fun () ->
@@ -278,7 +331,7 @@ let test_unknown_key_denied () =
       let _client, server, evs, err =
         connect_client ~user:"alice" ~auth:(`Pubkey stranger_priv)
           ~verify:(make_registry_verifier ~log:auth_log ())
-          ~make_session:make_isolated_session
+          ~make_session:make_isolated_session ()
       in
       Alcotest.(check bool) "unknown key not established" false
         (has_established evs);
@@ -299,7 +352,7 @@ let test_cross_user_impersonation_denied () =
       in
       let _client, server, evs, err =
         connect_client ~user:"bob" ~auth:(`Pubkey alice_priv)
-          ~verify:leaky_verifier ~make_session:make_isolated_session
+          ~verify:leaky_verifier ~make_session:make_isolated_session ()
       in
       Alcotest.(check bool) "impersonation not established" false
         (has_established evs);
@@ -316,7 +369,7 @@ let test_password_only_user_cannot_ssh () =
       in
       let _client, server, evs, err =
         connect_client ~user:"alice" ~auth:(`Password "correct-password")
-          ~verify ~make_session:make_isolated_session
+          ~verify ~make_session:make_isolated_session ()
       in
       Alcotest.(check bool) "password auth not established" false
         (has_established evs);
@@ -333,7 +386,7 @@ let test_anonymous_ssh_denied () =
       in
       let _client, server, evs, err =
         connect_client ~user:"anonymous" ~auth:(`Pubkey alice_priv)
-          ~verify:permissive_verify ~make_session:make_isolated_session
+          ~verify:permissive_verify ~make_session:make_isolated_session ()
       in
       Alcotest.(check bool) "anonymous never established" false
         (has_established evs);
@@ -346,11 +399,11 @@ let test_concurrent_users_isolated_sessions () =
       let verify = make_registry_verifier () in
       let c_alice, s_alice, evs_a, err_a =
         connect_client ~user:"alice" ~auth:(`Pubkey alice_priv) ~verify
-          ~make_session:make_isolated_session
+          ~make_session:make_isolated_session ()
       in
       let c_bob, s_bob, evs_b, err_b =
         connect_client ~user:"bob" ~auth:(`Pubkey bob_priv) ~verify
-          ~make_session:make_isolated_session
+          ~make_session:make_isolated_session ()
       in
       Alcotest.(check (option string)) "alice no err" None err_a;
       Alcotest.(check (option string)) "bob no err" None err_b;
@@ -402,6 +455,8 @@ let () =
             test_valid_ssh_shell_repl;
           Alcotest.test_case "valid Ed25519 key -> one-shot exec" `Quick
             test_valid_ssh_exec;
+          Alcotest.test_case "abrupt disconnect cleanup + PTY before shell CRLF"
+            `Quick test_abrupt_disconnect_and_pty_crlf;
           Alcotest.test_case "unknown key denied + logged" `Quick
             test_unknown_key_denied;
           Alcotest.test_case "cross-user key impersonation denied" `Quick
