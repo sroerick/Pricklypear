@@ -1,26 +1,23 @@
-(* jobs.borg#jobs/non-goals — surface lint over the Nopales prim table.
+(* jobs.borg#jobs/non-goals — surface lint over the full Nopales prim &
+   special-form surface.
 
    The chapter's first hard edge: "NO guest-visible fibers, promises, or
    await. Host owns concurrency; guests see rows." Jobs are the async
    story, so the guest language must NOT grow a call-shaped async surface.
 
-   This is a mechanical lint, not a behavioural test: every registered
-   prim name (the frozen pure catalog, the one list every host installs —
-   image/client/agent/remote) and every special-form name is split into
-   lowercase word segments ([await-job], [job/await], [make-promise],
-   [fiber?] all yield their word), and no segment may be one of the
-   banned async vocabulary words. A future prim added to the catalog is
-   caught here without touching this test.
+   This is a mechanical lint over the REAL runtime tables:
+   - [Prims_pure.catalog_names] (frozen pure catalog installed on every host)
+   - every capability bucket in [Pricklypear_lisp.Effect] ([pure_prims],
+     [read_db_prims], [write_db_prims], [branch_prims], [publish_prims],
+     [html_prims], [net_prims], [ai_prims]), which [Session.make] enforces at
+     boot to classify 100% of registered image primitives (incl. all job prims)
+   - [Pricklypear_lisp.Eval.special_form_names] and [Special_forms.catalog]
+   - [Pricklypear_lisp.Effect.eff_of_string] (no async/fiber/promise/await eff)
 
-   Cross-ref: lisp-interpreter.effects (no async effect exists in [eff]);
-   jobs.borg#jobs.runner (the runner fiber is host-side Eio, never a
-   guest binding). *)
+   Every name is split into lowercase alphanumeric segments and checked
+   against the banned async vocabulary. A future prim or special form added
+   anywhere in the runtime is caught here without touching this test. *)
 
-open Pricklypear_lisp.Ast
-
-(* Word segments of an identifier: split on every non-alphanumeric char
-   (`-`, `/`, `?`, `*`, `<`, `=`, `+`, …) so `string<?` yields
-   ["string"], and `dict-get` yields ["dict"; "get"]. *)
 let segments (name : string) : string list =
   let n = String.length name in
   let out = ref [] and buf = Buffer.create 16 in
@@ -39,9 +36,18 @@ let segments (name : string) : string list =
   List.rev !out
 
 (* The banned async vocabulary (jobs/non-goals: "NO guest-visible fibers,
-   promises, or await"). Singular/plural + the OCaml-ish synonyms a
-   reviewer might sneak in under a Nopales name. *)
-let banned = [ "await"; "awaits"; "promise"; "promises"; "fiber"; "fibers"; "fibre"; "fibres" ]
+   promises, or await" / "no guest async/fibers/await"). *)
+let banned =
+  [ "async"
+  ; "await"
+  ; "awaits"
+  ; "promise"
+  ; "promises"
+  ; "fiber"
+  ; "fibers"
+  ; "fibre"
+  ; "fibres"
+  ]
 
 let offending (names : string list) : string list =
   List.filter_map
@@ -50,51 +56,109 @@ let offending (names : string list) : string list =
       if List.exists (fun s -> List.mem s banned) segs then Some name else None)
     names
 
-let prim_names () = Prims_pure.catalog_names
+let effect_prim_names () =
+  let module E = Pricklypear_lisp.Effect in
+  List.concat
+    [ E.pure_prims
+    ; E.read_db_prims
+    ; E.write_db_prims
+    ; E.branch_prims
+    ; E.publish_prims
+    ; E.html_prims
+    ; E.net_prims
+    ; E.ai_prims
+    ]
+
+let prim_names () =
+  List.sort_uniq String.compare (Prims_pure.catalog_names @ effect_prim_names ())
 
 let special_form_names () =
-  List.map (fun (e : Pricklypear_lisp.Special_forms.entry) -> e.name)
-    Pricklypear_lisp.Special_forms.catalog
+  let doc_names =
+    List.map
+      (fun (e : Pricklypear_lisp.Special_forms.entry) -> e.name)
+      Pricklypear_lisp.Special_forms.catalog
+  in
+  List.sort_uniq String.compare
+    (Pricklypear_lisp.Eval.special_form_names @ doc_names)
 
 let report kind names =
   match offending names with
   | [] -> ()
   | bad ->
       Alcotest.failf
-        "%s exposes banned async vocabulary (await/promise/fiber) in %s — \
+        "%s exposes banned async vocabulary (async/await/promise/fiber) in %s — \
          jobs.borg#jobs/non-goals says guests see ROWS, not suspension \
          (the runner is a host fiber; the primitive is submit-job/job-status)"
         kind (String.concat ", " (List.map (fun s -> "\"" ^ s ^ "\"") bad))
 
 let test_prim_surface_is_async_free () =
-  let names = prim_names () in
-  Alcotest.(check bool) "pure prim catalog is non-empty" true (names <> []);
-  report "prim table" names
+  let pure = Prims_pure.catalog_names in
+  let eff = effect_prim_names () in
+  let all = prim_names () in
+  Alcotest.(check bool) "pure prim catalog is non-empty" true (pure <> []);
+  Alcotest.(check bool) "effect prim catalog is non-empty" true (eff <> []);
+  report "pure + image effect prim table" all
 
 let test_special_forms_are_async_free () =
+  let eval_forms = Pricklypear_lisp.Eval.special_form_names in
   let names = special_form_names () in
-  Alcotest.(check bool)
-    "special-form catalog is non-empty (lint would otherwise be vacuous)" true
-    (names <> []);
-  report "special forms" names
+  Alcotest.(check bool) "Eval.special_form_names is non-empty" true
+    (eval_forms <> []);
+  report "special forms" names;
+  List.iter
+    (fun eff_name ->
+      Alcotest.(check bool)
+        (Printf.sprintf "Effect.eff_of_string rejects %s" eff_name)
+        true
+        (Pricklypear_lisp.Effect.eff_of_string eff_name = None))
+    banned
 
-(* The job-shaped prims (submit-job / job-status / cancel-job, image-side)
-   ARE the sanctioned async surface: they take and return data (rows/ids),
-   never a suspension object. This case pins the SEGMENTER so a renamed
-   helper cannot silently stop matching — a vacuous lint is worse than no
-   lint. *)
+(* The real job prims in [Effect.read_db_prims] / [Effect.write_db_prims] ARE
+   the sanctioned data-shaped async surface (rows/ids, never suspension
+   objects). Verify they exist in the real tables and pass the lint, AND pin
+   the segmenter against smuggled async names so the lint cannot go vacuous. *)
 let test_job_prims_are_row_shaped () =
+  let eff_prims = effect_prim_names () in
+  let expected_job_prims =
+    [ "submit-job"
+    ; "submit-job-at"
+    ; "job-status"
+    ; "jobs"
+    ; "cancel-job"
+    ; "schedule"
+    ; "unschedule"
+    ; "schedules"
+    ; "claim-job"
+    ; "job-release"
+    ; "job-heartbeat"
+    ; "job-finish"
+    ]
+  in
+  List.iter
+    (fun p ->
+      Alcotest.(check bool) (Printf.sprintf "real job prim %s classified" p)
+        true (List.mem p eff_prims))
+    expected_job_prims;
   Alcotest.(check (list string))
-    "segmenter splits job-shaped names"
-    [ "submit"; "job" ] (segments "submit-job");
-  Alcotest.(check (list string)) "segmenter splits slashed names"
-    [ "job"; "status" ] (segments "job/status");
-  Alcotest.(check bool) "segmenter flags a smuggled await" true
-    (offending [ "job-await" ] = [ "job-await" ]);
-  Alcotest.(check bool) "segmenter flags a smuggled promise" true
-    (offending [ "make-promise" ] = [ "make-promise" ]);
-  Alcotest.(check bool) "segmenter flags a smuggled fiber" true
-    (offending [ "fiber?" ] = [ "fiber?" ])
+    "real job prims have zero banned segments" []
+    (offending expected_job_prims);
+  Alcotest.(check (list string))
+    "segmenter splits hyphenated job names" [ "submit"; "job" ]
+    (segments "submit-job");
+  Alcotest.(check (list string))
+    "segmenter splits slashed names" [ "job"; "status" ]
+    (segments "job/status");
+  Alcotest.(check (list string))
+    "segmenter flags smuggled async/await/promise/fiber"
+    [ "await-job"; "job-await"; "make-promise"; "fiber?"; "async-eval" ]
+    (offending
+       [ "await-job"
+       ; "job-await"
+       ; "make-promise"
+       ; "fiber?"
+       ; "async-eval"
+       ; "submit-job"
+       ])
 
 let () =
   Alcotest.run "pricklypear-jobs-non-goals"
