@@ -55,14 +55,35 @@ let register (t : t) (tbl : Primitives.t) : unit =
                     "bad args (need [[title state] …])",
                     "bad-args" ))));
 
-  (* (get 'type id) -> VStr fields-json | VNil *)
+  (* (get 'type id-or-ref) -> VStr fields-json | VNil.
+     When the second arg is a tagged VRef, verifies its tag matches 'type
+     at call time before querying (object-model/type-system). *)
   register_crud "get"
     (fun args ->
       match args with
       | [ Pricklypear_lisp.Ast.VStr type_name;
           Pricklypear_lisp.Ast.VStr id ] ->
           Crud.get t.store ~type_name ~id
-      | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("get", "bad args (need type, id)", "bad-args")))));
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VRef (ref_type, id) ] ->
+          Crud.deref_typed ~prim:"get" t.store ~expected_type:type_name
+            ~ref_type ~id
+      | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("get", "bad args (need type, id or ref)", "bad-args")))));
+
+  (* (deref ref) | (deref ref 'expected-type) -> VStr fields-json | VNil.
+     Eager dereference of a tagged VRef with optional call-time type check. *)
+  register_crud "deref"
+    (fun args ->
+      match args with
+      | [ ref_val ] ->
+          Crud.deref t.store ~ref_val ()
+      | [ ref_val; Pricklypear_lisp.Ast.VStr expected_type ] ->
+          Crud.deref t.store ~ref_val ~expected_type:(Some expected_type) ()
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("deref", "bad args (need ref [, expected-type])", "bad-args"))));
 
   (* (create 'type "{fields-json}") -> VStr new-id; raises Prim_error
      "failed" when the insert is rejected. *)
@@ -111,9 +132,10 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("update", "bad args (need type, id, fields)", "bad-args"))))));
 
-  (* (update-field 'type id "field" "value") -> VStr id | VNil.
-      Ergonomic shorthand: composes get + dict-set + update in one prim.
-      Lands it18 (2026-07-06); resolves the it14 "verbose round-trip syntax" TODO. *)
+  (* (update-field 'type id "field" value) -> VStr id | VNil.
+      Accepts typed Lisp values (VStr, VInt, VBool, VRef, VList, etc.) so
+      typed fields (:string/:int/:bool/:ref/:array) update cleanly without
+      JSON-string coercion breaking numeric-looking strings or VRef values. *)
   register_crud "update-field"
     (fun args ->
       let uname = actor () in
@@ -123,8 +145,9 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | [ Pricklypear_lisp.Ast.VStr type_name;
             Pricklypear_lisp.Ast.VStr id;
             Pricklypear_lisp.Ast.VStr field;
-            Pricklypear_lisp.Ast.VStr value ] ->
-            Crud.update_field_guarded t.store ~type_name ~id ~field ~value ~caller:uname
+            value ] ->
+            Crud.update_field_value_guarded t.store ~type_name ~id ~field ~value
+              ~caller:uname
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("update-field", "bad args (need type, id, field, value)", "bad-args"))))));
 
@@ -283,6 +306,26 @@ let register (t : t) (tbl : Primitives.t) : unit =
             ~limit:(Int64.to_int n) ()
       | _ ->
           ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("find-text", "need type, field, needle [, limit]", "bad-args"))))));
+
+  (* (find-text-fts 'type "field" "query" [limit]) *)
+  register_crud "find-text-fts"
+    (fun args ->
+      match args with
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VStr field;
+          Pricklypear_lisp.Ast.VStr query ] ->
+          Crud.find_text_fts t.store ~type_name ~field ~query ()
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VStr field;
+          Pricklypear_lisp.Ast.VStr query;
+          Pricklypear_lisp.Ast.VInt n ] ->
+          Crud.find_text_fts t.store ~type_name ~field ~query
+            ~limit:(Int64.to_int n) ()
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("find-text-fts", "need type, field, query [, limit]", "bad-args"))));
 
   (* (find-random 'type) -> (id . fields) | () *)
   register_crud "find-random"
@@ -1220,3 +1263,34 @@ let register (t : t) (tbl : Primitives.t) : unit =
                (Printf.sprintf "deftype: denied: branch %s is owned by %s"
                   t.manifest.branch_name cur_owner))
           else Crud.deftype t.store ~args ~author:uname);
+
+    (* (type-schema 'name) -> VStr JSON describing the branch's declared
+       type_defs schema vs system/main's current migrated schema (fields,
+       schema_vers, migrated). borge/migrations.borg#migrations/branching-interaction. *)
+    register_crud "type-schema"
+      (fun args ->
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr name ] ->
+            let json_of_schema = function
+              | None -> `Null
+              | Some (s : Tree_store.type_schema) ->
+                  `Assoc
+                    [ ("fields", `List (List.map (fun f -> `String f) s.fields))
+                    ; ("schema_vers", `Int s.schema_vers)
+                    ; ("migrated", `Bool s.migrated)
+                    ]
+            in
+            let branch = Store.lookup_type_schema t.store ~name in
+            let main = Store.lookup_main_type_schema t.store ~name in
+            Pricklypear_lisp.Ast.VStr
+              (Yojson.Safe.to_string
+                 (`Assoc
+                    [ ("type", `String name)
+                    ; ("branch", json_of_schema branch)
+                    ; ("main", json_of_schema main)
+                    ]))
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("type-schema", "need type name", "bad-args"))));

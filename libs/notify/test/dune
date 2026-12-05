@@ -1,0 +1,8 @@
+;; End-to-end Nopales evaluation suite for borge/notify.borg:
+;; evaluates libs/ntfy/lib.pp and libs/notify/lib.pp directly via
+;; Pricklypear_lisp + Pricklypear_pure_prims against in-memory mock prims.
+(test
+ (name notify_test)
+ (modules notify_test)
+ (libraries pricklypear-lisp pricklypear-pure-prims alcotest yojson)
+ (deps ../lib.pp ../../ntfy/lib.pp ../../std/lib.pp ../../html/lib.pp))

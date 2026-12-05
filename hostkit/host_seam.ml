@@ -466,6 +466,7 @@ let rec json_of_value (v : Ast.value) : Yojson.Safe.t =
   | VNil -> `Null
   | VSymbol s -> `String s
   | VList vs -> `List (List.map json_of_value vs)
+  | VRef (t, i) -> `Assoc [ ("__ref__", `List [ `String t; `String i ]) ]
   | VLambda _ -> `String "<lambda>"
   | VPrim n -> `String ("<prim " ^ n ^ ">")
   | other -> `String (Reader.pp_value other)

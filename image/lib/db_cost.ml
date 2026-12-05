@@ -20,6 +20,7 @@ let badge = function
 let tiers : (string * cost_tier) list =
   [
     ("get", Index_seek);
+    ("deref", Index_seek);
     ("find-row", Index_seek);
     ("select-for-update", Index_seek);
     ("node-path", Index_seek);
@@ -43,6 +44,7 @@ let tiers : (string * cost_tier) list =
     ("tree/list", Seq_scan);
     ("find-rows", Linear);
     ("find-text", Linear);
+    ("find-text-fts", Linear);
     ("backlinks", Linear);
     ("tree/find-by", Linear);
     ("space-list", Linear);
@@ -61,6 +63,7 @@ let static_cost (prim_name : string) : cost_tier =
 
 let sql_hint = function
   | "get" -> Some "SELECT fields FROM data_rows WHERE type_name=$1 AND id=$2"
+  | "deref" -> Some "SELECT fields FROM data_rows WHERE type_name=$1 AND id=$2"
   | "create" -> Some "INSERT INTO data_rows (type_name, id, fields, author) …"
   | "update" | "update-field" ->
       Some "UPDATE data_rows SET fields=… WHERE type_name=$1 AND id=$2"
@@ -69,6 +72,8 @@ let sql_hint = function
   | "find-row" -> Some "SELECT … FROM data_rows WHERE type_name AND field filter"
   | "find-rows" | "find-text" ->
       Some "SELECT … FROM data_rows WHERE type_name AND text/json filter"
+  | "find-text-fts" ->
+      Some "SELECT … FROM tree_data_rows WHERE type_name AND to_tsvector('english', COALESCE(fields->>$2, '')) @@ plainto_tsquery('english', $3) ORDER BY ts_rank DESC"
   | _ -> None
 
 module Ast = Pricklypear_lisp.Ast

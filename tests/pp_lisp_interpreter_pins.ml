@@ -15,10 +15,9 @@
           plus the core-freeze slow-change rule and the conformance guard;
       (c) the subsection set whose code the gate builds stays named, and the
           (implements ...) surfaces stay named;
-      (d) the work the chapter still tracks (package-vendor, the in-progress
-          second package root) stays named as open, so the section's status
-          cannot go green by losing the reconcile worklist it delegated to the
-          chapter.
+      (d) package-vendor (the second package root) stays named and pinned as
+          implemented now that loader_test.exe, verify_vendor.sh, and
+          verify_plugins.sh verify the multi-root/sibling-vendor/plugin paths.
 
     The files are dune deps of this test, so these reads are copies in the
     build dir and never touch the source tree. *)
@@ -101,10 +100,9 @@ let () =
     "(implements pure/prims_json.ml lisp/lib/ast.ml)";
   check "lisp-interpreter.borg" borg
     "(implements pure/prims_common.ml pure/prims_num.ml pure/prims_list.ml pure/prims_string.ml pure/prims_json.ml pure/prims_html.ml pure/prims_mime.ml pure/wire_codec.ml)";
-  (* (d) the still-open work stays named in the book: the section may not go
-     green by dropping the partials it delegates to the chapter. *)
+  (* (d) package-vendor is implemented and verified by loader_test + vendor/plugin smokes. *)
   check "lisp-interpreter.borg" borg
     {|(subsection package-vendor
    (doc "External Nopales packages as a second root: a pinned vendor lock, materialized libs/<pkg>-shaped trees, and a loader/seed search path")
-   (status in-progress)|};
+   (status implemented)|};
   if !failures > 0 then exit 1

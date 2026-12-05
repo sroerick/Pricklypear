@@ -47,7 +47,7 @@ let is_list_iter_prim = function
 
 (** Is [n] the name of a DB-scan primitive ([rows], [find-rows], …)? *)
 let is_db_scan_prim = function
-  | "rows" | "find-rows" | "find-text" -> true
+  | "rows" | "find-rows" | "find-text" | "find-text-fts" -> true
   | _ -> false
 
 (** Does [e] reach any DB-scan primitive (or call a function that does)? *)

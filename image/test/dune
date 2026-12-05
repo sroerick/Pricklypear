@@ -21,7 +21,7 @@
 (test
  (name http_get_test)
  (modules http_get_test)
- (libraries pricklypear-image pricklypear-lisp alcotest unix))
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson unix))
 
 (test
  (name llm_egress_test)
@@ -562,6 +562,32 @@
  (name image_pin_test)
  (modules image_pin_test)
  (libraries alcotest unix))
+
+; Behavioral tests for borge/multi-user.borg#multi-user/user-plan: loads the
+; real libs/std + libs/html + libs/plan against an in-memory post-013 confined
+; multi-user store/space simulation (no DB).
+(test
+ (name user_plan_test)
+ (modules user_plan_test)
+ (deps ../../libs/std/lib.pp ../../libs/html/lib.pp ../../libs/plan/lib.pp)
+ (libraries pricklypear-image pricklypear-lisp alcotest unix))
+
+; Unit tests for the find-text-fts PostgreSQL FTS primitive
+; (borge/dabar.borg#dabar/search-fts): registration, effect classification,
+; SQL query builder, and no-DB Nopales eval / arg validation.
+(test
+ (name find_text_fts_test)
+ (modules find_text_fts_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest))
+
+; Unit tests for borge/object-model.borg#object-model/type-system: field-type
+; lattice (:string/:int/:bool/:timestamptz/:ref/:array/:json), typed deftype
+; parsing + legacy untyped compatibility + no-inheritance + cycle tolerance,
+; tagged (ref ...) values, and call-time eager (deref ...) verification. No DB.
+(test
+ (name object_model_type_system_test)
+ (modules object_model_type_system_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson))
 
 ; Bumpers end-to-end session tests (borge/bumpers.borg#discovery-surfaces and
 ; #notice-budget): (help) orientation loop, error hints, <=2 cap, once-per-tip,

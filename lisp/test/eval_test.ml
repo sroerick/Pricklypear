@@ -1424,6 +1424,15 @@ let gate_tests = [
     let env = Env.create () in
     ignore (Eval.eval_string ~prims env "(define h (lambda () (http-get)))");
     Alcotest.(check bool) "net denied by default" false (gate_ok env "h"));
+  ("gate: http-post handler denied (Net effect)", `Quick, fun () ->
+    Alcotest.(check bool) "http-post is classified" true
+      (Effect.is_classified "http-post");
+    Alcotest.(check bool) "http-post has Net effect" true
+      (Effect.EffSet.mem Effect.Net (Effect.effects_for_prim "http-post"));
+    let prims = Eval.make_prim_table () in
+    let env = Env.create () in
+    ignore (Eval.eval_string ~prims env "(define h (lambda () (http-post \"https://example.com\" \"{}\" \"body\")))");
+    Alcotest.(check bool) "http-post net denied by default" false (gate_ok env "h"));
   ("gate: macro hiding create is denied after expand", `Quick, fun () ->
     (* BORGE-1785212882: (wq …) expands to (create …); gate must see WriteDb. *)
     let prims = Eval.make_prim_table () in

@@ -304,6 +304,10 @@ let prim_summary (name : string) : string =
   | "symbol=?" -> "symbol name equality"
   | "symbol->string" -> "symbol name as string"
   | "string->symbol" -> "intern string as symbol"
+  | "ref" -> "construct tagged reference (ref 'type id)"
+  | "ref?" -> "true if value is a tagged ref"
+  | "ref-type" -> "target type name of a tagged ref"
+  | "ref-id" -> "row id of a tagged ref"
   | "dict-get" -> "JSON object field get"
   | "dict-set" -> "JSON object field set"
   | "dict-keys" -> "JSON object keys"
@@ -333,7 +337,12 @@ let prim_summary (name : string) : string =
   | "route" -> "bind URL to function"
   | "deftype" ->
       "declare a data type on a branch you own (admin owns system/*)"
-  | "get" -> "read one data row"
+  | "migrate-type" ->
+      "admin: migrate a branch's additive type_defs proposal onto system/main and bump schema_vers"
+  | "type-schema" ->
+      "inspect branch vs system/main schema metadata (fields, schema_vers, migrated) for a type"
+  | "get" -> "read one data row (accepts id or type-checked ref)"
+  | "deref" -> "eagerly dereference a tagged ref (optional expected type check)"
   | "create" -> "insert data row → id"
   | "update" -> "replace row fields JSON"
   | "update-field" -> "set one JSON field"
@@ -342,6 +351,7 @@ let prim_summary (name : string) : string =
   | "find-row" -> "first row by fields->>key"
   | "find-rows" -> "rows filtered by fields"
   | "find-text" -> "substring search on a field"
+  | "find-text-fts" -> "PostgreSQL full-text search on a field (tsvector/ts_rank)"
   | "find-code" -> "substring search over function body AST (branch-visible)"
   | "find-random" -> "one random data row of a type"
   | "select-for-update" -> "lock row in transaction (requires with-transaction)"

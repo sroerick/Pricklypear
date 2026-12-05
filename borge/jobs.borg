@@ -563,11 +563,12 @@
 
   (subsection non-goals
    (doc "no guest async/fibers/await; no fleet control plane; no multi-queue v1; out-of-process workers via shared claim protocol only")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
    (verify
-    (test "conformance: no Nopales binding exposes await/promise/fiber (surface lint over prim table)")))
+    (test "conformance: no Nopales binding exposes await/promise/fiber (surface lint over prim table)")
+    (test "pure/test: prims_surface_lint_test.ml — the lint itself: Prims_pure.catalog_names, every capability bucket in Pricklypear_lisp.Effect (which Session.make enforces at boot over 100% of registered image prims, incl. submit-job/job-status/cancel-job/schedule/claim-job), Eval.special_form_names, Special_forms.catalog, and Effect.eff_of_string are checked so no binding exposes async/await/promise/fiber while the real row-shaped job prims are verified present and clean")))
  )
 )

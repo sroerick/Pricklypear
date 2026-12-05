@@ -417,7 +417,8 @@ let upsert_fn (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
           write_bump ~path:(Some path) ();
       Ok (fn_path ~branch_id ~name)
 
-let upsert_type (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
+let upsert_type ?(migrated : bool = false) ?(schema_vers : int = 1)
+    (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
     ~(fields_json : string) ~(author : string) : (string, string) result =
   (* conn: Store_db.conn (tx-aware) *)
         let path = type_path ~branch_id ~name in
@@ -426,6 +427,7 @@ let upsert_type (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
         "VALUES ($1::ltree, 'type', $2::text, " ^
         "  jsonb_build_object('v',1,'kind','type','path',$1::text,'type',$2::text,'body',$3::jsonb, " ^
         "    'author',$4::text,'doc',NULL, " ^
+        "    'migrated',$5::boolean,'schema_vers',$6::int, " ^
         "    'hash',encode(digest($3::jsonb::text,'sha256'),'hex')), " ^
         "  encode(digest($3::jsonb::text,'sha256'),'hex'), $4::text, now()) " ^
         "ON CONFLICT (path) DO UPDATE SET payload=EXCLUDED.payload, hash=EXCLUDED.hash, " ^
@@ -433,7 +435,9 @@ let upsert_type (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
       let _ =
         Store_db.exec conn
           ~params:[ Pgx.Value.of_string path; Pgx.Value.of_string name;
-                    Pgx.Value.of_string fields_json; Pgx.Value.of_string author ]
+                    Pgx.Value.of_string fields_json; Pgx.Value.of_string author;
+                    Pgx.Value.of_string (if migrated then "true" else "false");
+                    Pgx.Value.of_string (string_of_int schema_vers) ]
           sql
       in
           write_bump ~path:(Some path) ();
@@ -674,27 +678,445 @@ let upsert_datum ?(acted_by : string option = None) (conn : Store_db.conn)
            | None -> Pgx.Value.null) ]
       sql
 
-(** Validate [fields_json] against a declared type's field names.
-    Rules (one-tree.typed-nodes / object-model.type-system v1):
+(* ---- Object-model field-type lattice (borge/object-model.borg#object-model/type-system) ----
+
+   Field types:
+     :string         text
+     :int            int8
+     :bool           bool
+     :timestamptz    timestamptz (ISO-8601 / RFC-3339 with timezone)
+     :ref <type>     tagged id {"ref": ["<type>", "<id>"]} of a row of <type>
+     :array <type>   homogeneous array <type>[]
+     :json           jsonb (schemaless escape hatch)
+   Plus TAny for backward-compatible untyped fields declared by name only.
+   No inheritance, no subtyping: types match strictly. Cycles in the type graph
+   are allowed because :ref holds a tagged id, not a nested value. *)
+
+type field_type =
+  | TString
+  | TInt
+  | TBool
+  | TTimestamptz
+  | TRef of string
+  | TArray of field_type
+  | TJson
+  | TAny
+
+type field_spec = {
+  field_name : string;
+  field_type : field_type;
+}
+
+let rec field_type_to_string = function
+  | TString -> ":string"
+  | TInt -> ":int"
+  | TBool -> ":bool"
+  | TTimestamptz -> ":timestamptz"
+  | TRef t -> "(:ref " ^ t ^ ")"
+  | TArray elem -> "(:array " ^ field_type_to_string elem ^ ")"
+  | TJson -> ":json"
+  | TAny -> ":any"
+
+let rec field_type_to_json = function
+  | TString -> `String ":string"
+  | TInt -> `String ":int"
+  | TBool -> `String ":bool"
+  | TTimestamptz -> `String ":timestamptz"
+  | TRef t -> `Assoc [ ("ref", `String t) ]
+  | TArray elem -> `Assoc [ ("array", field_type_to_json elem) ]
+  | TJson -> `String ":json"
+  | TAny -> `String ":any"
+
+let rec field_type_of_json (j : Yojson.Safe.t) : (field_type, string) result =
+  match j with
+  | `String ":string" -> Ok TString
+  | `String ":int" -> Ok TInt
+  | `String ":bool" -> Ok TBool
+  | `String ":timestamptz" -> Ok TTimestamptz
+  | `String ":json" -> Ok TJson
+  | `String ":any" -> Ok TAny
+  | `Assoc [ ("ref", `String t) ] when String.trim t <> "" -> Ok (TRef (String.trim t))
+  | `Assoc [ ("array", elem_j) ] ->
+      (match field_type_of_json elem_j with
+       | Ok elem -> Ok (TArray elem)
+       | Error e -> Error e)
+  | other ->
+      Error ("invalid field type JSON: " ^ Yojson.Safe.to_string other)
+
+(** Serialize a field_spec list to JSON for type_defs.fields.
+    Untyped (TAny) entries stay plain strings so legacy untyped deftype
+    declarations serialize byte-for-byte identically to ["a","b"]. *)
+let field_specs_to_json (specs : field_spec list) : Yojson.Safe.t =
+  `List
+    (List.map
+       (fun s ->
+         match s.field_type with
+         | TAny -> `String s.field_name
+         | ty ->
+             `Assoc
+               [ ("name", `String s.field_name)
+               ; ("type", field_type_to_json ty) ])
+       specs)
+
+(** Parse type_defs.fields JSON into field_spec list.
+    Accepts both legacy string entries ("a") and typed entries
+    ({"name":"a","type":...}). *)
+let field_specs_of_json (j : Yojson.Safe.t) : field_spec list =
+  match j with
+  | `List lst ->
+      List.filter_map
+        (function
+          | `String s -> Some { field_name = s; field_type = TAny }
+          | `Assoc kvs ->
+              (match List.assoc_opt "name" kvs, List.assoc_opt "type" kvs with
+               | Some (`String name), Some ty_j ->
+                   (match field_type_of_json ty_j with
+                    | Ok ty -> Some { field_name = name; field_type = ty }
+                    | Error _ -> Some { field_name = name; field_type = TAny })
+               | Some (`String name), None ->
+                   Some { field_name = name; field_type = TAny }
+               | _ -> None)
+          | _ -> None)
+        lst
+  | _ -> []
+
+(** Strict ISO-8601 / RFC-3339 timestamptz check (also accepts PG space
+    separator and short +HH offset). Requires date, time, and timezone. *)
+let is_valid_timestamptz (s : string) : bool =
+  let len = String.length s in
+  let is_digit c = c >= '0' && c <= '9' in
+  let parse_digits off count =
+    if off + count > len then None
+    else
+      let rec go i acc =
+        if i = count then Some acc
+        else
+          let c = s.[off + i] in
+          if is_digit c then go (i + 1) (acc * 10 + (Char.code c - Char.code '0'))
+          else None
+      in
+      go 0 0
+  in
+  let is_leap y = (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0 in
+  let days_in_month y m =
+    match m with
+    | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+    | 4 | 6 | 9 | 11 -> 30
+    | 2 -> if is_leap y then 29 else 28
+    | _ -> 0
+  in
+  if len < 20 then false
+  else if s.[4] <> '-' || s.[7] <> '-' || s.[13] <> ':' || s.[16] <> ':' then false
+  else if s.[10] <> 'T' && s.[10] <> 't' && s.[10] <> ' ' then false
+  else
+    match
+      parse_digits 0 4, parse_digits 5 2, parse_digits 8 2,
+      parse_digits 11 2, parse_digits 14 2, parse_digits 17 2
+    with
+    | Some y, Some m, Some d, Some hh, Some mm, Some ss ->
+        if m < 1 || m > 12 || d < 1 || d > days_in_month y m
+           || hh > 23 || mm > 59 || ss > 60
+        then false
+        else
+          let idx =
+            if 19 < len && s.[19] = '.' then
+              let rec skip_frac i =
+                if i < len && is_digit s.[i] then skip_frac (i + 1) else i
+              in
+              let j = skip_frac 20 in
+              if j = 20 then -1 else j
+            else 19
+          in
+          if idx < 0 || idx >= len then false
+          else
+            (match s.[idx] with
+             | 'Z' | 'z' -> idx + 1 = len
+             | '+' | '-' ->
+                 let rem = len - (idx + 1) in
+                 (match rem with
+                  | 2 ->
+                      (match parse_digits (idx + 1) 2 with
+                       | Some th -> th <= 23
+                       | None -> false)
+                  | 4 ->
+                      (match parse_digits (idx + 1) 2, parse_digits (idx + 3) 2 with
+                       | Some th, Some tm -> th <= 23 && tm <= 59
+                       | _ -> false)
+                  | 5 when s.[idx + 3] = ':' ->
+                      (match parse_digits (idx + 1) 2, parse_digits (idx + 4) 2 with
+                       | Some th, Some tm -> th <= 23 && tm <= 59
+                       | _ -> false)
+                  | _ -> false)
+             | _ -> false)
+    | _ -> false
+
+let json_kind_name = function
+  | `Null -> "null"
+  | `Bool _ -> "bool"
+  | `Int _ | `Intlit _ -> "int"
+  | `Float _ -> "float"
+  | `String _ -> "string"
+  | `List _ -> "array"
+  | `Assoc _ -> "object"
+
+(** Validate a single JSON value against a [field_type]. Strict: no subtyping. *)
+let rec validate_field_value (ty : field_type) (v : Yojson.Safe.t)
+  : (unit, string) result =
+  match ty, v with
+  | TAny, _ -> Ok ()
+  | TJson, _ -> Ok ()
+  | TString, `String _ -> Ok ()
+  | TString, other ->
+      Error (Printf.sprintf "expected :string, got %s" (json_kind_name other))
+  | TInt, `Int _ -> Ok ()
+  | TInt, `Intlit s ->
+      (match Int64.of_string_opt s with
+       | Some _ -> Ok ()
+       | None -> Error (Printf.sprintf "expected :int (int64), got %s" s))
+  | TInt, other ->
+      Error (Printf.sprintf "expected :int, got %s" (json_kind_name other))
+  | TBool, `Bool _ -> Ok ()
+  | TBool, other ->
+      Error (Printf.sprintf "expected :bool, got %s" (json_kind_name other))
+  | TTimestamptz, `String s ->
+      if is_valid_timestamptz s then Ok ()
+      else Error (Printf.sprintf "expected :timestamptz (ISO-8601 with tz), got %S" s)
+  | TTimestamptz, other ->
+      Error (Printf.sprintf "expected :timestamptz, got %s" (json_kind_name other))
+  | TRef expected, `Assoc [ ("__ref__", `List [ `String got_ty; `String id ]) ] ->
+      if String.trim id = "" then
+        Error (Printf.sprintf "expected :ref %s with non-empty id" expected)
+      else if String.equal got_ty expected then Ok ()
+      else
+        Error
+          (Printf.sprintf "expected :ref %s, got :ref %s (no subtyping)"
+             expected got_ty)
+  | TRef expected, other ->
+      Error
+        (Printf.sprintf "expected :ref %s (tagged {\"__ref__\":[\"%s\",\"<id>\"]}), got %s"
+           expected expected (json_kind_name other))
+  | TArray elem_ty, `List xs ->
+      let rec check idx = function
+        | [] -> Ok ()
+        | x :: rest ->
+            (match validate_field_value elem_ty x with
+             | Ok () -> check (idx + 1) rest
+             | Error e ->
+                 Error (Printf.sprintf "element %d: %s" idx e))
+      in
+      check 0 xs
+  | TArray elem_ty, other ->
+      Error
+        (Printf.sprintf "expected :array %s, got %s"
+           (field_type_to_string elem_ty) (json_kind_name other))
+
+(** Validate [fields_json] against a declared type's typed field specs.
+    Rules (one-tree.typed-nodes / object-model.type-system):
       - fields_json must be a JSON object
-      - every declared field must be present as a key (value may be null/"")
+      - every declared field must be present as a key
+      - every declared typed field's value must match its declared [field_type]
+      - untyped (TAny) fields accept any JSON value (backward compatibility)
       - extra keys ARE allowed (additive tolerance; branching.schema-authority)
     Returns Ok () or Error message. Pure — no DB. *)
-let validate_fields ~(declared : string list) (fields_json : string)
+let validate_fields_typed ~(declared : field_spec list) (fields_json : string)
   : (unit, string) result =
   if declared = [] then Ok ()
   else
     try
       match Yojson.Safe.from_string fields_json with
       | `Assoc kvs ->
+          let names = List.map (fun s -> s.field_name) declared in
           let missing =
-            List.filter (fun f -> not (List.mem_assoc f kvs)) declared
+            List.filter (fun f -> not (List.mem_assoc f kvs)) names
           in
-          if missing = [] then Ok ()
-          else
+          if missing <> [] then
             Error
               ("missing fields: " ^ String.concat ", " missing
-               ^ " (declared: " ^ String.concat ", " declared ^ ")")
+               ^ " (declared: " ^ String.concat ", " names ^ ")")
+          else
+            let rec check_types = function
+              | [] -> Ok ()
+              | spec :: rest ->
+                  let v = List.assoc spec.field_name kvs in
+                  (match validate_field_value spec.field_type v with
+                   | Ok () -> check_types rest
+                   | Error msg ->
+                       Error
+                         (Printf.sprintf "field %S: %s" spec.field_name msg))
+            in
+            check_types declared
+      | _ -> Error "fields must be a JSON object"
+    with Yojson.Json_error msg -> Error ("invalid JSON: " ^ msg)
+
+(** Validate one field write (for update-field) against typed field specs. *)
+let validate_single_field_typed ~(declared : field_spec list) ~(field : string)
+    (v : Yojson.Safe.t) : (unit, string) result =
+  if declared = [] then Ok ()
+  else
+    match List.find_opt (fun s -> String.equal s.field_name field) declared with
+    | None ->
+        let names = List.map (fun s -> s.field_name) declared in
+        Error
+          (Printf.sprintf "unknown field %S (declared: %s)" field
+             (String.concat ", " names))
+    | Some spec ->
+        (match validate_field_value spec.field_type v with
+         | Ok () -> Ok ()
+         | Error msg -> Error (Printf.sprintf "field %S: %s" field msg))
+
+(** Validate [fields_json] against a declared type's untyped field names.
+    Preserved for backward compatibility with existing callers/tests. *)
+let validate_fields ~(declared : string list) (fields_json : string)
+  : (unit, string) result =
+  let specs =
+    List.map (fun f -> { field_name = f; field_type = TAny }) declared
+  in
+  validate_fields_typed ~declared:specs fields_json
+
+(** Schema metadata for a type declaration on a branch
+    (borge/migrations.borg#migrations/branching-interaction).
+    - [fields]: declared field names in order
+    - [schema_vers]: monotonically increasing per-type version (>= 1)
+    - [migrated]: true once merged/applied on system/main; false for an
+      unmerged branch proposal. *)
+type type_schema = {
+  fields : string list;
+  schema_vers : int;
+  migrated : bool;
+}
+
+(** Pure plan for migrating a branch's proposed [type_defs] onto system/main.
+    Enforces [migrations.additive-only]: existing main fields may never be
+    dropped; new fields are appended and bump [schema_vers]. *)
+type schema_proposal_plan = {
+  added_fields : string list;
+  next_fields : string list;
+  next_schema_vers : int;
+}
+
+let dedup_preserve (xs : string list) : string list =
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun x ->
+       if Hashtbl.mem seen x then false
+       else (Hashtbl.add seen x (); true))
+    xs
+
+(** Plan an additive migration of [proposal] onto [main]'s current schema.
+    Pure — no DB. *)
+let plan_type_migration ~(main : type_schema option) ~(proposal : string list)
+    : (schema_proposal_plan, string) result =
+  let prop = dedup_preserve proposal in
+  match main with
+  | None ->
+      Ok { added_fields = prop; next_fields = prop; next_schema_vers = 1 }
+  | Some m ->
+      let removed =
+        List.filter (fun f -> not (List.mem f prop)) m.fields
+      in
+      if removed <> [] then
+        Error
+          (Printf.sprintf
+             "non-additive schema change: cannot remove field(s) %s from main schema (schema_vers=%d)"
+             (String.concat ", " removed) m.schema_vers)
+      else
+        let added =
+          List.filter (fun f -> not (List.mem f m.fields)) prop
+        in
+        let next_fields = m.fields @ added in
+        let next_schema_vers =
+          if added = [] then m.schema_vers else m.schema_vers + 1
+        in
+        Ok { added_fields = added; next_fields; next_schema_vers }
+
+let schema_vers_mismatch_msg ~(type_name : string) ~(field : string)
+    ~(branch : type_schema) ~(main : type_schema option) : string =
+  let vers_detail =
+    match main with
+    | Some m ->
+        Printf.sprintf "(type %s: branch schema_vers=%d, main schema_vers=%d)"
+          type_name branch.schema_vers m.schema_vers
+    | None ->
+        Printf.sprintf "(type %s: branch schema_vers=%d, main: unmigrated)"
+          type_name branch.schema_vers
+  in
+  Printf.sprintf
+    "field %s not in current main schema %s; merge your schema change or sync to main"
+    field vers_detail
+
+(** Validate a single-field reference/write [field] against the branch's
+    declared schema and main's current migrated schema
+    (borge/migrations.borg#migrations/branching-interaction).
+    - A field present in main's current schema works even if the branch's
+      schema is behind main (additive tolerance).
+    - A field absent from main's current schema (whether from an unmerged
+      branch proposal or a stale branch) fails with the clear spec message
+      naming [field] and both [schema_vers] values. Pure — no DB. *)
+let validate_field_against_schemas ~(type_name : string)
+    ~(branch : type_schema) ~(main : type_schema option) ~(field : string)
+    : (unit, string) result =
+  match main with
+  | Some m when m.fields <> [] ->
+      if List.mem field m.fields then Ok ()
+      else Error (schema_vers_mismatch_msg ~type_name ~field ~branch ~main)
+  | Some _ ->
+      (* main declared a schemaless zero-field type *)
+      if branch.fields = [] || List.mem field branch.fields then Ok ()
+      else Error (schema_vers_mismatch_msg ~type_name ~field ~branch ~main)
+  | None ->
+      (* brand-new type declared only on this branch (not yet migrated to main) *)
+      if branch.fields = [] || List.mem field branch.fields then Ok ()
+      else Error (schema_vers_mismatch_msg ~type_name ~field ~branch ~main)
+
+(** Validate a full-row JSON payload against the branch's declared schema and
+    main's current migrated schema
+    (borge/migrations.borg#migrations/branching-interaction):
+    - If [branch] is behind [main] (main added fields that branch does not yet
+      declare), writing only [branch.fields] succeeds (branch ignores main's
+      new column on write).
+    - If [branch] carries an unmerged proposal field (present in
+      [branch.fields] with [not branch.migrated], absent from [main.fields])
+      and the payload writes it, reject with the clear main-schema +
+      [schema_vers] message.
+    - All fields declared on [branch] must be present in [fields_json].
+    Pure — no DB. *)
+let validate_fields_against_schemas ~(type_name : string)
+    ~(branch : type_schema) ~(main : type_schema option) (fields_json : string)
+    : (unit, string) result =
+  if branch.fields = [] then Ok ()
+  else
+    try
+      match Yojson.Safe.from_string fields_json with
+      | `Assoc kvs -> (
+          let unmigrated_proposed =
+            match main with
+            | Some m when m.fields <> [] && not branch.migrated ->
+                List.filter
+                  (fun f ->
+                     List.mem_assoc f kvs && not (List.mem f m.fields))
+                  branch.fields
+            | _ -> []
+          in
+          match unmigrated_proposed with
+          | f :: _ ->
+              Error
+                (schema_vers_mismatch_msg ~type_name ~field:f ~branch ~main)
+          | [] -> (
+              match validate_fields ~declared:branch.fields fields_json with
+              | Ok () -> Ok ()
+              | Error msg ->
+                  let vers_suffix =
+                    match main with
+                    | Some m ->
+                        Printf.sprintf
+                          " [branch schema_vers=%d, main schema_vers=%d]"
+                          branch.schema_vers m.schema_vers
+                    | None ->
+                        Printf.sprintf
+                          " [branch schema_vers=%d, main=unmigrated]"
+                          branch.schema_vers
+                  in
+                  Error (msg ^ vers_suffix)))
       | _ -> Error "fields must be a JSON object"
     with Yojson.Json_error msg -> Error ("invalid JSON: " ^ msg)
 

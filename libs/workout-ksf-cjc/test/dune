@@ -1,0 +1,11 @@
+;; libs/workout-ksf-cjc render-assert tests (borge/workout-ksf-cjc.borg):
+;; loads ../lib.pp (plus ../../std/lib.pp and ../../html/lib.pp) directly
+;; through the real Nopales interpreter (Pricklypear_lisp + Prims_pure)
+;; with mock workout/* session helpers and asserts the agenda render-assert
+;; contract: program name, 60/60 target line, what's-next block, recent 8
+;; session cap, chart node, unescaped log-flow link, and private route.
+(test
+ (name workout_ksf_cjc_test)
+ (modules workout_ksf_cjc_test)
+ (libraries pricklypear-lisp pricklypear-pure-prims alcotest)
+ (deps ../lib.pp ../../std/lib.pp ../../html/lib.pp))
