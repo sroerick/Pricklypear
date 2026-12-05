@@ -62,8 +62,10 @@ let test_book_section () =
   let body = read_file (path_of book) in
   Alcotest.(check bool) "the book declares the section" true
     (contains body ("(section " ^ section));
-  Alcotest.(check bool) "the section stays in-progress" true
-    (contains body ("(status in-" ^ "progress)"));
+  Alcotest.(check bool) "the section is implemented" true
+    (contains body
+       {|(doc "Book chapter — full text inlined from borge/image.borg")
+  (status implemented)|});
   Alcotest.(check bool) "the section declares scope m1" true
     (contains body ("(scope " ^ "m1)"));
   Alcotest.(check bool) "the section declares kind code" true
@@ -90,16 +92,17 @@ let test_chapter_shape () =
         (contains body ("(subsection " ^ name)))
     [ "boot"; "boot-seed-batch"; "boot-request-cost"; "lazy-env-load";
       "per-identity-sessions"; "session-split"; "repl-endpoint";
-      "htmx-interface"; "http-robustness"; "primitives-layer";
-      "system-browser"; "tree-browser"; "data-browser"; "page-timing";
-      "budget-ledger"; "db-panel"; "packages"; "browser-repl";
-      "function-editor"; "inspector"; "dnu-stubs" ];
-  (* Still-open work stays recorded as open: the chapter may not claim these. *)
+      "repl-experience"; "htmx-interface"; "http-robustness";
+      "primitives-layer"; "outbound-http"; "system-browser";
+      "tree-browser"; "data-browser"; "page-timing"; "budget-ledger";
+      "db-panel"; "packages"; "browser-repl"; "function-editor";
+      "inspector"; "dnu-stubs" ];
+  (* Inline historical note subsection remains recorded in the chapter. *)
   List.iter
     (fun name ->
       Alcotest.(check bool) (chapter ^ " still records " ^ name) true
         (contains body ("(subsection " ^ name)))
-    [ "repl-experience"; "per-request-context"; "outbound-http" ]
+    [ "per-request-context" ]
 
 (* I3: every module the chapter cites for its implemented core exists. *)
 let modules =
