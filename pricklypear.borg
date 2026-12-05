@@ -337,7 +337,7 @@
 
  (section philosophy
   (doc "Book chapter — full text inlined from borge/philosophy.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -348,7 +348,7 @@
  (section single-image
   (doc "Book chapter — one unix image process. No supervisor, no
         authd, no Mirage/Solo5 in v1.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -448,7 +448,7 @@
  )
  (section prim-seam
   (doc "Book chapter — the Prim_call seam: eval is local, prims are remote (renamed from remote-eval 2026-09-04). Nopales interprets in a client process while the corpus + data plane stay authoritative in Postgres; full text inlined from borge/prim-seam.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -553,7 +553,7 @@
         swap simulator that is the reference implementation of the fixi-five
         contract, for debug agents and verification harnesses. Full text
         inlined from borge/hypermedia-harness.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -579,7 +579,7 @@
         frame loop (River + Clay), Nopales owns all policy over the
         wire; filmstrip's workspace becomes real windows. Full text
         inlined from borge/soil.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -589,7 +589,7 @@
  )
  (section product-experience
   (doc "Book chapter — full text inlined from borge/product-experience.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -632,7 +632,7 @@
  )
  (section calendar
   (doc "Book chapter — month/day calendar; full text inlined from borge/calendar.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -642,7 +642,7 @@
  )
  (section flashcards
   (doc "Book chapter — flashcards / spaced repetition; full text inlined from borge/flashcards.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -682,7 +682,7 @@
  )
  (section music
   (doc "Book chapter — the little music player package: tracks + playlists as data_rows, audio bytes in media_blobs, multipart upload via media-put-raw, player over the kernel Range/206 serve path; full text inlined from borge/music.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -744,7 +744,7 @@
  )
  (section ai-authoring
   (doc "Book chapter — full text inlined from borge/ai-authoring.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
