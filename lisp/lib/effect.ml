@@ -263,6 +263,7 @@ let read_db_prims = [
   "replication/unit";
   "list-packages"; "packages";
   "is-admin?";
+  "type-schema";
 
 ]
 
@@ -343,7 +344,7 @@ let write_db_prims = [
 let branch_prims = [
   "fork"; "merge"; "checkout";
   (* promote upserts code onto a target branch (prims_auth) *)
-  "promote"; "promote-to-main";
+  "promote"; "promote-to-main"; "migrate-type";
 ]
 let publish_prims = [ "route"; "public-route" ]
 let html_prims = [ "render-html"; "redirect" ]

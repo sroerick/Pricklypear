@@ -478,5 +478,57 @@ let () =
           ; ( "search-text-stranger-prefix-denied"
             , `Quick
             , test_search_text_stranger_prefix_denied )
+          ; ( "migrate-type-delegated-denied"
+            , `Quick
+            , fun () ->
+                with_eio (fun () ->
+                    let t = make_session ~username:"admin" in
+                    t.S.delegated <- true;
+                    match call t "migrate-type" [ VStr "alice/dev"; VStr "item" ] with
+                    | v -> Alcotest.fail ("expected delegated denial, got: " ^ pp v)
+                    | exception Interp_error (Prim_error ("migrate-type", msg, "denied")) ->
+                        Alcotest.(check string) "delegated denied"
+                          "denied for delegated sessions" msg
+                    | exception e ->
+                        Alcotest.fail ("unexpected exn: " ^ Printexc.to_string e)) )
+          ; ( "migrate-type-non-admin-denied"
+            , `Quick
+            , fun () ->
+                with_eio (fun () ->
+                    let t = make_session ~username:"tester" in
+                    match call t "migrate-type" [ VStr "tester/dev"; VStr "item" ] with
+                    | v -> Alcotest.fail ("expected non-admin denial, got: " ^ pp v)
+                    | exception Interp_error (Prim_error ("migrate-type", msg, "denied")) ->
+                        Alcotest.(check string) "non-admin denied"
+                          "requires admin" msg
+                    | exception e ->
+                        Alcotest.fail ("unexpected exn: " ^ Printexc.to_string e)) )
+          ; ( "migrate-type-unverified-admin-fails-closed"
+            , `Quick
+            , fun () ->
+                with_eio (fun () ->
+                    (* Even when t.manifest.username is "admin", without DB-verified
+                       users.is_admin, migrate-type must fail closed (never trust
+                       stale t.manifest.username). *)
+                    let t = make_session ~username:"admin" in
+                    match call t "migrate-type" [ VStr "alice/dev"; VStr "item" ] with
+                    | v -> Alcotest.fail ("expected unverified admin denial, got: " ^ pp v)
+                    | exception Interp_error (Prim_error ("migrate-type", msg, "denied")) ->
+                        Alcotest.(check string) "unverified admin fails closed"
+                          "requires admin" msg
+                    | exception e ->
+                        Alcotest.fail ("unexpected exn: " ^ Printexc.to_string e)) )
+          ; ( "migrate-type-system-reaches-lookup"
+            , `Quick
+            , fun () ->
+                with_eio (fun () ->
+                    let t = make_session ~username:"system" in
+                    match call t "migrate-type" [ VStr "alice/dev"; VStr "item" ] with
+                    | v -> Alcotest.fail ("no-DB lookup should fail not-found, got: " ^ pp v)
+                    | exception Interp_error (Prim_error ("migrate-type", msg, "not-found")) ->
+                        Alcotest.(check string) "system passes gate to branch lookup"
+                          "no such source branch: alice/dev" msg
+                    | exception e ->
+                        Alcotest.fail ("unexpected exn: " ^ Printexc.to_string e)) )
         ] )
     ]

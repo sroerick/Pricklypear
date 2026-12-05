@@ -13,9 +13,8 @@
           whose code the gate builds;
       (c) the surfaces named by the chapter's (implements ...) lines stay
           named;
-      (d) the work the chapter still tracks (permissions, user-plan) stays
-          named as open, so the section's status cannot go green by losing
-          the reconcile worklist it delegated to the chapter.
+      (d) permissions and user-plan stay named and pinned as implemented
+          (open-space admission + /u/:username + unit tests landed).
 
     The files are dune deps of this test, so they are copies in the build
     dir and these reads never touch the source tree. *)
@@ -60,9 +59,9 @@ let () =
   (* (c) the implementer-facing surface the built subsections claim. *)
   check "multi-user.borg" borg
     "(implements libs/chat/lib.pp image/lib/http.ml)";
-  check "multi-user.borg" borg "(implements libs/plan/lib.pp)";
-  (* (d) the still-open work stays named in the book: the section may not go
-     green by dropping the partials it delegates to the chapter. *)
+  check "multi-user.borg" borg
+    "(implements libs/plan/lib.pp image/lib/http.ml image/test/user_plan_test.ml)";
+  (* (d) permissions and user-plan are implemented and verified. *)
   check "multi-user.borg" borg "(subsection permissions";
   check "multi-user.borg" borg
     {|(status implemented)
@@ -71,5 +70,8 @@ let () =
     (kind code))
    (verify
     (test "Spec section pp/borge/multi-user.borg#multi-user/permissions|};
-  check "multi-user.borg" borg "(subsection user-plan";
+  check "multi-user.borg" borg
+    {|(subsection user-plan
+   (doc "Unix-style .plan: short per-user status of what they intend to work on")
+   (status implemented)|};
   if !failures > 0 then exit 1

@@ -417,7 +417,8 @@ let upsert_fn (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
           write_bump ~path:(Some path) ();
       Ok (fn_path ~branch_id ~name)
 
-let upsert_type (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
+let upsert_type ?(migrated : bool = false) ?(schema_vers : int = 1)
+    (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
     ~(fields_json : string) ~(author : string) : (string, string) result =
   (* conn: Store_db.conn (tx-aware) *)
         let path = type_path ~branch_id ~name in
@@ -426,6 +427,7 @@ let upsert_type (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
         "VALUES ($1::ltree, 'type', $2::text, " ^
         "  jsonb_build_object('v',1,'kind','type','path',$1::text,'type',$2::text,'body',$3::jsonb, " ^
         "    'author',$4::text,'doc',NULL, " ^
+        "    'migrated',$5::boolean,'schema_vers',$6::int, " ^
         "    'hash',encode(digest($3::jsonb::text,'sha256'),'hex')), " ^
         "  encode(digest($3::jsonb::text,'sha256'),'hex'), $4::text, now()) " ^
         "ON CONFLICT (path) DO UPDATE SET payload=EXCLUDED.payload, hash=EXCLUDED.hash, " ^
@@ -433,7 +435,9 @@ let upsert_type (conn : Store_db.conn) ~(branch_id : string) ~(name : string)
       let _ =
         Store_db.exec conn
           ~params:[ Pgx.Value.of_string path; Pgx.Value.of_string name;
-                    Pgx.Value.of_string fields_json; Pgx.Value.of_string author ]
+                    Pgx.Value.of_string fields_json; Pgx.Value.of_string author;
+                    Pgx.Value.of_string (if migrated then "true" else "false");
+                    Pgx.Value.of_string (string_of_int schema_vers) ]
           sql
       in
           write_bump ~path:(Some path) ();
@@ -968,6 +972,153 @@ let validate_fields ~(declared : string list) (fields_json : string)
     List.map (fun f -> { field_name = f; field_type = TAny }) declared
   in
   validate_fields_typed ~declared:specs fields_json
+
+(** Schema metadata for a type declaration on a branch
+    (borge/migrations.borg#migrations/branching-interaction).
+    - [fields]: declared field names in order
+    - [schema_vers]: monotonically increasing per-type version (>= 1)
+    - [migrated]: true once merged/applied on system/main; false for an
+      unmerged branch proposal. *)
+type type_schema = {
+  fields : string list;
+  schema_vers : int;
+  migrated : bool;
+}
+
+(** Pure plan for migrating a branch's proposed [type_defs] onto system/main.
+    Enforces [migrations.additive-only]: existing main fields may never be
+    dropped; new fields are appended and bump [schema_vers]. *)
+type schema_proposal_plan = {
+  added_fields : string list;
+  next_fields : string list;
+  next_schema_vers : int;
+}
+
+let dedup_preserve (xs : string list) : string list =
+  let seen = Hashtbl.create 16 in
+  List.filter
+    (fun x ->
+       if Hashtbl.mem seen x then false
+       else (Hashtbl.add seen x (); true))
+    xs
+
+(** Plan an additive migration of [proposal] onto [main]'s current schema.
+    Pure — no DB. *)
+let plan_type_migration ~(main : type_schema option) ~(proposal : string list)
+    : (schema_proposal_plan, string) result =
+  let prop = dedup_preserve proposal in
+  match main with
+  | None ->
+      Ok { added_fields = prop; next_fields = prop; next_schema_vers = 1 }
+  | Some m ->
+      let removed =
+        List.filter (fun f -> not (List.mem f prop)) m.fields
+      in
+      if removed <> [] then
+        Error
+          (Printf.sprintf
+             "non-additive schema change: cannot remove field(s) %s from main schema (schema_vers=%d)"
+             (String.concat ", " removed) m.schema_vers)
+      else
+        let added =
+          List.filter (fun f -> not (List.mem f m.fields)) prop
+        in
+        let next_fields = m.fields @ added in
+        let next_schema_vers =
+          if added = [] then m.schema_vers else m.schema_vers + 1
+        in
+        Ok { added_fields = added; next_fields; next_schema_vers }
+
+let schema_vers_mismatch_msg ~(type_name : string) ~(field : string)
+    ~(branch : type_schema) ~(main : type_schema option) : string =
+  let vers_detail =
+    match main with
+    | Some m ->
+        Printf.sprintf "(type %s: branch schema_vers=%d, main schema_vers=%d)"
+          type_name branch.schema_vers m.schema_vers
+    | None ->
+        Printf.sprintf "(type %s: branch schema_vers=%d, main: unmigrated)"
+          type_name branch.schema_vers
+  in
+  Printf.sprintf
+    "field %s not in current main schema %s; merge your schema change or sync to main"
+    field vers_detail
+
+(** Validate a single-field reference/write [field] against the branch's
+    declared schema and main's current migrated schema
+    (borge/migrations.borg#migrations/branching-interaction).
+    - A field present in main's current schema works even if the branch's
+      schema is behind main (additive tolerance).
+    - A field absent from main's current schema (whether from an unmerged
+      branch proposal or a stale branch) fails with the clear spec message
+      naming [field] and both [schema_vers] values. Pure — no DB. *)
+let validate_field_against_schemas ~(type_name : string)
+    ~(branch : type_schema) ~(main : type_schema option) ~(field : string)
+    : (unit, string) result =
+  match main with
+  | Some m when m.fields <> [] ->
+      if List.mem field m.fields then Ok ()
+      else Error (schema_vers_mismatch_msg ~type_name ~field ~branch ~main)
+  | Some _ ->
+      (* main declared a schemaless zero-field type *)
+      if branch.fields = [] || List.mem field branch.fields then Ok ()
+      else Error (schema_vers_mismatch_msg ~type_name ~field ~branch ~main)
+  | None ->
+      (* brand-new type declared only on this branch (not yet migrated to main) *)
+      if branch.fields = [] || List.mem field branch.fields then Ok ()
+      else Error (schema_vers_mismatch_msg ~type_name ~field ~branch ~main)
+
+(** Validate a full-row JSON payload against the branch's declared schema and
+    main's current migrated schema
+    (borge/migrations.borg#migrations/branching-interaction):
+    - If [branch] is behind [main] (main added fields that branch does not yet
+      declare), writing only [branch.fields] succeeds (branch ignores main's
+      new column on write).
+    - If [branch] carries an unmerged proposal field (present in
+      [branch.fields] with [not branch.migrated], absent from [main.fields])
+      and the payload writes it, reject with the clear main-schema +
+      [schema_vers] message.
+    - All fields declared on [branch] must be present in [fields_json].
+    Pure — no DB. *)
+let validate_fields_against_schemas ~(type_name : string)
+    ~(branch : type_schema) ~(main : type_schema option) (fields_json : string)
+    : (unit, string) result =
+  if branch.fields = [] then Ok ()
+  else
+    try
+      match Yojson.Safe.from_string fields_json with
+      | `Assoc kvs -> (
+          let unmigrated_proposed =
+            match main with
+            | Some m when m.fields <> [] && not branch.migrated ->
+                List.filter
+                  (fun f ->
+                     List.mem_assoc f kvs && not (List.mem f m.fields))
+                  branch.fields
+            | _ -> []
+          in
+          match unmigrated_proposed with
+          | f :: _ ->
+              Error
+                (schema_vers_mismatch_msg ~type_name ~field:f ~branch ~main)
+          | [] -> (
+              match validate_fields ~declared:branch.fields fields_json with
+              | Ok () -> Ok ()
+              | Error msg ->
+                  let vers_suffix =
+                    match main with
+                    | Some m ->
+                        Printf.sprintf
+                          " [branch schema_vers=%d, main schema_vers=%d]"
+                          branch.schema_vers m.schema_vers
+                    | None ->
+                        Printf.sprintf
+                          " [branch schema_vers=%d, main=unmigrated]"
+                          branch.schema_vers
+                  in
+                  Error (msg ^ vers_suffix)))
+      | _ -> Error "fields must be a JSON object"
+    with Yojson.Json_error msg -> Error ("invalid JSON: " ^ msg)
 
 (** Recompute tree_branches.head_hash for [branch_id] as the sha256 of the
     sorted concatenation of own-node hashes under b.<uuidhex>. Empty lens →

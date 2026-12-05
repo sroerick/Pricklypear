@@ -174,19 +174,30 @@ let check_type_fields (store : Store.t) ~(type_name : string)
   match Store.conn_of store with
   | None -> None (* no DB: defer to the write prim's loud no-DB path *)
   | Some _ ->
-      (match Store.lookup_type_specs store ~name:type_name with
+      (match Store.lookup_type_schema store ~name:type_name with
        | None ->
            Some
              (Printf.sprintf
                 "create/update %s: undeclared type (declare it with (deftype '%s ...))"
                 type_name type_name)
-       | Some [] -> None
-       | Some specs ->
-           (match Tree_store.validate_fields_typed ~declared:specs fields_json with
-            | Ok () -> None
+       | Some branch ->
+           let main = Store.lookup_main_type_schema store ~name:type_name in
+           (match
+              Tree_store.validate_fields_against_schemas ~type_name ~branch
+                ~main fields_json
+            with
             | Error msg ->
                 Some
-                  (Printf.sprintf "create/update %s: %s" type_name msg)))
+                  (Printf.sprintf "create/update %s: %s" type_name msg)
+            | Ok () ->
+                (match Store.lookup_type_specs store ~name:type_name with
+                 | None | Some [] -> None
+                 | Some specs ->
+                     (match Tree_store.validate_fields_typed ~declared:specs fields_json with
+                      | Ok () -> None
+                      | Error msg ->
+                          Some
+                            (Printf.sprintf "create/update %s: %s" type_name msg)))))
 
 let value_of_id cell : value =
   (* Pgx.Value.to_string returns string option; normalize to VStr/VNil *)
@@ -450,9 +461,13 @@ let deftype (store : Store.t) ~(args : value list)
   | Error msg ->
       raise (Pricklypear_lisp.Ast.Interp_error
                (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args")))
-  | Ok (name, specs) ->
-      let _ = Store.persist_type_specs store ~name ~specs ~author in
-      VStr (Printf.sprintf "defined type %s" name)
+  | Ok (name, specs) -> (
+      match Store.persist_type_specs_checked store ~name ~specs ~author with
+      | Ok () -> VStr (Printf.sprintf "defined type %s" name)
+      | Error msg ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args"))))
 
 (** (get 'type id) -> VStr fields-json | VNil.
     Reads ONE row by (type_name, id). The id is a UUID string.
@@ -1146,19 +1161,50 @@ let update_field_impl
       | None ->
           Ok (json_of_update_field_value ~field_type:None value)
       | Some _ ->
-          (match Store.lookup_type_specs store ~name:type_name with
+          (match Store.lookup_type_schema store ~name:type_name with
            | None ->
                Error
                  (Printf.sprintf
                     "update-field %s: undeclared type (declare it with (deftype '%s ...))"
                     type_name type_name)
-           | Some [] ->
-               Ok (json_of_update_field_value ~field_type:None value)
-           | Some specs ->
-               (match validate_update_field_value ~declared:specs ~field value with
-                | Ok v_json -> Ok v_json
+           | Some branch ->
+               let main = Store.lookup_main_type_schema store ~name:type_name in
+               (match
+                  Tree_store.validate_field_against_schemas ~type_name ~branch
+                    ~main ~field
+                with
                 | Error msg ->
-                    Error (Printf.sprintf "update-field %s: %s" type_name msg)))
+                    Error (Printf.sprintf "update-field %s: %s" type_name msg)
+                | Ok () ->
+                    let branch_specs =
+                      Option.value ~default:[]
+                        (Store.lookup_type_specs store ~name:type_name)
+                    in
+                    let main_specs =
+                      Option.value ~default:[]
+                        (Store.lookup_main_type_specs store ~name:type_name)
+                    in
+                    let effective_specs =
+                      let find_spec xs =
+                        List.find_opt
+                          (fun (s : Tree_store.field_spec) ->
+                             String.equal s.field_name field)
+                          xs
+                      in
+                      match find_spec branch_specs with
+                      | Some s -> [ s ]
+                      | None -> (
+                          match find_spec main_specs with
+                          | Some s -> [ s ]
+                          | None -> [])
+                    in
+                    if effective_specs = [] then
+                      Ok (json_of_update_field_value ~field_type:None value)
+                    else
+                      (match validate_update_field_value ~declared:effective_specs ~field value with
+                       | Ok v_json -> Ok v_json
+                       | Error msg ->
+                           Error (Printf.sprintf "update-field %s: %s" type_name msg))))
     in
   match validated with
   | Error msg -> VStr msg

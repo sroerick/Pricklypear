@@ -21,7 +21,7 @@
 (test
  (name http_get_test)
  (modules http_get_test)
- (libraries pricklypear-image pricklypear-lisp alcotest unix))
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson unix))
 
 (test
  (name llm_egress_test)
@@ -562,6 +562,15 @@
  (name image_pin_test)
  (modules image_pin_test)
  (libraries alcotest unix))
+
+; Behavioral tests for borge/multi-user.borg#multi-user/user-plan: loads the
+; real libs/std + libs/html + libs/plan against an in-memory post-013 confined
+; multi-user store/space simulation (no DB).
+(test
+ (name user_plan_test)
+ (modules user_plan_test)
+ (deps ../../libs/std/lib.pp ../../libs/html/lib.pp ../../libs/plan/lib.pp)
+ (libraries pricklypear-image pricklypear-lisp alcotest unix))
 
 ; Unit tests for the find-text-fts PostgreSQL FTS primitive
 ; (borge/dabar.borg#dabar/search-fts): registration, effect classification,

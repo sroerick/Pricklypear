@@ -337,6 +337,10 @@ let prim_summary (name : string) : string =
   | "route" -> "bind URL to function"
   | "deftype" ->
       "declare a data type on a branch you own (admin owns system/*)"
+  | "migrate-type" ->
+      "admin: migrate a branch's additive type_defs proposal onto system/main and bump schema_vers"
+  | "type-schema" ->
+      "inspect branch vs system/main schema metadata (fields, schema_vers, migrated) for a type"
   | "get" -> "read one data row (accepts id or type-checked ref)"
   | "deref" -> "eagerly dereference a tagged ref (optional expected type check)"
   | "create" -> "insert data row → id"
