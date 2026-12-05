@@ -94,6 +94,18 @@
  (modules pp_book_out_of_scope)
  (deps ../borge/habitat-book.borg ../image/lib/http_core.ml))
 
+; habitat-book/document-subtypes: notes and Borge are typed subtypes of one
+; read model with distinct authorities. The unit test holds the four smokes —
+; shared view without dropping Borge status/provenance, the generic notes save
+; path refusing BorgeDocument, a failed Borge parse writing nothing, and a
+; stale expected spec_version refused cleanly — so the read-only boundary
+; cannot drift into a half-built write surface.
+(test
+ (name pp_book_document_subtypes)
+ (modules pp_book_document_subtypes)
+ (libraries pricklypear_image_lib)
+ (deps ../borge/habitat-book.borg ../image/lib/document_subtype.ml))
+
 ; bumpers#chapter-boundaries (borge/bumpers.borg) names the chapter's explicit
 ; non-homes so drift has a file to point at: the notices WIRE FIELD belongs to
 ; prim-seam's shared-codec section, eval semantics to lisp-interpreter, route

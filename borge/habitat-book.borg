@@ -197,10 +197,11 @@
   (subsection document-subtypes
    (doc "notes and Borge as typed subtypes of one document family: shared
          reading abstractions, distinct authorities and write surfaces")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/document_subtype.ml tests/pp_book_document_subtypes.ml)
    (verify
     (smoke "a NoteDocument and a BorgeDocument both render the shared title/prose/children view without dropping Borge status or provenance")
     (smoke "the generic notes save path refuses BorgeDocument and creates no claim or projection version")

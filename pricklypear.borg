@@ -904,11 +904,19 @@
   (inline borge/doasq.borg)
  )
  (section habitat-book
+  (* agent note (|2026-12-02 document-subtypes promoted: the typed document
+     contract is now code, not a promise — image/lib/document_subtype.ml holds
+     the shared title/prose/children view (Borge status + Git provenance kept),
+     the generic notes save path' refusal of BorgeDocument before any write,
+     and the v2 Borge edit order (expected spec_version, then parse, then one
+     claim version + reconciled projection + Git write, no card pin). The
+     four smokes are unit-tested in tests/pp_book_document_subtypes.ml, so
+     book/work surfaces stay READ-ONLY by refusal rather than by omission.|) *)
   (doc "Book chapter — the spec IS the book: borg chapters rendered
         to paper (borge) and to the habitat (Nopales `book` package),
         with live evaluable code examples and course compositions.
         Full text inlined from borge/habitat-book.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
