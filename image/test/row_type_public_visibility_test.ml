@@ -66,8 +66,19 @@ let test_no_db_contract () =
     (raises_interp (fun () ->
          C.undeclare_public_type store ~type_name:"mmm-landmark"))
 
+let find_migration name =
+  let candidates =
+    [ Filename.concat "../../migrations" name
+    ; Filename.concat "../migrations" name
+    ; Filename.concat "migrations" name
+    ]
+  in
+  match List.find_opt Sys.file_exists candidates with
+  | Some p -> p
+  | None -> failwith ("migration file not found: " ^ name)
+
 let test_migration_pins () =
-  let m = read "../migrations/055_data_public_types.sql" in
+  let m = read (find_migration "055_data_public_types.sql") in
   Alcotest.(check bool) "055 creates data_public_types" true
     (contains ~needle:"CREATE TABLE IF NOT EXISTS data_public_types" m);
   Alcotest.(check bool) "055 declared-public columns" true
