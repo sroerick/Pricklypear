@@ -518,7 +518,7 @@
  )
  (section auth
   (doc "Book chapter — full text inlined from borge/auth.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -797,7 +797,7 @@
         a habitat-native workflow; promote is the goalpost-
         immobility gate. Full text inlined from
         borge/habitat-workflow.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

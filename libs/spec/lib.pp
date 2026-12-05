@@ -67,7 +67,8 @@
 (define spec/book-page
   (lambda ()
     (let ((path (request-path))
-          (pkg (spec/path-pkg (request-path))))
+          (pkg (spec/path-pkg (request-path)))
+          (view (request-param "view")))
       (if (string-eq (as-str pkg) "")
           (spec/book-index)
           (let ((d (spec/doc pkg)))
@@ -80,7 +81,8 @@
                     (html/tag "p" "" (html/a "/book" "← book index"))
                     (html/tag "p" "" (html/a "/spec" "/spec health"))))
                 (let ((ol (car (cdr (cdr (cdr d)))))
-                      (title (as-str (car (cdr (cdr d))))))
+                      (title (as-str (car (cdr (cdr d)))))
+                      (is-log (string-eq (string-downcase (as-str view)) "log")))
                   (html/page
                     (list
                       (html/p*
@@ -93,9 +95,19 @@
                             " · "
                             (html/a
                               (string-append "/notes?slug=spec/" (as-str pkg))
-                              (string-append "spec/" (as-str pkg))))))
-                      (spec/outline-chapter-html ol 0)))))))))
-  "Private GET /book/<pkg> — chapter with inlined binding doc+source.")
+                              (string-append "spec/" (as-str pkg)))
+                            " · "
+                            (if is-log
+                                (html/a
+                                  (string-append "/book/" (as-str pkg))
+                                  "chapter view")
+                                (html/a
+                                  (string-append "/book/" (as-str pkg) "?view=log")
+                                  "temporal log")))))
+                      (if is-log
+                          (spec/book-log-html ol)
+                          (spec/outline-chapter-html ol 0))))))))))
+  "Private GET /book/<pkg> — declarative chapter (omits log/ children) or ?view=log temporal log in ascending gen order.")
 
 (define spec/doc
   (lambda (pkg)
@@ -156,6 +168,7 @@
                        "flows")))
             (if (null? sec)
                 (list)
+                ;; temporal-log: exclude log/ child text from FLOWS binding counts.
                 (list/map
                   (lambda (c)
                     (list
@@ -165,8 +178,10 @@
                         (spec/append
                           (spec/tokens-from-text (outline/title c))
                           (spec/tokens-from-text (outline/body c))))))
-                  (outline/kids sec)))))))
-  "List of (flow-title flow-body binding-tokens) from FLOWS section.")
+                  (list/filter
+                    (lambda (c) (not (spec/log-node? c)))
+                    (outline/kids sec))))))))
+  "List of (flow-title flow-body binding-tokens) from FLOWS section (excluding log/ children).")
 
 (define spec/flows-missing-count
   (lambda (rows)
@@ -198,25 +213,49 @@
             entries))))
   "Parse spec/<pkg> FLOWS; each entry → (title body resolved missing).")
 
+(define spec/drift-counts
+  (lambda (pkg)
+    (let ((d (spec/drift (as-str pkg))))
+      (if (null? d)
+          (list 0 0)
+          (let ((u-code (spec/assoc-get d "unreviewed-count"))
+                (u-intent (spec/assoc-get d "unimplemented-count")))
+            (list
+              (if (null? u-code) 0 u-code)
+              (if (null? u-intent) 0 u-intent))))))
+  "(unreviewed-code-count unimplemented-intent-count) from (spec/drift pkg).")
+
+(define spec/drift-cell
+  (lambda (label n)
+    (if (> n 0)
+        (string-append label " (" (as-str n) ")")
+        "0"))
+  "Render a gen-drift /spec cell label when count > 0.")
+
 (define spec/health-row-html
   (lambda (sum)
     (let ((pkg (car sum))
           (miss (car (cdr sum)))
           (undoc (car (cdr (cdr sum))))
-          (unack (car (cdr (cdr (cdr sum))))))
-      (spec/tr
-        (list
-          (spec/td pkg)
-          (spec/td (spec/status-emoji miss undoc unack))
-          (spec/td miss)
-          (spec/td undoc)
-          (spec/td unack)
-          (html/tag
-            "td" ""
-            (html/a
-              (string-append "/notes?slug=spec/" (as-str pkg))
-              (string-append "spec/" (as-str pkg))))))))
-  "One health table row.")
+          (unack (car (cdr (cdr (cdr sum)))))
+          (rest (cdr (cdr (cdr (cdr sum))))))
+      (let ((unrev (if (null? rest) 0 (car rest)))
+            (unimp (if (or (null? rest) (null? (cdr rest))) 0 (car (cdr rest)))))
+        (spec/tr
+          (list
+            (spec/td pkg)
+            (spec/td (spec/health-status miss undoc unack unrev unimp))
+            (spec/td miss)
+            (spec/td undoc)
+            (spec/td unack)
+            (spec/td (spec/drift-cell "unreviewed-code" unrev))
+            (spec/td (spec/drift-cell "unimplemented-intent" unimp))
+            (html/tag
+              "td" ""
+              (html/a
+                (string-append "/notes?slug=spec/" (as-str pkg))
+                (string-append "spec/" (as-str pkg)))))))))
+  "One health table row including gen-drift (unreviewed-code / unimplemented-intent).")
 
 (define spec/health-table
   (lambda (branch)
@@ -237,6 +276,8 @@
                     (spec/th "flow holes")
                     (spec/th "undoc")
                     (spec/th "unack")
+                    (spec/th "unreviewed-code")
+                    (spec/th "unimplemented-intent")
                     (spec/th "spec")))
                 (list/map
                   (lambda (p)
@@ -264,7 +305,8 @@
     (let ((flows (spec/flows-resolve pkg))
           (undoc (spec/doc-coverage pkg))
           (unack (spec/unacknowledged pkg branch))
-          (miss (spec/flows-missing-count (spec/flows-resolve pkg))))
+          (miss (spec/flows-missing-count (spec/flows-resolve pkg)))
+          (dc (spec/drift-counts pkg)))
       (list
         (list "pkg" (as-str pkg))
         (list "branch" (as-str branch))
@@ -274,7 +316,9 @@
         (list "doc-coverage-empty" undoc)
         (list "doc-coverage-count" (count undoc))
         (list "unacknowledged" unack)
-        (list "unacknowledged-count" (count unack)))))
+        (list "unacknowledged-count" (count unack))
+        (list "unreviewed-code-count" (car dc))
+        (list "unimplemented-intent-count" (car (cdr dc))))))
   "Aggregate lint report for pkg on branch (soft warnings shape for promote).")
 
 (define spec/lint-summary
@@ -357,46 +401,167 @@
           (html/join (list/map spec/binding-inline-html toks)))))
   "Render binding inlines for tokens found in a node body.")
 
-(define spec/outline-chapter-html
-  (lambda (n depth)
-    (let ((title (html-escape (as-str (outline/title n))))
-          (body (html-escape (as-str (outline/body n))))
-          (tag
-            (if (= depth 0) "h1"
-                (if (= depth 1) "h2"
-                    (if (= depth 2) "h3" "h4"))))
-          (kids (outline/kids n))
-          (bind-html (spec/node-bindings-html n)))
+;; ---- temporal-log (habitat-workflow.temporal-log) ----
+;; Child outline nodes named log-* / log/ or tagged todo="log" are temporal
+;; annotations: omitted from /book declarative chapters and excluded from
+;; /spec health binding counts/coverage; rendered in ascending gen order on
+;; the temporal log view (?view=log).
+
+(define spec/log-prefix?
+  (lambda (s)
+    (let ((lc (string-downcase (as-str s))))
+      (or (spec/starts-with? lc "log-")
+          (spec/starts-with? lc "log/")
+          (string-eq lc "log"))))
+  "True if string starts with log- or log/ or equals log.")
+
+(define spec/log-node?
+  (lambda (n)
+    (or (string-eq (string-downcase (as-str (outline/todo n))) "log")
+        (spec/log-prefix? (outline/id n))
+        (spec/log-prefix? (outline/title n))))
+  "True when outline node is a temporal-log annotation child (log-*, log/, or kind log).")
+
+(define spec/node-gen
+  (lambda (n)
+    ;; Optional 6th slot carries an explicit gen int/string; else parse numeric
+    ;; suffix from log-<gen> id (e.g. "log-42" -> 42); else 0.
+    (let ((tail (cdr (cdr (cdr (cdr (cdr n)))))))
+      (if (not (null? tail))
+          (parse-int (car tail))
+          (let ((id (string-downcase (as-str (outline/id n)))))
+            (if (spec/starts-with? id "log-")
+                (let ((rest (substring id 4 (- (string-length id) 4))))
+                  (parse-int (car (string-split rest "-"))))
+                0)))))
+  "Extract integer gen coordinate for a temporal-log node.")
+
+(define spec/insert-log-entry
+  (lambda (entry sorted)
+    (if (null? sorted)
+        (list entry)
+        (let ((g1 (car (cdr (cdr (cdr (cdr entry))))))
+              (g2 (car (cdr (cdr (cdr (cdr (car sorted))))))))
+          (if (<= g1 g2)
+              (cons entry sorted)
+              (cons (car sorted) (spec/insert-log-entry entry (cdr sorted)))))))
+  "Insert a log entry into an ascending-gen sorted list (stable).")
+
+(define spec/sort-log-entries
+  (lambda (entries)
+    (list/foldl
+      (lambda (acc e) (spec/insert-log-entry e acc))
+      (list)
+      entries))
+  "Sort temporal-log entries in ascending gen order.")
+
+(define spec/collect-logs-under
+  (lambda (n section)
+    (list/foldl
+      (lambda (acc k)
+        (if (spec/log-node? k)
+            (spec/append
+              acc
+              (list
+                (list
+                  (as-str section)
+                  (as-str (outline/id k))
+                  (as-str (outline/title k))
+                  (as-str (outline/body k))
+                  (spec/node-gen k))))
+            (spec/append acc (spec/collect-logs-under k (outline/title k)))))
+      (list)
+      (outline/kids n)))
+  "Walk outline collecting (section id title body gen) for all log/ children.")
+
+(define spec/log-entries
+  (lambda (ol)
+    (spec/sort-log-entries (spec/collect-logs-under ol (outline/title ol))))
+  "All temporal-log children in ol sorted in ascending gen order.")
+
+(define spec/book-log-html
+  (lambda (ol)
+    (let ((entries (spec/log-entries ol))
+          (title (html-escape (as-str (outline/title ol)))))
       (html/tag
-        "section"
-        (html/attr "class" "spec-chapter-node")
+        "div"
+        (html/attr "class" "spec-temporal-log")
         (html/join
           (list
-            (html/tag tag "" title)
-            (if (string-eq body "")
-                ""
-                (html/p body))
-            bind-html
+            (html/h1 (string-append title " — temporal log"))
+            (if (null? entries)
+                (html/p*
+                  (html/attr "class" "muted")
+                  "No log/ child annotations yet — tree-time still answers as-of reads via (tree/get path :gen N).")
+                (html/tag
+                  "ol"
+                  (html/attr "class" "spec-log-list")
+                  (html/join
+                    (list/map
+                      (lambda (e)
+                        (let ((sec (car e))
+                              (id (car (cdr e)))
+                              (lt (car (cdr (cdr e))))
+                              (body (car (cdr (cdr (cdr e)))))
+                              (gen (car (cdr (cdr (cdr (cdr e)))))))
+                          (html/li
+                            (html/attr "class" "spec-log-entry")
+                            (html/join
+                              (list
+                                (html/tag "strong" ""
+                                  (string-append "gen " (as-str gen) " · " (html-escape sec) " · " (html-escape lt)))
+                                (if (string-eq body "")
+                                    ""
+                                    (html/p (html-escape body))))))))
+                      entries)))))))))
+  "Temporal log rendering of spec/<pkg>: log/ children in ascending gen order.")
+
+(define spec/outline-chapter-html
+  (lambda (n depth)
+    (if (spec/log-node? n)
+        ""
+        (let ((title (html-escape (as-str (outline/title n))))
+              (body (html-escape (as-str (outline/body n))))
+              (tag
+                (if (= depth 0) "h1"
+                    (if (= depth 1) "h2"
+                        (if (= depth 2) "h3" "h4"))))
+              ;; temporal-log: declarative chapter view omits log/ children.
+              (kids (list/filter (lambda (k) (not (spec/log-node? k))) (outline/kids n)))
+              (bind-html (spec/node-bindings-html n)))
+          (html/tag
+            "section"
+            (html/attr "class" "spec-chapter-node")
             (html/join
-              (list/map
-                (lambda (k) (spec/outline-chapter-html k (+ depth 1)))
-                kids)))))))
-  "Walk outline; inline binding refs under each node.")
+              (list
+                (html/tag tag "" title)
+                (if (string-eq body "")
+                    ""
+                    (html/p body))
+                bind-html
+                (html/join
+                  (list/map
+                    (lambda (k) (spec/outline-chapter-html k (+ depth 1)))
+                    kids))))))))
+  "Walk outline; inline binding refs under each node (omits log/ children).")
 
 (define spec/outline-text
   (lambda (n)
-    (let ((here
-            (string-append
-              (as-str (outline/title n))
-              " "
-              (as-str (outline/body n))
-              " "))
-          (kids (outline/kids n)))
-      (list/foldl
-        (lambda (acc k) (string-append acc (spec/outline-text k)))
-        here
-        kids)))
-  "Flatten outline titles+bodies into one searchable string.")
+    (if (spec/log-node? n)
+        ""
+        (let ((here
+                (string-append
+                  (as-str (outline/title n))
+                  " "
+                  (as-str (outline/body n))
+                  " "))
+              ;; temporal-log: exclude log/ child text from spec-health counts/coverage.
+              (kids (list/filter (lambda (k) (not (spec/log-node? k))) (outline/kids n))))
+          (list/foldl
+            (lambda (acc k) (string-append acc (spec/outline-text k)))
+            here
+            kids))))
+  "Flatten declarative outline titles+bodies into one searchable string (excludes log/ children).")
 
 (define spec/packages-with-docs
   (lambda ()
@@ -430,7 +595,7 @@
           (spec/health-table "")
           (html/p*
             (html/attr "class" "muted")
-            "API: (spec/lint \"todo\" \"\") · (spec/flows-resolve \"todo\")")))))
+            "API: (spec/lint \"todo\" \"\") · (spec/flows-resolve \"todo\") · (spec/drift \"todo\")")))))
   "Private GET /spec handler — phone-readable package health.")
 
 ;; ---- /book/<pkg> (habitat-workflow.book-view) ----
@@ -482,8 +647,10 @@
         (as-str pkg)
         (spec/assoc-get r "flow-missing-count")
         (spec/assoc-get r "doc-coverage-count")
-        (spec/assoc-get r "unacknowledged-count"))))
-  "(pkg flow-missing doc-empty unack) for one package.")
+        (spec/assoc-get r "unacknowledged-count")
+        (spec/assoc-get r "unreviewed-code-count")
+        (spec/assoc-get r "unimplemented-intent-count"))))
+  "(pkg flow-missing doc-empty unack unreviewed-code unimplemented-intent) for one package.")
 
 (define spec/source-sig
   (lambda (name)
@@ -507,6 +674,17 @@
         "ok"
         (if (> miss 0) "flows!" "warn")))
   "Coarse phone-readable status label.")
+
+(define spec/health-status
+  (lambda (miss undoc unack unrev unimp)
+    (if (> miss 0)
+        "flows!"
+        (if (or (> unrev 0) (> unimp 0))
+            "drift"
+            (if (or (> undoc 0) (> unack 0))
+                "warn"
+                "ok"))))
+  "Phone-readable status label including gen-drift.")
 
 (define spec/strip-punct
   (lambda (tok)
