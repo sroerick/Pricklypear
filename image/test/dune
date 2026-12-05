@@ -49,6 +49,12 @@
  (modules crud_no_db_test)
  (libraries pricklypear-image pricklypear-lisp alcotest))
 
+(test
+ (name row_type_public_visibility_test)
+ (modules row_type_public_visibility_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main unix)
+ (deps ../../migrations/055_data_public_types.sql ../../tests/sql/rls_equivalence.sql))
+
 
 (test
  (name actor_provenance_test)
