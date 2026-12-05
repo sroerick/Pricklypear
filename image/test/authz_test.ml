@@ -46,9 +46,15 @@ let test_classes () =
     (make_session ~username:"pp-build" ());
   check_class "factory-review" A.Factory_review
     (make_session ~username:"todo-review" ());
-  (* delegated/admin beat the factory suffix (precedence order) *)
+  (* delegated beats admin AND factory suffix (fail-closed precedence) *)
+  check_class "delegated beats admin" A.Delegated
+    (make_session ~username:"bob" ~admin:true ~delegated:true ());
   check_class "delegated factory suffix" A.Delegated
     (make_session ~username:"pp-build" ~delegated:true ());
+  check_class "empty username fails closed to anonymous" A.Anonymous
+    (make_session ~username:"" ~admin:true ());
+  check_class "blank username fails closed to anonymous" A.Anonymous
+    (make_session ~username:"   " ());
   check_class "delegated" A.Delegated
     (make_session ~username:"alice" ~delegated:true ());
   check_class "admin" A.Admin (make_session ~username:"bob" ~admin:true ());
@@ -153,7 +159,9 @@ let test_deftype () =
   Unix.putenv "PP_PROFILE" ""
 
 let test_tokens () =
-  check_auth "token-own delegated ok" ~expect_ok:true
+  check_auth "token-own self ok" ~expect_ok:true
+    (make_session ~username:"alice" ()) ~capability:A.Token_own ();
+  check_auth "token-own delegated denied" ~expect_ok:false
     (make_session ~username:"alice" ~delegated:true ())
     ~capability:A.Token_own ();
   check_auth "token-own anonymous denied" ~expect_ok:false
@@ -161,7 +169,19 @@ let test_tokens () =
   check_auth "token-other admin ok" ~expect_ok:true
     (make_session ~username:"bob" ~admin:true ()) ~capability:A.Token_other ();
   check_auth "token-other self denied" ~expect_ok:false
-    (make_session ~username:"alice" ()) ~capability:A.Token_other ()
+    (make_session ~username:"alice" ()) ~capability:A.Token_other ();
+  check_auth "delegated-token-manage delegated denied" ~expect_ok:false
+    (make_session ~username:"alice" ~delegated:true ())
+    ~capability:A.Delegated_token_manage ();
+  check_auth "delegated-token-manage self-human denied" ~expect_ok:false
+    (make_session ~username:"alice" ())
+    ~capability:A.Delegated_token_manage ();
+  check_auth "delegated-token-manage self-agent ok" ~expect_ok:true
+    (make_session ~username:"alice/agent" ())
+    ~capability:A.Delegated_token_manage ();
+  check_auth "delegated-token-manage admin ok" ~expect_ok:true
+    (make_session ~username:"bob" ~admin:true ())
+    ~capability:A.Delegated_token_manage ()
 
 let test_admin_caps () =
   check_auth "user-admin admin ok" ~expect_ok:true

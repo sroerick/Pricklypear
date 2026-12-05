@@ -1,6 +1,6 @@
 (project pricklypear-authz-matrix
  (doc "Migrated project spec: one permission model for the OCaml layer (image/lib/authz.ml). Card 4eacdf4c moved the project specs into the borge tree; this chapter is the only copy.")
- (status partial)
+ (status implemented)
  (section spec
   (doc "The spec text, preserved unchanged from the pre-migration specs/authz-matrix.md.")
   (status implemented)
