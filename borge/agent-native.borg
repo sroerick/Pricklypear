@@ -35,7 +35,7 @@
  (section wake-loop
   (doc "The heartbeat: a jobs cron schedule per agent (runs ON the agent's branch, as the agent) calls agent/wake. Quiet tick: scan the rooms, advance nothing, post nothing, NO provider call. Loud tick: something new since the cursor — build a bounded observation (last N rows), decide with one LLM call (ai_store session via /api/agent, max_steps small), post the reply, advance the cursor. M1 shipped this for one room with a hand-rolled scan/collect; M2 generalizes it into the tool loop below.")
   (implements "borge/jobs.borg" "libs/agent")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

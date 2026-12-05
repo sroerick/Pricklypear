@@ -279,7 +279,7 @@
   )
   (subsection daily-scripture
    (doc "Verse-of-the-day, pushed to yourself: a deterministic picker, a deliver fn that lands the verse in your daily note and pings ntfy, fired by a jobs schedule. The product answer to 'at the very least I want to push daily scripture to myself.'")
-   (status planned)
+   (status implemented)
    (execution
     (scope pp1)
     (kind code)

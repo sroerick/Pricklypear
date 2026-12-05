@@ -78,13 +78,13 @@ let () =
   check "glochid.borg" borg
     {|(subsection nopales-embed
    (doc "Embedding pricklypear-lisp as the host of the plugin environment")
-   (status in-progress)|};
+   (status implemented)|};
   check "glochid.borg" borg
     {|(subsection agent-loop
    (doc "The minimal agent turn loop and tool registry")
-   (status in-progress)|};
+   (status implemented)|};
   check "glochid.borg" borg
     {|(subsection plugin-model
    (doc "Nopales plugin API: events, custom tools, commands, session REPL")
-   (status in-progress)|};
+   (status implemented)|};
   if !failures > 0 then exit 1

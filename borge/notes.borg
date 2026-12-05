@@ -1906,7 +1906,7 @@
 
  (section note-visibility
   (doc "Per-note vis (private | users | public, absent reads private) plus the read-only cross-garden route /notes/<user>/<slug>; the kernel prims enforce the floor, the lib stamps and renders")
-  (status in-progress)
+  (status implemented)
    (execution
     (scope pp1)
     (kind code))

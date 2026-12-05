@@ -355,7 +355,7 @@
   (subsection repl-experience
    (doc "What the user sees: prompt, multi-line, line editing, meta-commands")
    (implements image/lib/lineedit.ml)
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

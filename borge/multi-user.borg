@@ -169,7 +169,7 @@
   )
   (subsection permissions
    (doc "Author-runs-as-author: functions execute with their author's data perms")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

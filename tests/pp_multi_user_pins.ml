@@ -65,7 +65,7 @@ let () =
      green by dropping the partials it delegates to the chapter. *)
   check "multi-user.borg" borg "(subsection permissions";
   check "multi-user.borg" borg
-    {|(status in-progress)
+    {|(status implemented)
    (execution
     (scope m1)
     (kind code))
