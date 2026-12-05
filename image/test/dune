@@ -64,6 +64,15 @@
  (modules tree_algebra_test)
  (libraries pricklypear-image qcheck qcheck-core.runner))
 
+;; Spec pin for borge/trees.borg#core-ops / #ocaml-sexp / #process: the core
+;; ops are reachable through ONE total SEXP dispatcher (Tree_sexp.run) that
+;; builds the interpreter's own AST shapes with no JSON round trip, and the
+;; process inventory classifies every tree/* prim the image registers.
+(test
+ (name tree_sexp_test)
+ (modules tree_sexp_test)
+ (libraries pricklypear-image pricklypear-lisp alcotest unix))
+
 (test
  (name packages_test)
  (modules packages_test)
