@@ -228,7 +228,7 @@
       (> (+ i n) (string-length hay))
       acc
       (if
-        (string-eq (substring hay i (+ i n)) needle)
+        (string-eq (substring hay i n) needle)
         (dabar/count-from hay needle (+ i n) n (+ acc 1))
         (dabar/count-from hay needle (+ i 1) n acc)))))
 
@@ -373,9 +373,9 @@ plus a 2-point bonus when the query's first content term appears.")
       (if
         (null? terms)
         (bible/search q)
-        (dabar/take
-          40
-          (dabar/rows-of
+        (dabar/rows-of
+          (dabar/take
+            40
             (dabar/sort-hits
               (dabar/rank-loop
                 q
@@ -389,6 +389,12 @@ plus a 2-point bonus when the query's first content term appears.")
 ordered best-first by phrase weight + term frequency, capped at 40. A query
 with no content terms falls back to bible/search (the phrase scan).")
 
+(define dabar/search
+  (lambda
+    (q)
+    (dabar/search-rank q))
+  "Alias of dabar/search-rank: ranked full-text search over verse text.")
+
 (define dabar/search-panel-fts
   (lambda
     (q)
@@ -400,7 +406,7 @@ with no content terms falls back to bible/search (the phrase scan).")
           (html/p*
             (html/attr "class" "muted")
             (string-append
-              (as-str (count hits))
+              (as-str (length hits))
               " ranked hits over verse text (best match first)"))
           (html/ul
             (html/attr "class" "bible-hits dabar-fts")
@@ -427,7 +433,7 @@ with no content terms falls back to bible/search (the phrase scan).")
           (bible/search-form q)
           (html/p*
             (html/attr "class" "muted")
-            "Berean Standard Bible"))))
+            "Berean Standard Bible")))))
   "FTS results panel: ranked bible-verse hits, each linking into the study view.")
 
 (define dabar/page

@@ -662,7 +662,7 @@
  )
  (section dabar
   (doc "Book chapter — BSB study libraries (dabar); full text inlined from borge/dabar.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

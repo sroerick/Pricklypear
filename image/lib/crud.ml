@@ -1336,6 +1336,53 @@ let find_text
         in
         (VList lisp_rows))
 
+(** Pure SQL builder for [(find-text-fts 'type "field" "query" [limit])].
+    PostgreSQL full-text search using [to_tsvector('english', ...)] and
+    [plainto_tsquery('english', $3)], ranked descending by [ts_rank]
+    (ties broken by [created_at ASC]) and confined by [visible_read_sql].
+    Params: $1 = type_name, $2 = field, $3 = query, $4 = limit, $5 = user. *)
+let find_text_fts_sql () : string =
+  let vec = "to_tsvector('english', COALESCE(fields->>$2, ''))" in
+  let qry = "plainto_tsquery('english', $3)" in
+  "SELECT id::text, fields::text FROM " ^ data_rel () ^ " " ^
+  "WHERE type_name = $1 AND " ^ vec ^ " @@ " ^ qry ^ " AND " ^
+  visible_read_sql ~user_param:5 ^ " " ^
+  "ORDER BY ts_rank(" ^ vec ^ ", " ^ qry ^ ") DESC, created_at ASC LIMIT $4"
+
+(** (find-text-fts 'type "field" "query" [limit]) -> VList of (id . fields).
+    PostgreSQL full-text search on fields->>field using english tsvector and
+    plainto_tsquery, ordered by ts_rank descending (ties by created_at ASC). *)
+let find_text_fts
+    (store : Store.t) ~(type_name : string) ~(field : string)
+    ~(query : string) ?(limit : int = 50) ()
+    : value =
+  if String.trim query = "" || limit <= 0 then (VList [])
+  else
+    Io_db.Db.with_transaction store (function
+      | None -> (VList [])
+      | Some conn ->
+          let user = session_user () in
+          let sql = find_text_fts_sql () in
+          let rows =
+            Store_db.exec conn
+              ~params:[ Pgx.Value.of_string type_name
+                      ; Pgx.Value.of_string field
+                      ; Pgx.Value.of_string query
+                      ; Pgx.Value.of_int limit
+                      ; Pgx.Value.of_string user ]
+              sql
+          in
+          let lisp_rows =
+            List.map
+              (fun row ->
+                match row with
+                | [ id_cell; fields_cell ] ->
+                    VPair (value_of_id id_cell, value_of_id fields_cell)
+                | _ -> VNil)
+              rows
+          in
+          (VList lisp_rows))
+
 (* ---- OCaml UI helpers (image.data-browser) — not Lisp prims ---- *)
 
 type row_record = {
