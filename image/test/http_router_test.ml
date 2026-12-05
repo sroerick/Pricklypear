@@ -142,6 +142,7 @@ let test_route_probes () =
       ("editor-get", (`GET, "/edit/todo/page", "editor-get"));
       ("edit-save", (`POST, "/edit/todo/page", "edit-save"));
       ("book-eval-example", (`POST, "/book/eval-example", "book-eval-example"));
+      ("user-profile", (`GET, "/u/alice", "user-profile"));
       ("catch-all-get", (`GET, "/nonexistent", "user-route"));
       ("catch-all-post", (`POST, "/nonexistent", "user-route"));
       ("non-getpost-methods-404", (`PUT, "/", "not-found"));

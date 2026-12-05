@@ -1,12 +1,12 @@
 (project pricklypear-migrations
  (doc "Pricklypear book chapter: migrations")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: applied-by-image+additive-only match ops; branching-interaction stays partial (type_defs merge/schema_vers messaging).|) *)
+ (status implemented)
+ (* agent note (|2026-12-05: branching-interaction completed — 053_type_schema_vers.sql mirrors migrated/schema_vers through tree_type_defs and triggers; Tree_store.plan_type_migration + Store.migrate_type_proposal + (migrate-type) / (type-schema) implement the additive proposal->main path; Crud validates branch vs main schemas with explicit schema_vers messaging; tree_store_test + pp_migrations_pins green.|) *)
  (convention ocaml-dune)
  (section migrations
 
   (doc "Schema evolution: image-applied, additive-only, schema authority in main")
-  (status partial)
+  (status implemented)
   (implements
    migrations/001_branches.sql
    migrations/002_auth.sql
@@ -16,7 +16,8 @@
    migrations/010_notes_tree.sql
    migrations/013_data_user_scoping.sql
    migrations/014_guestbook_shared.sql
-   migrations/015_jobs.sql)
+   migrations/015_jobs.sql
+   migrations/053_type_schema_vers.sql)
   (verify
    (build "dune build image")
    (smoke "image boots against a fresh database; schema_migrations records 001..007; re-boot is a no-op"))
@@ -182,13 +183,21 @@
   )
   (subsection branching-interaction
    (doc "How migrations interact with branches")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements
+    migrations/053_type_schema_vers.sql
+    image/lib/tree_store.ml
+    image/lib/store_branch.ml
+    image/lib/crud.ml
+    image/lib/prims_auth.ml
+    image/lib/prims_data.ml
+    image/test/tree_store_test.ml)
    (verify
     (test "Spec section pp/borge/migrations.borg#migrations/branching-interaction is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-   (* agent note (|2026-08-02 confirm: shared tables + additive-only policy live; type_defs proposal→main migration path and schema_vers messaging still incomplete.|) *)
+   (* agent note (|2026-12-05: implemented additive type_defs proposal->main migration (Tree_store.plan_type_migration, Store.migrate_type_proposal, admin prim migrate-type, read prim type-schema, migration 053_type_schema_vers.sql) and branch-vs-main schema_vers validation messaging in Crud/Tree_store; verified by tree_store_test and pp_migrations_pins.|) *)
    (details
     (doc (|
          Migrations only apply to the SHARED data tables,

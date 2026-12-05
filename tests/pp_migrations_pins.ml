@@ -106,20 +106,34 @@ let () =
   check "migrations/006_route_visibility.sql" m006
     "ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'private'";
 
-  (* (d) the per-type migration state the chapter validates against. *)
+  (* (d) the per-type migration state the chapter validates against, plus 053
+         mirror/view projection for migrated + schema_vers. *)
   check "migrations/001_branches.sql" m001
     "migrated    boolean NOT NULL DEFAULT false";
   check "migrations/001_branches.sql" m001
     "schema_vers integer NOT NULL DEFAULT 1";
+  let m053 = read "../migrations/053_type_schema_vers.sql" in
+  check "migrations/053_type_schema_vers.sql" m053 "CREATE OR REPLACE VIEW tree_type_defs";
+  check "migrations/053_type_schema_vers.sql" m053 "'schema_vers', NEW.schema_vers";
+  check "migrations/053_type_schema_vers.sql" m053
+    "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 53)";
 
-  (* (e) the chapter keeps its subsections and stays inlined by the root. *)
+  (* (e) the chapter keeps its subsections and stays inlined + implemented. *)
   let chapter = read "../borge/migrations.borg" in
   check "borge/migrations.borg" chapter "(subsection applied-by-image";
   check "borge/migrations.borg" chapter "(subsection additive-only";
   check "borge/migrations.borg" chapter "(subsection branching-interaction";
+  check "borge/migrations.borg" chapter
+    {|(subsection branching-interaction
+   (doc "How migrations interact with branches")
+   (status implemented)|};
   check "borge/migrations.borg" chapter "schema_vers";
   let root = read "../pricklypear.borg" in
   check "pricklypear.borg" root "(section migrations";
+  check "pricklypear.borg" root
+    {|(section migrations
+  (doc "Book chapter — full text inlined from borge/migrations.borg")
+  (status implemented)|};
   check "pricklypear.borg" root "(inline borge/migrations.borg)";
 
   if !failures > 0 then exit 1

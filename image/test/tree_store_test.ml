@@ -149,6 +149,117 @@ let test_rls_routing () =
     (contains T.find_by_body_field_wrapped_sql
        "FROM pp_node_find_by($1::ltree, $2::text, $3::text, $4::text, $5::text, $6::ltree, $7::int)")
 
+(* borge/migrations.borg#migrations/branching-interaction:
+   additive proposal -> main migration planning + schema_vers messaging. *)
+let test_plan_type_migration () =
+  (* Brand-new type landing on main starts at schema_vers=1 *)
+  (match T.plan_type_migration ~main:None ~proposal:[ "title"; "body"; "title" ] with
+   | Ok p ->
+       check (list string) "new type fields deduped" [ "title"; "body" ] p.next_fields;
+       check (list string) "added fields" [ "title"; "body" ] p.added_fields;
+       check int "starts at v1" 1 p.next_schema_vers
+   | Error e -> fail ("expected Ok for new type, got: " ^ e));
+  let main_v1 : T.type_schema =
+    { fields = [ "title"; "body" ]; schema_vers = 1; migrated = true }
+  in
+  (* Additive proposal appends new fields and bumps schema_vers *)
+  (match T.plan_type_migration ~main:(Some main_v1) ~proposal:[ "title"; "body"; "tag" ] with
+   | Ok p ->
+       check (list string) "next fields" [ "title"; "body"; "tag" ] p.next_fields;
+       check (list string) "added fields" [ "tag" ] p.added_fields;
+       check int "bumped to v2" 2 p.next_schema_vers
+   | Error e -> fail ("expected Ok for additive proposal, got: " ^ e));
+  (* Re-applying identical schema is idempotent (schema_vers unchanged) *)
+  (match T.plan_type_migration ~main:(Some main_v1) ~proposal:[ "title"; "body" ] with
+   | Ok p ->
+       check (list string) "no added fields" [] p.added_fields;
+       check int "stays v1" 1 p.next_schema_vers
+   | Error e -> fail ("expected Ok for idempotent proposal, got: " ^ e));
+  (* Non-additive removal is rejected and names the dropped field + schema_vers *)
+  (match T.plan_type_migration ~main:(Some main_v1) ~proposal:[ "title" ] with
+   | Ok _ -> fail "non-additive removal must reject"
+   | Error msg ->
+       check bool "mentions non-additive" true (contains msg "non-additive");
+       check bool "names dropped field" true (contains msg "body");
+       check bool "mentions schema_vers" true (contains msg "schema_vers=1"))
+
+let test_branching_schema_validation () =
+  let main_v1 : T.type_schema =
+    { fields = [ "title"; "body" ]; schema_vers = 1; migrated = true }
+  in
+  let main_v2 : T.type_schema =
+    { fields = [ "title"; "body"; "tag" ]; schema_vers = 2; migrated = true }
+  in
+  let branch_behind_v1 : T.type_schema =
+    { fields = [ "title"; "body" ]; schema_vers = 1; migrated = true }
+  in
+  let branch_proposal_v2 : T.type_schema =
+    { fields = [ "title"; "body"; "prio" ]; schema_vers = 2; migrated = false }
+  in
+  (* 1. Branch behind main: ignoring main's newly added column on write works *)
+  (match
+     T.validate_fields_against_schemas ~type_name:"note"
+       ~branch:branch_behind_v1 ~main:(Some main_v2)
+       "{\"title\":\"hi\",\"body\":\"ok\"}"
+   with
+   | Ok () -> ()
+   | Error e -> fail ("branch behind main write should succeed, got: " ^ e));
+  (* 2. Branch behind main referencing main's newly added column also works *)
+  (match
+     T.validate_field_against_schemas ~type_name:"note"
+       ~branch:branch_behind_v1 ~main:(Some main_v2) ~field:"tag"
+   with
+   | Ok () -> ()
+   | Error e -> fail ("field in current main should succeed, got: " ^ e));
+  (* 3. Unmerged branch proposal field referenced on single-field write fails
+        with the clear main-schema + schema_vers message *)
+  (match
+     T.validate_field_against_schemas ~type_name:"note"
+       ~branch:branch_proposal_v2 ~main:(Some main_v1) ~field:"prio"
+   with
+   | Ok () -> fail "unmerged proposal field must reject against main"
+   | Error msg ->
+       check bool "spec phrase field X not in current main schema" true
+         (contains msg "field prio not in current main schema");
+       check bool "spec hint merge or sync" true
+         (contains msg "merge your schema change or sync to main");
+       check bool "includes branch schema_vers" true
+         (contains msg "branch schema_vers=2");
+       check bool "includes main schema_vers" true
+         (contains msg "main schema_vers=1"));
+  (* 4. Unmerged branch proposal field written in full-row create/update also rejects *)
+  (match
+     T.validate_fields_against_schemas ~type_name:"note"
+       ~branch:branch_proposal_v2 ~main:(Some main_v1)
+       "{\"title\":\"hi\",\"body\":\"ok\",\"prio\":\"high\"}"
+   with
+   | Ok () -> fail "unmerged proposal full-row write must reject"
+   | Error msg ->
+       check bool "full-row names unmigrated field" true
+         (contains msg "field prio not in current main schema");
+       check bool "full-row includes schema_vers" true
+         (contains msg "branch schema_vers=2, main schema_vers=1"));
+  (* 5. Once migrated to main (main_v2 with prio), the same write succeeds *)
+  let main_migrated : T.type_schema =
+    { fields = [ "title"; "body"; "prio" ]; schema_vers = 2; migrated = true }
+  in
+  let branch_migrated : T.type_schema =
+    { fields = [ "title"; "body"; "prio" ]; schema_vers = 2; migrated = true }
+  in
+  (match
+     T.validate_field_against_schemas ~type_name:"note"
+       ~branch:branch_migrated ~main:(Some main_migrated) ~field:"prio"
+   with
+   | Ok () -> ()
+   | Error e -> fail ("migrated field should succeed, got: " ^ e));
+  (match
+     T.validate_fields_against_schemas ~type_name:"note"
+       ~branch:branch_migrated ~main:(Some main_migrated)
+       "{\"title\":\"hi\",\"body\":\"ok\",\"prio\":\"high\"}"
+   with
+   | Ok () -> ()
+   | Error e -> fail ("migrated full-row write should succeed, got: " ^ e))
+
 let () =
   run "tree_store"
     [ "codec", [ test_case "roundtrip" `Quick test_label_roundtrip
@@ -156,6 +267,9 @@ let () =
                ; test_case "uuid label" `Quick test_uuid_label ]
     ; "paths", [ test_case "constructors" `Quick test_paths
                ; test_case "path_label" `Quick test_path_label ]
-    ; "typed", [ test_case "validate_fields" `Quick test_validate ]
+    ; "typed", [ test_case "validate_fields" `Quick test_validate
+               ; test_case "plan_type_migration" `Quick test_plan_type_migration
+               ; test_case "branching_schema_validation" `Quick
+                   test_branching_schema_validation ]
     ; "rls", [ test_case "wrapper routing" `Quick test_rls_routing ]
     ]

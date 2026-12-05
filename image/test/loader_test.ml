@@ -347,6 +347,88 @@ let test_monorepo_plugin_root () =
   point_pp_libs_dir (real_libs_dir ());
   ignore (Sys.command ("rm -rf " ^ Filename.quote tmp))
 
+(* L6d (package-vendor default sibling + precedence): when PP_LIBS_PATH is
+   unset, Loader.libs_dirs searches PP_LIBS_DIR first and then a sibling
+   vendor/ directory if present (the OpenBSD release layout). First root wins
+   on package-name collision, and flat <root>/<name>.pp resolves in any root. *)
+let test_sibling_vendor_and_precedence () =
+  let tmp =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "pp_loader_sibling_vendor_test_%d" (Unix.getpid ()))
+  in
+  let libs = Filename.concat tmp "libs" in
+  let vendor = Filename.concat tmp "vendor" in
+  let write_file path content =
+    let oc = open_out path in
+    output_string oc content;
+    close_out oc
+  in
+  let write_pkg root pkg body =
+    let dir = Filename.concat root pkg in
+    Unix.mkdir dir 0o755;
+    write_file (Filename.concat dir "lib.pp") body
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      point_pp_libs_dir (real_libs_dir ());
+      ignore (Sys.command ("rm -rf " ^ Filename.quote tmp)))
+    (fun () ->
+      if Sys.file_exists tmp then
+        ignore (Sys.command ("rm -rf " ^ Filename.quote tmp));
+      Unix.mkdir tmp 0o755;
+      Unix.mkdir libs 0o755;
+      Unix.mkdir vendor 0o755;
+      write_pkg libs "sharedpkg" "(define sharedpkg/src \"from-libs\")\n";
+      write_pkg vendor "sharedpkg" "(define sharedpkg/src \"from-vendor\")\n";
+      write_pkg vendor "onlyvendor" "(define onlyvendor/val 99)\n";
+      write_file (Filename.concat vendor "flatpkg.pp") "(define flatpkg/val 7)\n";
+      (* PP_LIBS_PATH unset -> sibling vendor/ discovered automatically *)
+      point_pp_libs_dir libs;
+      Alcotest.(check (list string)) "default sibling vendor root"
+        [ libs; vendor ]
+        (Pricklypear_image_lib.Loader.libs_dirs ());
+      (* First root wins on collision *)
+      Alcotest.(check string) "libs wins over vendor"
+        (Filename.concat libs (Filename.concat "sharedpkg" "lib.pp"))
+        (Pricklypear_image_lib.Loader.library_path "sharedpkg");
+      (* Vendor-only package resolves and loads *)
+      Alcotest.(check string) "vendor-only lib.pp resolves"
+        (Filename.concat vendor (Filename.concat "onlyvendor" "lib.pp"))
+        (Pricklypear_image_lib.Loader.library_path "onlyvendor");
+      (* Flat <root>/<name>.pp fallback in sibling vendor/ *)
+      Alcotest.(check string) "flat .pp fallback resolves"
+        (Filename.concat vendor "flatpkg.pp")
+        (Pricklypear_image_lib.Loader.library_path "flatpkg");
+      (* full_seed_packages unions both roots and deduplicates colliding names *)
+      let pkgs = Pricklypear_image_lib.Boot_seed.full_seed_packages () in
+      Alcotest.(check bool) "onlyvendor discovered" true
+        (List.mem "onlyvendor" pkgs);
+      let shared_count =
+        List.length (List.filter (fun p -> p = "sharedpkg") pkgs)
+      in
+      Alcotest.(check int) "colliding package listed once" 1 shared_count;
+      let eval_form, env, prims = eval_form_of () in
+      (match
+         Pricklypear_image_lib.Loader.load_library ~eval_form "sharedpkg"
+       with
+       | Ok _ -> ()
+       | Error e -> Alcotest.fail ("sharedpkg failed: " ^ e));
+      (match
+         Pricklypear_image_lib.Loader.load_library ~eval_form "flatpkg"
+       with
+       | Ok _ -> ()
+       | Error e -> Alcotest.fail ("flatpkg failed: " ^ e));
+      let eval_var name =
+        Pricklypear_image_lib.Control_rim.run ~prims (fun () ->
+            Pricklypear_lisp.Eval.eval
+              ~budget:(Pricklypear_lisp.Eval.make_budget ())
+              ~prims:Pricklypear_lisp.Eval.empty_prims env (Var name))
+      in
+      Alcotest.(check string) "first root wins at eval" "\"from-libs\""
+        (Pricklypear_lisp.Reader.pp_value (eval_var "sharedpkg/src"));
+      Alcotest.(check string) "flat .pp define works" "7"
+        (Pricklypear_lisp.Reader.pp_value (eval_var "flatpkg/val")))
+
 (* Drop top-level (package <name> (export …)) metadata forms — a
    SESSION-level form (session.ml intercepts it in its eval_form BEFORE
    arg evaluation; the kernel has no package form and its symbol args
@@ -543,6 +625,7 @@ let () =
         ; ("discover-seed-packages", `Quick, test_discover_seed_packages)
         ; ("libs-path-multi-root", `Quick, test_libs_path_multi_root)
         ; ("monorepo-plugin-root", `Quick, test_monorepo_plugin_root)
+        ; ("sibling-vendor-and-precedence", `Quick, test_sibling_vendor_and_precedence)
         ; ("real-std-loads", `Quick, test_real_std_loads)
         ; ("library-name-grammar", `Quick, test_library_name_grammar)
         ; ("load-library-valid", `Quick, test_load_library_valid)
