@@ -457,6 +457,12 @@ let prim_summary (name : string) : string =
   | "list-packages" -> "top-level package prefixes from function_defs"
   | "apropos-docs" -> "(name doc) pairs for names containing pattern"
   | "describe" -> "selective reveal: package summary or one binding doc"
+  | "docs-missing" -> "visible bindings without docstrings (optional package filter)"
+  | "app-check" -> "advisory per-route fragment/shell/not-html report for a package"
+  | "help" -> "start-here orientation guide from Special_forms catalog + discovery prims"
+  | "verify-route" -> "dry-run a route handler under budget: cost, effects, shape, warnings"
+  | "agent-profile" -> "durable per-identity quiet preference: () | ('quiet) | ('quiet #t|#f)"
+  | "quiet!" -> "session-scoped notice mute: () | (#t|#f|'auto)"
   | "export-package" -> "export package as lib.pp text"
   | "llm-inner" | "llm-outer" | "llm-rewrite" | "llm-seed" ->
       "AI rewrite / growth tool"

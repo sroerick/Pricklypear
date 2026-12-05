@@ -607,7 +607,23 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
           let s = Agent_tools.describe t needle in
           (Pricklypear_lisp.Ast.VStr s)
       | _ ->
-          (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("prim", "describe: need name-or-package-str", "bad-args")))));
+          (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("describe", "need name-or-package-str", "bad-args")))));
+
+  (* (help [topic]) -> VStr start-here orientation guide rendered from
+     Special_forms.catalog + discovery prims (bumpers discovery-surfaces). *)
+  Primitives.register tbl "help"
+    (fun args ->
+      match args with
+      | [] | [ Pricklypear_lisp.Ast.VNil ] ->
+          Pricklypear_lisp.Ast.VStr (Agent_tools.help_text ())
+      | [ Pricklypear_lisp.Ast.VStr topic ]
+      | [ Pricklypear_lisp.Ast.VSymbol topic ] ->
+          Pricklypear_lisp.Ast.VStr (Agent_tools.help_text ~topic ())
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("help", "expected () | (topic)", "bad-args"))));
 
   (* (docs-missing [pkg]) -> VList of visible bindings without docstrings.
      bumpers M5 discovery-surfaces; function-doc () means missing. Related to
