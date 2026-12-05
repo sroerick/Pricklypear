@@ -1,12 +1,12 @@
 (project pricklypear-object-model
  (doc "Pricklypear book chapter: object-model")
- (status partial)
+ (status implemented)
  (* agent note (|2026-08-02 status reconcile: CRUD+deftype+dict+render-html shipped (crud.ml/prims); type-system still partial for full :ref lattice. Parents stay partial.|) *)
  (convention ocaml-dune)
  (section object-model
   
   (doc "Typed records in Postgres, schema declared in Nopales, SQL-via-primitives, no ORM")
-  (status partial)
+  (status implemented)
   (verify
    (build "dune build @all")
    (test "image/test/primitives_test.ml 48 alcotest cases incl. CRUD + deftype + dict + render-html")
@@ -68,7 +68,7 @@
   )
   (subsection type-system
    (doc "Field types and reference semantics")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

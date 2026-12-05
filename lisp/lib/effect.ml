@@ -150,6 +150,7 @@ let pure_prims = [
   "append"; "reverse"; "nth"; "list-ref";
   "string-append"; "string-join"; "str"; "type-of"; "as-str";
   "symbol?"; "string?"; "symbol=?"; "symbol->string"; "string->symbol";
+  "ref"; "ref?"; "ref-type"; "ref-id";
   "string-eq"; "string-trim"; "string-length"; "substring"; "string-contains?";
   "string<?"; "string<=?"; "string>?"; "string>=?";
   "html-escape"; "json-parse"; "json-emit";
@@ -190,7 +191,7 @@ let pure_prims = [
 ]
 
 let read_db_prims = [
-  "get"; "rows"; "select-for-update";
+  "get"; "deref"; "rows"; "select-for-update";
   "find-row"; "find-rows"; "find-text"; "find-text-fts"; "find-random";
   "list-branches"; "current-branch"; "list-bindings";
   "whoami"; "current-author";
