@@ -21,7 +21,7 @@
 (test
  (name http_get_test)
  (modules http_get_test)
- (libraries pricklypear-image pricklypear-lisp alcotest unix))
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson unix))
 
 (test
  (name llm_egress_test)
