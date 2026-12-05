@@ -2,3 +2,8 @@
  (name wire_codec_test)
  (modules wire_codec_test)
  (libraries pricklypear-lisp pricklypear-pure-prims alcotest yojson))
+
+(test
+ (name prims_surface_lint_test)
+ (modules prims_surface_lint_test)
+ (libraries pricklypear-lisp pricklypear-pure-prims alcotest))
