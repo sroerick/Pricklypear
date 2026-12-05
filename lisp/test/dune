@@ -82,3 +82,21 @@
  (name package_manifest_test)
  (modules package_manifest_test)
  (libraries pricklypear-lisp alcotest))
+
+;; Formal verification v1 foothold (borge/formal-verification.borg):
+;; Island A QCheck property suites (Pass A effect lattice, Pass B AST/JSON
+;; codec round-trips, Pass D budget termination & deterministic exhaustion).
+(test
+ (name properties_effect)
+ (modules properties_effect)
+ (libraries pricklypear-lisp qcheck qcheck-core.runner))
+
+(test
+ (name properties_reader)
+ (modules properties_reader)
+ (libraries pricklypear-lisp pricklypear-pure-prims qcheck qcheck-core.runner yojson))
+
+(test
+ (name properties_budget)
+ (modules properties_budget)
+ (libraries pricklypear-lisp pricklypear-pure-prims qcheck qcheck-core.runner))

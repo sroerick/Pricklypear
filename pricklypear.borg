@@ -734,7 +734,7 @@
   (doc "Book chapter — formal verification of the OCaml outer shell
         (QCheck foothold → proofs later). Full text inlined from
         borge/formal-verification.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind test))
