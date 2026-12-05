@@ -37,18 +37,30 @@ chown hollis:hollis "$Q/requests";   chmod 755 "$Q/requests"
 chown roerick:www "$Q/approvals";    chmod 770 "$Q/approvals"
 chown root:wheel "$Q" "$Q/runs";     chmod 755 "$Q" "$Q/runs"
 [ -f "$Q/audit.log" ] || { touch "$Q/audit.log"; chown root:wheel "$Q/audit.log"; chmod 644 "$Q/audit.log"; }
-print -- "   perms: requests(hollis) approvals(roerick+www) runs/audit(root)"
+if [ ! -f "$Q/approvals/.csrf-secret" ]; then
+  ( umask 077 && openssl rand -hex 32 > "$Q/approvals/.csrf-secret" ) || die "cannot generate CSRF secret"
+  chown roerick:www "$Q/approvals/.csrf-secret"
+  chmod 640 "$Q/approvals/.csrf-secret"
+fi
+print -- "   perms: requests(hollis) approvals(roerick+www) runs/audit(root) csrf-secret(640 roerick:www)"
 
 print -- "== 2. install the CGI"
 install -m 755 -o root -g wheel "$STAGE/cgi/doasq-queue" /var/www/cgi-bin/doasq-queue
 print -- "   /var/www/cgi-bin/doasq-queue"
 
-print -- "== 3. re-install the CLI with the new default path"
+print -- "== 3. re-install the CLI and runner with the new default path"
 sed 's|DOASQ_DIR="${DOASQ_DIR:-/var/doasq}"|DOASQ_DIR="${DOASQ_DIR:-/var/www/doasq}"|' \
   "$STAGE/bin/doasq" > /usr/local/bin/doasq.new || die "cli rewrite failed"
 mv /usr/local/bin/doasq.new /usr/local/bin/doasq
 chmod 755 /usr/local/bin/doasq
-print -- "   doasq default -> /var/www/doasq"
+if [ -f "$STAGE/bin/doasq-exec" ]; then
+  sed 's|DOASQ_DIR="/var/doasq"|DOASQ_DIR="/var/www/doasq"|' \
+    "$STAGE/bin/doasq-exec" > /usr/local/bin/doasq-exec.new || die "runner rewrite failed"
+  mv /usr/local/bin/doasq-exec.new /usr/local/bin/doasq-exec
+  chown root:wheel /usr/local/bin/doasq-exec
+  chmod 755 /usr/local/bin/doasq-exec
+fi
+print -- "   doasq + doasq-exec default -> /var/www/doasq"
 
 print -- "== 4. htpasswd placeholder"
 mkdir -p /var/www/htpasswds
