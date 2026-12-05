@@ -55,14 +55,34 @@ let register (t : t) (tbl : Primitives.t) : unit =
                     "bad args (need [[title state] …])",
                     "bad-args" ))));
 
-  (* (get 'type id) -> VStr fields-json | VNil *)
+  (* (get 'type id-or-ref) -> VStr fields-json | VNil.
+     When the second arg is a tagged VRef, verifies its tag matches 'type
+     at call time before querying (object-model/type-system). *)
   register_crud "get"
     (fun args ->
       match args with
       | [ Pricklypear_lisp.Ast.VStr type_name;
           Pricklypear_lisp.Ast.VStr id ] ->
           Crud.get t.store ~type_name ~id
-      | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("get", "bad args (need type, id)", "bad-args")))));
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VRef (ref_type, id) ] ->
+          Crud.deref_typed t.store ~expected_type:type_name ~ref_type ~id
+      | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("get", "bad args (need type, id or ref)", "bad-args")))));
+
+  (* (deref ref) | (deref ref 'expected-type) -> VStr fields-json | VNil.
+     Eager dereference of a tagged VRef with optional call-time type check. *)
+  register_crud "deref"
+    (fun args ->
+      match args with
+      | [ ref_val ] ->
+          Crud.deref t.store ~ref_val ()
+      | [ ref_val; Pricklypear_lisp.Ast.VStr expected_type ] ->
+          Crud.deref t.store ~ref_val ~expected_type:(Some expected_type) ()
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("deref", "bad args (need ref [, expected-type])", "bad-args"))));
 
   (* (create 'type "{fields-json}") -> VStr new-id; raises Prim_error
      "failed" when the insert is rejected. *)

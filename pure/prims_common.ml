@@ -163,3 +163,44 @@ let prim_as_str args =
 (* (budget-remaining) -> VInt steps left in current eval call. *)
 let prim_budget_remaining _args =
   VInt (Int64.of_int (Pricklypear_lisp.Eval.budget_remaining_steps ()))
+
+(* ---- Tagged references (object-model/type-system) ----------------
+   A (ref <type> <id>) value is a first-class VRef carrying its target
+   type name and row id so derefs can be verified at call time. *)
+
+let prim_ref args =
+  match args with
+  | [ (VSymbol t | VStr t); VStr id ] ->
+      let t = String.trim t and id = String.trim id in
+      if t = "" then
+        raise (Interp_error (User_error ("ref: type name must be non-empty", "bad-args")))
+      else if id = "" then
+        raise (Interp_error (User_error ("ref: id must be non-empty", "bad-args")))
+      else VRef (t, id)
+  | _ ->
+      raise (Interp_error (User_error ("ref needs a type name (symbol/string) and an id string", "bad-args")))
+
+let prim_ref_p = function
+  | [ VRef _ ] -> VBool true
+  | [ _ ] -> VBool false
+  | _ -> raise (Interp_error (User_error ("ref? needs one arg", "bad-args")))
+
+let prim_ref_type = function
+  | [ VRef (t, _) ] -> VStr t
+  | [ v ] ->
+      raise
+        (Interp_error
+           (User_error
+              ("ref-type needs a ref, got " ^ Pricklypear_lisp.Reader.pp_value v,
+               "bad-args")))
+  | _ -> raise (Interp_error (User_error ("ref-type needs one arg", "bad-args")))
+
+let prim_ref_id = function
+  | [ VRef (_, id) ] -> VStr id
+  | [ v ] ->
+      raise
+        (Interp_error
+           (User_error
+              ("ref-id needs a ref, got " ^ Pricklypear_lisp.Reader.pp_value v,
+               "bad-args")))
+  | _ -> raise (Interp_error (User_error ("ref-id needs one arg", "bad-args")))

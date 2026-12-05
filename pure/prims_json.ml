@@ -112,6 +112,7 @@ let rec json_to_value (j : Yojson.Safe.t) : value =
   | `Float f -> VFloat f
   | `String s -> VStr s
   | `List xs -> VList (List.map json_to_value xs)
+  | `Assoc [ ("ref", `List [ `String t; `String i ]) ] -> VRef (t, i)
   | `Assoc kvs ->
       (* json-values-alist: an object decodes to an ALIST — VList of
          VPair (VStr key, value), recursive. Parsed data crosses the
@@ -169,6 +170,7 @@ let rec value_to_json (v : value) : Yojson.Safe.t =
         | tail -> List.rev (tail :: acc)
       in
       `List (List.map value_to_json (unwind [] (VPair (a, b))))
+  | VRef (t, i) -> `Assoc [ ("ref", `List [ `String t; `String i ]) ]
   | other -> `String (Pricklypear_lisp.Reader.pp_value other)
 
 (* alist operand detection: returns the (key, value) pairs in
@@ -209,6 +211,8 @@ let prim_dict_get args =
                  | Some (`Float f) -> VStr (string_of_float f)
                  | Some (`Bool b) -> VStr (string_of_bool b)
                  | Some (`Null) -> VNil
+                 | Some (`Assoc [ ("ref", `List [ `String t; `String i ]) ]) ->
+                     VRef (t, i)
                  | Some (#Yojson.Safe.t as v) ->
                      VStr (Yojson.Safe.to_string v)
                  | None -> VNil)
@@ -224,13 +228,16 @@ let prim_dict_set args =
   match args with
   | [ json_v; key_v; value_v ] ->
       let key = coerce_str ~ctx:"dict-set" key_v in
-      let value = coerce_str ~ctx:"dict-set" value_v in
       let v_json =
-        (* Try parsing the value as JSON (so callers can pass nested
-           objects/arrays); if it doesn't parse, emit as a JSON string.
-           Shared by both shapes below. *)
-        try Yojson.Safe.from_string value
-        with _ -> `String value
+        match value_v with
+        | VRef (t, i) -> `Assoc [ ("ref", `List [ `String t; `String i ]) ]
+        | _ ->
+            let value = coerce_str ~ctx:"dict-set" value_v in
+            (* Try parsing the value as JSON (so callers can pass nested
+               objects/arrays); if it doesn't parse, emit as a JSON string.
+               Shared by both shapes below. *)
+            (try Yojson.Safe.from_string value
+             with _ -> `String value)
       in
       (match alist_of json_v with
        | Some kvs ->

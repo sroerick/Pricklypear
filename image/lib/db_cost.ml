@@ -20,6 +20,7 @@ let badge = function
 let tiers : (string * cost_tier) list =
   [
     ("get", Index_seek);
+    ("deref", Index_seek);
     ("find-row", Index_seek);
     ("select-for-update", Index_seek);
     ("node-path", Index_seek);

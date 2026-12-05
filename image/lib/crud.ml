@@ -174,15 +174,15 @@ let check_type_fields (store : Store.t) ~(type_name : string)
   match Store.conn_of store with
   | None -> None (* no DB: defer to the write prim's loud no-DB path *)
   | Some _ ->
-      (match Store.lookup_type_fields store ~name:type_name with
+      (match Store.lookup_type_specs store ~name:type_name with
        | None ->
            Some
              (Printf.sprintf
                 "create/update %s: undeclared type (declare it with (deftype '%s ...))"
                 type_name type_name)
        | Some [] -> None
-       | Some fields ->
-           (match Tree_store.validate_fields ~declared:fields fields_json with
+       | Some specs ->
+           (match Tree_store.validate_fields_typed ~declared:specs fields_json with
             | Ok () -> None
             | Error msg ->
                 Some
@@ -301,21 +301,151 @@ let safe_sort_sql ~(prim : string) ~(sort : string) : string =
     (admin for system/*, the tenant for their own garden). Anonymous is
     denied; delegated sessions are denied (schema authority is
     code-adjacent). See borge/security.borg §code-write-authorization. *)
+let is_inheritance_keyword (s : string) : bool =
+  match String.lowercase_ascii (String.trim s) with
+  | ":extends" | "extends" | ":inherits" | "inherits"
+  | ":parent" | ":subtype" | "subtype" -> true
+  | _ -> false
+
+let atom_name = function
+  | VSymbol s | VStr s -> Some s
+  | _ -> None
+
+let rec parse_field_type_tokens (tokens : value list)
+  : (Tree_store.field_type, string) result =
+  let open Tree_store in
+  match tokens with
+  | [ VList inner ] -> parse_field_type_tokens inner
+  | [ a ] ->
+      (match atom_name a with
+       | Some ":string" -> Ok TString
+       | Some ":int" -> Ok TInt
+       | Some ":bool" -> Ok TBool
+       | Some ":timestamptz" -> Ok TTimestamptz
+       | Some ":json" -> Ok TJson
+       | Some (":ref" | "ref") ->
+           Error ":ref requires a target type name (e.g. (:ref user))"
+       | Some (":array" | "array") ->
+           Error ":array requires an element type (e.g. (:array :string))"
+       | Some other ->
+           Error (Printf.sprintf "unknown field type %S" other)
+       | None ->
+           Error
+             ("malformed field type: " ^ Pricklypear_lisp.Reader.pp_value a))
+  | [ a; target ] when (match atom_name a with Some (":ref" | "ref") -> true | _ -> false) ->
+      (match atom_name target with
+       | Some t ->
+           let t = String.trim t in
+           if t = "" || t.[0] = ':' then
+             Error (Printf.sprintf "invalid :ref target type %S" t)
+           else Ok (TRef t)
+       | None ->
+           Error
+             ("invalid :ref target: " ^ Pricklypear_lisp.Reader.pp_value target))
+  | a :: rest when (match atom_name a with Some (":array" | "array") -> true | _ -> false) ->
+      if rest = [] then Error ":array requires an element type"
+      else
+        (match parse_field_type_tokens rest with
+         | Ok elem -> Ok (TArray elem)
+         | Error e -> Error (":array: " ^ e))
+  | _ ->
+      Error
+        ("malformed field type: "
+         ^ String.concat " " (List.map Pricklypear_lisp.Reader.pp_value tokens))
+
+let parse_field_entry (v : value) : (Tree_store.field_spec, string) result =
+  match v with
+  | VStr s | VSymbol s ->
+      let s = String.trim s in
+      if s = "" then Error "field name must be non-empty"
+      else if is_inheritance_keyword s then
+        Error "no inheritance or subtyping — compose via (:ref <type>)"
+      else if s.[0] = ':' then
+        Error (Printf.sprintf "unexpected keyword %S where field name expected" s)
+      else Ok { Tree_store.field_name = s; field_type = Tree_store.TAny }
+  | VList (head :: rest) ->
+      (match atom_name head with
+       | Some h when is_inheritance_keyword h ->
+           Error "no inheritance or subtyping — compose via (:ref <type>)"
+       | Some name ->
+           let name = String.trim name in
+           if name = "" || name.[0] = ':' then
+             Error (Printf.sprintf "invalid field name %S" name)
+           else if rest = [] then
+             Error (Printf.sprintf "field %S requires a type" name)
+           else
+             (match parse_field_type_tokens rest with
+              | Ok ty -> Ok { Tree_store.field_name = name; field_type = ty }
+              | Error e -> Error (Printf.sprintf "field %S: %s" name e))
+       | None ->
+           Error
+             ("malformed field spec: " ^ Pricklypear_lisp.Reader.pp_value v))
+  | _ ->
+      Error ("malformed field spec: " ^ Pricklypear_lisp.Reader.pp_value v)
+
+(** Parse [(deftype 'name ...)] arguments into [(type_name, field_specs)].
+    Supports:
+      - legacy untyped: (deftype 'user 'name 'email)
+      - schemaless:     (deftype 'bag)
+      - spec fields:    (deftype 'event '(fields (title :string) (owner :ref user) (attendees :array (ref user))))
+      - direct typed:   (deftype 'event '(title :string) '(owner :ref user))
+    Rejects inheritance/subtyping, invalid types, and duplicate field names.
+    Allows cyclic type graphs freely (refs hold ids, not nested values). *)
+let parse_deftype_args (args : value list)
+  : (string * Tree_store.field_spec list, string) result =
+  match args with
+  | [] -> Error "need at least a type name"
+  | name_v :: rest ->
+      (match atom_name name_v with
+       | None -> Error "type name must be a symbol or string"
+       | Some raw_name ->
+           let name = String.trim raw_name in
+           if name = "" || name.[0] = ':' then
+             Error (Printf.sprintf "invalid type name %S" raw_name)
+           else
+             let rec expand acc = function
+               | [] -> Ok (List.rev acc)
+               | VList (h :: entries) :: tl
+                 when (match atom_name h with Some "fields" -> true | _ -> false) ->
+                   expand (List.rev_append entries acc) tl
+               | VList (h :: _) :: _
+                 when (match atom_name h with
+                       | Some s -> is_inheritance_keyword s
+                       | None -> false) ->
+                   Error "no inheritance or subtyping — compose via (:ref <type>)"
+               | x :: tl ->
+                   (match atom_name x with
+                    | Some s when is_inheritance_keyword s ->
+                        Error "no inheritance or subtyping — compose via (:ref <type>)"
+                    | _ -> expand (x :: acc) tl)
+             in
+             (match expand [] rest with
+              | Error e -> Error e
+              | Ok entries ->
+                  let rec parse_all seen acc = function
+                    | [] -> Ok (name, List.rev acc)
+                    | e :: tl ->
+                        (match parse_field_entry e with
+                         | Error msg -> Error msg
+                         | Ok spec ->
+                             if List.mem spec.field_name seen then
+                               Error
+                                 (Printf.sprintf "duplicate field name %S"
+                                    spec.field_name)
+                             else
+                               parse_all (spec.field_name :: seen) (spec :: acc) tl)
+                  in
+                  parse_all [] [] entries))
+
 let deftype (store : Store.t) ~(args : value list)
     ~(author : string) : value =
-  let field_strs =
-    List.filter_map
-      (fun v -> match v with VStr s -> Some s | _ -> None)
-      args
-  in
-  (match field_strs with
-   | [] ->
-       raise (Pricklypear_lisp.Ast.Interp_error
-                (Pricklypear_lisp.Ast.Prim_error
-                   ("deftype", "need at least a type name", "bad-args")))
-   | name :: fields ->
-       let _ = Store.persist_type store ~name ~fields ~author in
-       (VStr (Printf.sprintf "defined type %s" name)))
+  match parse_deftype_args args with
+  | Error msg ->
+      raise (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args")))
+  | Ok (name, specs) ->
+      let _ = Store.persist_type_specs store ~name ~specs ~author in
+      VStr (Printf.sprintf "defined type %s" name)
 
 (** (get 'type id) -> VStr fields-json | VNil.
     Reads ONE row by (type_name, id). The id is a UUID string.
@@ -365,6 +495,41 @@ let get (store : Store.t) ~(type_name : string) ~(id : string) : value =
                    | Some s -> (VStr s)
                    | None -> VNil)
               | _ -> VNil)))
+
+(** Type-checked eager dereference: verifies the ref's tag matches
+    [expected_type] at call time BEFORE querying the store (no subtyping),
+    then fetches the full record via [get]. *)
+let deref_typed (store : Store.t) ~(expected_type : string)
+    ~(ref_type : string) ~(id : string) : value =
+  if not (String.equal ref_type expected_type) then
+    raise
+      (Interp_error
+         (Prim_error
+            ( "deref",
+              Printf.sprintf
+                "ref type mismatch: expected %s, got %s (no subtyping)"
+                expected_type ref_type,
+              "type-mismatch" )))
+  else get store ~type_name:ref_type ~id
+
+(** Eager [(deref r)] / [(deref r 'expected-type)]: verifies [ref_val] is a
+    tagged [VRef], checks [expected_type] when given (call-time verification),
+    and eagerly fetches the target row via [get]. *)
+let deref (store : Store.t) ~(ref_val : value)
+    ?(expected_type : string option = None) () : value =
+  match ref_val with
+  | VRef (ref_type, id) ->
+      (match expected_type with
+       | Some exp -> deref_typed store ~expected_type:exp ~ref_type ~id
+       | None -> get store ~type_name:ref_type ~id)
+  | other ->
+      raise
+        (Interp_error
+           (Prim_error
+              ( "deref",
+                "expected a tagged ref value, got "
+                ^ Pricklypear_lisp.Reader.pp_value other,
+                "bad-args" )))
 
 (** (select-for-update 'type id) -> VStr fields-json | VNil.
     Reads ONE row by (type_name, id) AND locks it with SELECT ... FOR
@@ -944,20 +1109,25 @@ let update_field_impl
       match Store.conn_of store with
       | None -> None (* no DB: defer to the update-field no-DB path *)
       | Some _ ->
-          (match Store.lookup_type_fields store ~name:type_name with
+          (match Store.lookup_type_specs store ~name:type_name with
            | None ->
                Some
                  (Printf.sprintf
                     "update-field %s: undeclared type (declare it with (deftype '%s ...))"
                     type_name type_name)
            | Some [] -> None
-           | Some declared ->
-               if List.mem field declared then None
-               else
-                 Some
-                   (Printf.sprintf
-                      "update-field %s: unknown field \"%s\" (declared: %s)"
-                      type_name field (String.concat ", " declared)))
+           | Some specs ->
+               let v_json =
+                 try Yojson.Safe.from_string value
+                 with _ -> `String value
+               in
+               (match
+                  Tree_store.validate_single_field_typed ~declared:specs
+                    ~field v_json
+                with
+                | Ok () -> None
+                | Error msg ->
+                    Some (Printf.sprintf "update-field %s: %s" type_name msg)))
     in
   match reject with
   | Some msg -> VStr msg
@@ -2633,7 +2803,7 @@ let datum_move_type_reject (store : Store.t) ~(old_path : string)
                   | `Assoc _ -> Yojson.Safe.to_string node.body
                   | _ -> "{}"
                 in
-                (match Store.lookup_type_fields store ~name:new_ty with
+                (match Store.lookup_type_specs store ~name:new_ty with
                  | None ->
                      Some
                        (Printf.sprintf
@@ -2641,7 +2811,7 @@ let datum_move_type_reject (store : Store.t) ~(old_path : string)
                           old_ty new_ty new_ty)
                  | Some declared ->
                      (match
-                        Tree_store.validate_fields ~declared body_json
+                        Tree_store.validate_fields_typed ~declared body_json
                       with
                       | Ok () -> None
                       | Error msg ->

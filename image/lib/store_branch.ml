@@ -1015,24 +1015,32 @@ let list_routes (t : Store_db.t) : (string * string * string) list =
    function_defs / view_bindings: ancestors' types are visible, child's
    definition wins on name conflict. *)
 
-let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
-    ~(author : string) : unit =
+let persist_type_specs (t : Store_db.t) ~(name : string)
+    ~(specs : Tree_store.field_spec list) ~(author : string) : unit =
   match t.conn with
   | None -> ()
   | Some conn ->
       (try
-      let fields_json =
-            Yojson.Safe.to_string
-              (`List (List.map (fun s -> `String s) fields)) in
-          ignore
-            (Tree_store.upsert_type conn ~branch_id:t.branch_id ~name
-               ~fields_json ~author)
-    with exn -> Store_db.reraise ~op:"persist_type" exn)
+        let fields_json =
+          Yojson.Safe.to_string (Tree_store.field_specs_to_json specs)
+        in
+        ignore
+          (Tree_store.upsert_type conn ~branch_id:t.branch_id ~name
+             ~fields_json ~author)
+      with exn -> Store_db.reraise ~op:"persist_type" exn)
+
+let persist_type (t : Store_db.t) ~(name : string) ~(fields : string list)
+    ~(author : string) : unit =
+  let specs =
+    List.map
+      (fun f -> { Tree_store.field_name = f; field_type = Tree_store.TAny })
+      fields
+  in
+  persist_type_specs t ~name ~specs ~author
 
 (* List all type declarations visible to this branch via the recursive
-   CTE override walk. Returns (name, fields) pairs with closest
-   ancestor first; caller-side Hashtbl first-occurrence dedup wins. *)
-let list_types (t : Store_db.t) : (string * string list) list =
+   CTE override walk, preserving full typed field specs. *)
+let list_type_specs (t : Store_db.t) : (string * Tree_store.field_spec list) list =
   match t.conn with
   | None -> []
   | Some conn ->
@@ -1054,29 +1062,41 @@ let list_types (t : Store_db.t) : (string * string list) list =
                              Pgx.Value.to_string fields_cell with
                       | Some name, Some fs ->
                           (try
-                             let fs' =
-                               match Yojson.Safe.from_string fs with
-                               | `List lst ->
-                                   List.filter_map
-                                     (fun j ->
-                                       match j with
-                                       | `String s -> Some s
-                                       | _ -> None)
-                                     lst
-                               | _ -> []
-                             in Some (name, fs')
+                             let specs =
+                               Tree_store.field_specs_of_json
+                                 (Yojson.Safe.from_string fs)
+                             in
+                             Some (name, specs)
                            with _ -> None)
                       | _ -> None)
                  | _ -> None)
                rows)
     with exn -> Store_db.reraise ~op:"list_types" exn)
 
+(* List all type declarations visible to this branch via the recursive
+   CTE override walk. Returns (name, field_names) pairs with closest
+   ancestor first; caller-side Hashtbl first-occurrence dedup wins. *)
+let list_types (t : Store_db.t) : (string * string list) list =
+  List.map
+    (fun (name, specs) ->
+      (name, List.map (fun (s : Tree_store.field_spec) -> s.field_name) specs))
+    (list_type_specs t)
+
+(** Typed field specs for a type visible on the current branch (CTE walk).
+    None if the type is not declared. *)
+let lookup_type_specs (t : Store_db.t) ~(name : string)
+    : Tree_store.field_spec list option =
+  let types = list_type_specs t in
+  match List.find_opt (fun (n, _) -> n = name) types with
+  | Some (_, specs) -> Some specs
+  | None -> None
+
 (** Field names for a type visible on the current branch (CTE walk).
     None if the type is not declared. *)
 let lookup_type_fields (t : Store_db.t) ~(name : string) : string list option =
-  let types = list_types t in
-  match List.find_opt (fun (n, _) -> n = name) types with
-  | Some (_, fields) -> Some fields
+  match lookup_type_specs t ~name with
+  | Some specs ->
+      Some (List.map (fun (s : Tree_store.field_spec) -> s.field_name) specs)
   | None -> None
 
 let fork_branch (t : Store_db.t) ~(parent_id : string) ~(owner : string)
