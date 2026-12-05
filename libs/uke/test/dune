@@ -1,0 +1,8 @@
+;; End-to-end Nopales evaluation suite for borge/ukulele.borg:
+;; evaluates libs/std + libs/html + libs/songs + libs/uke directly via
+;; Pricklypear_lisp + Pricklypear_pure_prims (no Postgres, no network).
+(test
+ (name uke_test)
+ (modules uke_test)
+ (libraries pricklypear-lisp pricklypear-pure-prims alcotest yojson)
+ (deps ../lib.pp ../../songs/lib.pp ../../std/lib.pp ../../html/lib.pp))

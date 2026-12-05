@@ -784,12 +784,19 @@ span exceeds the budget, so the search is tens of vectors, not the neck."
        (uke/dedupe-acc (cdr rs) acc))
       (else (uke/dedupe-acc (cdr rs) (cons (car rs) acc))))))
 
+(define uke/attach-source
+  (lambda (source rs)
+    "Attach the input chord glyph (index 6) to every candidate record."
+    (list/map (lambda (r) (append r (list source))) rs)))
+
 (define uke/next
   (lambda (history key)
-    "Ranked next-chord candidates from the current chord and key."
+    "Ranked next-chord candidates from the current chord and key.
+Each record is (glyph move why strength sounding-key roman input-chord)."
     (if (null? history)
       (list)
       (let* ((chord (nth history (- (length history) 1)))
+             (src (songs/chord-str chord))
              (all
                (append
                  (uke/diatonic-moves chord key)
@@ -800,7 +807,7 @@ span exceeds the budget, so the search is tens of vectors, not the neck."
                  (uke/shape-moves chord key)
                  (uke/color-moves chord key)
                  (uke/cadence-move history key))))
-        (uke/dedupe-records (uke/sort-records all))))))
+        (uke/attach-source src (uke/dedupe-records (uke/sort-records all)))))))
 
 (define uke/next-text
   (lambda (history key)
@@ -809,7 +816,7 @@ span exceeds the budget, so the search is tens of vectors, not the neck."
       (list/map
         (lambda (r)
           (string-append (car r) "  [" (nth r 1) "]  " (nth r 5)
-                         "  " (nth r 2) "  " (as-str (nth r 3))))
+                         "  from " (nth r 6) ": " (nth r 2) "  " (as-str (nth r 3))))
         (uke/next history key))
       "\n")))
 
@@ -1977,3 +1984,883 @@ Proximity is an edge in a finite, inspectable graph, not a vibe."
                          "  " (string-join (nth e 4) ", ")))
         (uke/neighbors frets))
       "\n")))
+
+;; ---------- M6: style profiles, composition, and reharmonize ----------
+;;
+;; A style profile is pure DATA:
+;;   (name quality-bias move-weights voicing-rules meter-rules)
+;; A profile NEVER adds an unnamed move: every move-weight key must be in
+;; uke/move-names, and removing a profile leaves the exact same candidate set.
+
+(define uke/move-names
+  (list "diatonic" "secondary-dominant" "tritone-sub" "dim-approach"
+        "modal-interchange" "chromatic-mediant" "planing" "color" "cadence")
+  "The closed set of named harmonic moves in the ukulele grammar.")
+
+(define uke/style-jazz
+  (list
+    "jazz"
+    (list (list "7" 1.5) (list "maj7" 1.5) (list "m7" 1.5)
+          (list "9" 1.5) (list "m9" 1.5) (list "maj9" 1.5)
+          (list "m7b5" 1.5) (list "dim7" 1.25) (list "7b9" 1.5)
+          (list "13" 1.5) (list "6" 1.25) (list "m6" 1.25))
+    (list (list "diatonic" 1.0)
+          (list "secondary-dominant" 2.0)
+          (list "tritone-sub" 2.0)
+          (list "dim-approach" 1.5)
+          (list "modal-interchange" 1.25)
+          (list "chromatic-mediant" 1.0)
+          (list "planing" 0.5)
+          (list "color" 1.5)
+          (list "cadence" 2.0))
+    (list (list "guide-tones" #t) (list "rootless" #t) (list "extensions" "up"))
+    (list (list "ii-v-insertion" #t) (list "swing" #t)))
+  "Jazz profile: reharmonizes functions (ii-V, secondary dominants, tritone subs, guide tones).")
+
+(define uke/style-math-rock
+  (list
+    "math-rock"
+    (list (list "sus2" 2.0) (list "sus4" 2.0) (list "add9" 2.0)
+          (list "maj7" 1.5) (list "m9" 1.5) (list "add11" 1.5) (list "6/9" 1.5))
+    (list (list "diatonic" 1.0)
+          (list "secondary-dominant" 0.5)
+          (list "tritone-sub" 0.5)
+          (list "dim-approach" 1.0)
+          (list "modal-interchange" 1.25)
+          (list "chromatic-mediant" 1.5)
+          (list "planing" 2.5)
+          (list "color" 2.0)
+          (list "cadence" 0.5))
+    (list (list "open-pedals" #t) (list "drop-3" #t) (list "quartal" #t))
+    (list (list "odd-meter" #t) (list "displacement" #t)))
+  "Math-rock profile: shape transforms first (planing, open pedals, sus/add9, odd meter).")
+
+(define uke/style-worship
+  (list
+    "worship"
+    (list (list "sus4" 2.0) (list "sus2" 2.0) (list "add9" 1.5)
+          (list "" 1.25) (list "m" 1.25))
+    (list (list "diatonic" 2.0)
+          (list "secondary-dominant" 0.75)
+          (list "tritone-sub" 0.25)
+          (list "dim-approach" 0.75)
+          (list "modal-interchange" 1.5)
+          (list "chromatic-mediant" 0.75)
+          (list "planing" 0.5)
+          (list "color" 1.5)
+          (list "cadence" 1.25))
+    (list (list "big-open" #t) (list "iv-over-v" #t))
+    (list (list "harmonic-rhythm" "slow")))
+  "Worship profile: sus, modal interchange, big open shapes, slow harmonic rhythm.")
+
+(define uke/style-pop
+  (list
+    "pop"
+    (list (list "" 1.5) (list "m" 1.5) (list "7" 1.0) (list "sus4" 1.0))
+    (list (list "diatonic" 2.5)
+          (list "secondary-dominant" 0.5)
+          (list "tritone-sub" 0.25)
+          (list "dim-approach" 0.5)
+          (list "modal-interchange" 1.0)
+          (list "chromatic-mediant" 0.5)
+          (list "planing" 0.25)
+          (list "color" 0.75)
+          (list "cadence" 1.5))
+    (list (list "open-triads" #t) (list "strong-root" #t))
+    (list (list "four-bar-loop" #t)))
+  "Pop profile: diatonic I-V-vi-IV, strong root motion.")
+
+(define uke/styles
+  (list "jazz" "math-rock" "worship" "pop")
+  "Built-in style profile names (data list; no sibling references at define time).")
+
+(define uke/validate-move-weights
+  (lambda (mw)
+    "Ensure every move-weight key belongs to uke/move-names; error naming the accepted set otherwise."
+    (if (null? mw)
+      #t
+      (let ((k (as-str (car (car mw)))))
+        (if (member k uke/move-names)
+          (uke/validate-move-weights (cdr mw))
+          (error
+            (string-append
+              "uke/profile: unknown move weight key '"
+              k
+              "'; accepted moves: "
+              (string-join uke/move-names ", "))))))))
+
+(define uke/validate-profile
+  (lambda (profile)
+    "Validate a style profile's shape and move-weight keys; return profile."
+    (if (null? profile)
+      ()
+      (if (< (length profile) 5)
+        (error "uke/profile: profile must be (name quality-bias move-weights voicing-rules meter-rules)")
+        (seq
+          (uke/validate-move-weights (nth profile 2))
+          profile)))))
+
+(define uke/make-profile
+  (lambda (name quality-bias move-weights voicing-rules meter-rules)
+    "Construct and validate a style profile at definition/load time."
+    (uke/validate-profile
+      (list (as-str name) quality-bias move-weights voicing-rules meter-rules))))
+
+(define uke/weight-get
+  (lambda (alist key default)
+    "Lookup a numeric weight in a (key value) list."
+    (let ((hit (assoc key alist)))
+      (if (null? hit) default (nth hit 1)))))
+
+(define uke/insert-str
+  (lambda (s xs)
+    "Insert string s into ascending unique string list."
+    (cond
+      ((null? xs) (list s))
+      ((string-eq s (car xs)) xs)
+      ((string<? s (car xs)) (cons s xs))
+      (else (cons (car xs) (uke/insert-str s (cdr xs)))))))
+
+(define uke/union-keys
+  (lambda (a b)
+    "Sorted distinct keys of two (key val) alists."
+    (let ((ks (append (list/map car a) (list/map car b))))
+      (list/foldl (lambda (acc k) (uke/insert-str (as-str k) acc)) (list) ks))))
+
+(define uke/compose-profiles
+  (lambda (p1 p2)
+    "Compose two profiles by multiplying weights (commutative and associative on scores)."
+    (cond
+      ((null? p1) (uke/validate-profile p2))
+      ((null? p2) (uke/validate-profile p1))
+      (else
+        (seq
+          (uke/validate-profile p1)
+          (uke/validate-profile p2)
+          (let* ((qb1 (nth p1 1))
+                 (qb2 (nth p2 1))
+                 (mw1 (nth p1 2))
+                 (mw2 (nth p2 2))
+                 (qkeys (uke/union-keys qb1 qb2))
+                 (qbias
+                   (list/map
+                     (lambda (k)
+                       (list k (* (uke/weight-get qb1 k 1.0)
+                                  (uke/weight-get qb2 k 1.0))))
+                     qkeys))
+                 (mweights
+                   (list/map
+                     (lambda (m)
+                       (list m (* (uke/weight-get mw1 m 1.0)
+                                  (uke/weight-get mw2 m 1.0))))
+                     uke/move-names))
+                 (vrules (append (nth p1 3) (nth p2 3)))
+                 (mrules (append (nth p1 4) (nth p2 4)))
+                 (name (string-append (nth p1 0) "+" (nth p2 0))))
+            (list name qbias mweights vrules mrules)))))))
+
+(define uke/style-one
+  (lambda (name)
+    "Lookup a single built-in style profile by name, or () when blank/none."
+    (let ((n (string-downcase (string-trim (as-str name)))))
+      (cond
+        ((or (string-eq n "") (string-eq n "none")) ())
+        ((string-eq n "jazz") uke/style-jazz)
+        ((string-eq n "math-rock") uke/style-math-rock)
+        ((string-eq n "worship") uke/style-worship)
+        ((string-eq n "pop") uke/style-pop)
+        (else
+          (error (string-append "uke/style: unknown style '" n "' (accepted: jazz, math-rock, worship, pop)")))))))
+
+(define uke/style
+  (lambda (spec)
+    "Resolve a style name or '+'-composed style list (e.g. \"jazz+math-rock\"), or ()."
+    (let ((s (string-trim (as-str spec))))
+      (if (or (string-eq s "") (string-eq (string-downcase s) "none"))
+        ()
+        (let ((parts (string-split s "+")))
+          (list/foldl
+            (lambda (acc p) (uke/compose-profiles acc (uke/style-one p)))
+            ()
+            parts))))))
+
+(define uke/candidate-quality
+  (lambda (glyph)
+    "Quality suffix of a candidate chord glyph."
+    (let ((c (songs/parse-chord glyph)))
+      (if (null? c) "" (nth c 2)))))
+
+(define uke/score-with-profile
+  (lambda (r profile)
+    "Reweight one candidate record by profile move-weights and quality-bias."
+    (let* ((mw (uke/weight-get (nth profile 2) (nth r 1) 1.0))
+           (qb (uke/weight-get (nth profile 1) (uke/candidate-quality (car r)) 1.0))
+           (score (* (nth r 3) (* mw qb))))
+      (list (nth r 0) (nth r 1) (nth r 2) score (nth r 4) (nth r 5) (nth r 6)))))
+
+(define uke/next-styled
+  (lambda (history key profile)
+    "Apply a style profile to (uke/next history key): identical candidate set, reweighted ranking."
+    (let ((base (uke/next history key)))
+      (if (null? profile)
+        base
+        (seq
+          (uke/validate-profile profile)
+          (uke/sort-records
+            (list/map (lambda (r) (uke/score-with-profile r profile)) base)))))))
+
+(define uke/infer-key
+  (lambda (progression)
+    "Infer a major/minor key from the first chord of a progression."
+    (if (null? progression)
+      (songs/parse-key "C")
+      (let* ((c (car progression))
+             (root (car c))
+             (mode (if (songs/minorish? c) "minor" "major")))
+        (list root mode)))))
+
+(define uke/replace-at
+  (lambda (xs i x)
+    "Replace element at index i in xs."
+    (cond
+      ((null? xs) (list))
+      ((= i 0) (cons x (cdr xs)))
+      (else (cons (car xs) (uke/replace-at (cdr xs) (- i 1) x))))))
+
+(define uke/prog-score-diatonic
+  (lambda (progression key profile)
+    "Score a progression's baseline fit under a profile."
+    (let ((dw (if (null? profile) 1.0 (uke/weight-get (nth profile 2) "diatonic" 1.0))))
+      (list/foldl
+        (lambda (acc c)
+          (let* ((fit (songs/fit c key))
+                 (fscore (cond ((string-eq fit "diatonic") 3.0)
+                               ((string-eq fit "borrowed") 1.5)
+                               (else 0.5)))
+                 (qb (if (null? profile)
+                       1.0
+                       (uke/weight-get (nth profile 1) (nth c 2) 1.0))))
+            (+ acc (* fscore (* dw qb)))))
+        0.0
+        progression))))
+
+(define uke/prog-sig
+  (lambda (progression)
+    "Canonical string signature for a chord progression."
+    (string-join (list/map songs/chord-str progression) "|")))
+
+(define uke/reharm-ins
+  (lambda (v vs)
+    "Insert a reharmonization path (score chords edits) descending by score (stable on ties)."
+    (cond
+      ((null? vs) (list v))
+      ((> (car v) (car (car vs))) (cons v vs))
+      (else (cons (car vs) (uke/reharm-ins v (cdr vs)))))))
+
+(define uke/reharm-dedupe
+  (lambda (vs seen acc)
+    "Keep highest-scoring path per progression signature."
+    (if (null? vs)
+      (reverse acc)
+      (let ((sig (uke/prog-sig (nth (car vs) 1))))
+        (if (member sig seen)
+          (uke/reharm-dedupe (cdr vs) seen acc)
+          (uke/reharm-dedupe (cdr vs) (cons sig seen) (cons (car vs) acc)))))))
+
+(define uke/reharm-at-index
+  (lambda (progression key profile base-score i)
+    "Generate single-bar explained substitutions at bar index i."
+    (let* ((prefix (list/take progression i))
+           (orig (nth progression i))
+           (orig-glyph (songs/chord-str orig))
+           (orig-fit (songs/fit orig key))
+           (dw (if (null? profile) 1.0 (uke/weight-get (nth profile 2) "diatonic" 1.0)))
+           (orig-qb (if (null? profile) 1.0 (uke/weight-get (nth profile 1) (nth orig 2) 1.0)))
+           (orig-bar (* (if (string-eq orig-fit "diatonic") 3.5 1.0) (* dw orig-qb)))
+           (cands (if (null? prefix) (list) (list/take (uke/next-styled prefix key profile) 4))))
+      (list/filter
+        (lambda (x) (not (null? x)))
+        (list/map
+          (lambda (cand)
+            (let* ((glyph (car cand))
+                   (parsed (songs/parse-chord glyph)))
+              (if (or (null? parsed) (string-eq glyph orig-glyph))
+                ()
+                (let* ((new-prog (uke/replace-at progression i parsed))
+                       (new-score (+ (- base-score orig-bar) (nth cand 3)))
+                       (edit (list i orig-glyph glyph (nth cand 1) (nth cand 2))))
+                  (list new-score new-prog (list edit))))))
+          cands)))))
+
+(define uke/reharmonize-in
+  (lambda (progression key profile)
+    "Apply a profile to progression in key; return ranked (score chords edits) alternatives."
+    (if (null? progression)
+      (list)
+      (seq
+        (if (not (null? profile)) (uke/validate-profile profile) ())
+        (let* ((base-score (uke/prog-score-diatonic progression key profile))
+               (orig-path (list base-score progression (list)))
+               (n (length progression))
+               (indices (list/filter (lambda (i) (> i 0)) (list/range n)))
+               (alts
+                 (list/foldl
+                   (lambda (acc i)
+                     (append acc (uke/reharm-at-index progression key profile base-score i)))
+                   (list orig-path)
+                   indices))
+               (sorted
+                 (list/foldl (lambda (acc v) (uke/reharm-ins v acc)) (list) alts)))
+          (uke/reharm-dedupe sorted (list) (list)))))))
+
+(define uke/reharmonize
+  (lambda (progression profile)
+    "Apply a profile to progression (inferring key); return ranked explained alternatives."
+    (uke/reharmonize-in progression (uke/infer-key progression) profile)))
+
+;; ---------- M6: songbook corpus transition statistics (pure projection) ----------
+;;
+;; Derived strictly at read time from supplied chart bodies — NEVER persisted as rows.
+
+(define uke/hash-str-loop
+  (lambda (s i n h)
+    "Pure deterministic rolling hash over string characters."
+    (if (>= i n)
+      h
+      (let* ((c (substring s i 1))
+             (idx (uke/index-of c (list "A" "B" "C" "D" "E" "F" "G" "a" "b" "c" "d" "e" "f" "g"
+                                        "m" "7" "9" "0" "1" "2" "3" "4" "5" "6" "8" "#" "b" "|"
+                                        " " "\n" ":" "-" "/" "[" "]")))
+             (nh (songs/fmod (+ (* h 131) (+ idx (+ i 1))) 1000000007)))
+        (uke/hash-str-loop s (+ i 1) n nh)))))
+
+(define uke/corpus-hash
+  (lambda (bodies)
+    "Deterministic content fingerprint of the songbook corpus."
+    (let* ((joined (string-join (list/map as-str bodies) "\n---\n"))
+           (n (string-length joined)))
+      (if (= n 0)
+        "corpus:0:0"
+        (string-append "corpus:" (as-str (length bodies)) ":"
+                       (as-str (uke/hash-str-loop joined 0 n 5381)))))))
+
+(define uke/section-chord-pairs
+  (lambda (sec)
+    "Ordered list of (chord section-key) pairs from one parsed song section."
+    (let ((skey (nth sec 1))
+          (bars (nth sec 4)))
+      (list/map (lambda (ev) (list (car ev) skey)) bars))))
+
+(define uke/song-chord-pairs
+  (lambda (body)
+    "Extract ordered (chord key) pairs across all sections of one chart body."
+    (let* ((parsed (songs/parse (as-str body)))
+           (sections (car (cdr parsed))))
+      (list/foldl
+        (lambda (acc sec) (append acc (uke/section-chord-pairs sec)))
+        (list)
+        sections))))
+
+(define uke/bump-count
+  (lambda (key counts)
+    "Increment count for key in a list of (key count) entries."
+    (cond
+      ((null? counts) (list (list key 1)))
+      ((equal? (car (car counts)) key)
+       (cons (list key (+ (nth (car counts) 1) 1)) (cdr counts)))
+      (else (cons (car counts) (uke/bump-count key (cdr counts)))))))
+
+(define uke/pair-transitions
+  (lambda (pairs rcounts icounts total)
+    "Accumulate roman-pair and (quality, quality, root-interval) counts."
+    (if (or (null? pairs) (null? (cdr pairs)))
+      (list rcounts icounts total)
+      (let* ((p1 (car pairs))
+             (p2 (car (cdr pairs)))
+             (c1 (car p1))
+             (k1 (nth p1 1))
+             (c2 (car p2))
+             (r1 (songs/roman c1 k1))
+             (r2 (songs/roman c2 k1))
+             (q1 (nth c1 2))
+             (q2 (nth c2 2))
+             (delta (songs/fmod (- (songs/pc-midi (car c2)) (songs/pc-midi (car c1))) 12))
+             (nr (uke/bump-count (string-append r1 "->" r2) rcounts))
+             (ni (uke/bump-count
+                   (string-append q1 "|" q2 "|" (as-str delta))
+                   icounts)))
+        (uke/pair-transitions (cdr pairs) nr ni (+ total 1))))))
+
+(define uke/corpus-stats
+  (lambda (bodies)
+    "Pure transition projection from chordsong body strings:
+(content-hash total-transitions roman-counts interval-counts)."
+    (let* ((hash (uke/corpus-hash bodies))
+           (acc
+             (list/foldl
+               (lambda (st body)
+                 (let ((pairs (uke/song-chord-pairs body)))
+                   (uke/pair-transitions pairs (nth st 0) (nth st 1) (nth st 2))))
+               (list (list) (list) 0)
+               bodies)))
+      (list hash (nth acc 2) (nth acc 0) (nth acc 1)))))
+
+(define uke/corpus-roman-count
+  (lambda (stats from-rom to-rom)
+    "Observed transition count for roman pair (from-rom -> to-rom)."
+    (if (null? stats)
+      0
+      (let ((hit (assoc (string-append (as-str from-rom) "->" (as-str to-rom))
+                        (nth stats 2))))
+        (if (null? hit) 0 (nth hit 1))))))
+
+(define uke/corpus-interval-count
+  (lambda (stats from-q to-q delta)
+    "Observed transition count for (from-quality, to-quality, semitone-delta)."
+    (if (null? stats)
+      0
+      (let ((hit (assoc (string-append (as-str from-q) "|" (as-str to-q) "|" (as-str delta))
+                        (nth stats 3))))
+        (if (null? hit) 0 (nth hit 1))))))
+
+(define uke/next-with-corpus
+  (lambda (history key profile stats)
+    "Combine grammar candidates (optionally style-weighted) with songbook corpus prior.
+Returns records (glyph move why total-score sounding-key roman input grammar-score corpus-count prior)."
+    (let ((base (uke/next-styled history key profile)))
+      (if (or (null? history) (null? base))
+        (list)
+        (let* ((cur (nth history (- (length history) 1)))
+               (cur-rom (songs/roman cur key))
+               (cur-q (nth cur 2))
+               (cur-pc (songs/pc-midi (car cur)))
+               (total (if (null? stats) 0 (nth stats 1)))
+               (scored
+                 (list/map
+                   (lambda (r)
+                     (let* ((gscore (nth r 3))
+                            (cand-chord (songs/parse-chord (car r)))
+                            (rc (if (= total 0)
+                                  0
+                                  (uke/corpus-roman-count stats cur-rom (nth r 5))))
+                            (ic (if (or (= total 0) (null? cand-chord))
+                                  0
+                                  (uke/corpus-interval-count stats cur-q (nth cand-chord 2)
+                                    (songs/fmod (- (songs/pc-midi (car cand-chord)) cur-pc) 12))))
+                            (obs (+ rc ic))
+                            (prior (if (= total 0)
+                                     0.0
+                                     (/ (* 1.0 obs) (+ 8.0 (* 1.0 total)))))
+                            (tot (+ gscore prior)))
+                       (list (nth r 0) (nth r 1) (nth r 2) tot (nth r 4) (nth r 5)
+                             (nth r 6) gscore obs prior)))
+                   base)))
+          (if (= total 0) scored (uke/sort-records scored)))))))
+
+;; ---------- M6: ukepractice schema (the sole permitted new row type) ----------
+
+(deftype (quote ukepractice) "family" "best_tempo" "last_played" "weakness_tags")
+
+(define uke/practice-fields
+  (lambda (family best-tempo last-played weakness-tags)
+    "Pure JSON payload builder for an explicit ukepractice row."
+    (dict-set*
+      "{}"
+      (list
+        "family" (as-str family)
+        "best_tempo" (as-str best-tempo)
+        "last_played" (as-str last-played)
+        "weakness_tags" (as-str weakness-tags)))))
+
+;; ---------- M6: pure /uke explorer faces (GET-query state, zero writes) ----------
+
+(define uke/string-names
+  (list "G" "C" "E" "A")
+  "Physical string names in fret-vector order.")
+
+(define uke/lowest-string-index
+  (lambda (midis)
+    "Index of the string sounding the lowest pitch."
+    (let ((lo (uke/lowest midis)))
+      (uke/index-of lo midis))))
+
+(define uke/diagram-html
+  (lambda (frets)
+    "Render an ASCII/HTML four-string fret diagram marking the actual lowest sounding pitch."
+    (if (null? frets)
+      (html/span (html/attr "class" "uke-unplayable") (html/text "(unplayable)"))
+      (let* ((fv (uke/parse-frets frets))
+             (midis (uke/midis fv))
+             (lo-midi (uke/lowest midis))
+             (lo-idx (uke/lowest-string-index midis))
+             (lo-pc (songs/pc-str (songs/best-spelling (songs/fmod lo-midi 12))))
+             (lo-str (nth uke/string-names lo-idx))
+             (rows-html
+               (html/join
+                 (list/map
+                   (lambda (i)
+                     (let* ((sn (nth uke/string-names i))
+                            (fr (nth fv i))
+                            (is-lo (= i lo-idx))
+                            (cls (if is-lo "uke-str uke-lowest" "uke-str")))
+                       (html/div (html/attr "class" cls)
+                         (html/text
+                           (string-append sn "|-" (as-str fr) "-"
+                                          (if is-lo " [lowest]" ""))))))
+                   (list 0 1 2 3)))))
+        (html/div (html/attr "class" "uke-diagram")
+          (html/join
+            (list
+              rows-html
+              (html/div (html/attr "class" "uke-bass-note")
+                (html/text
+                  (string-append "lowest: " lo-pc " (string " lo-str ", midi "
+                                 (as-str lo-midi) ")"))))))))))
+
+(define uke/parse-prog
+  (lambda (prog-str)
+    "Parse a pipe-separated chord progression string into parsed chord values."
+    (let ((toks (string-split (string-trim (as-str prog-str)) "|")))
+      (list/filter
+        (lambda (c) (not (null? c)))
+        (list/map (lambda (t) (songs/parse-chord (string-trim t))) toks)))))
+
+(define uke/param-get
+  (lambda (params k)
+    "Pure GET parameter lookup from an alist of (key value) pairs."
+    (let ((hit (assoc k params)))
+      (if (null? hit) "" (string-trim (as-str (nth hit 1)))))))
+
+(define uke/render-frets-panel
+  (lambda (frets-str key-str rev? reveal?)
+    "Render /uke?frets=... : diagram with lowest pitch, all interpretations, ambiguity chips, ear-training."
+    (let* ((fv (uke/parse-frets frets-str))
+           (key (if (blank? key-str) () (songs/parse-key key-str)))
+           (recs (uke/classify fv key))
+           (ambig? (> (length recs) 1))
+           (hide? (and rev? (not reveal?)))
+           (cards
+             (if hide?
+               (html/div (html/attr "class" "uke-ear-hidden")
+                 (html/join
+                   (list
+                     (html/p* "" (html/text "Ear-training mode: chord names hidden."))
+                     (html/tag "a"
+                       (html/attrs
+                         (list
+                           (html/attr "href"
+                             (string-append "/uke?frets=" (url-encode frets-str)
+                                            (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
+                                            "&rev=1&reveal=1"))
+                           (html/attr "hx-get"
+                             (string-append "/uke?frets=" (url-encode frets-str)
+                                            (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
+                                            "&rev=1&reveal=1"))
+                           (html/attr "class" "uke-reveal-btn")))
+                       (html/text "Reveal names")))))
+               (html/div (html/attr "class" "uke-name-cards")
+                 (html/join
+                   (list/map
+                     (lambda (r)
+                       (let* ((nm (nth r 0))
+                              (kind (nth r 1))
+                              (sym? (nth r 7))
+                              (chord (songs/parse-chord (string-append (nth r 2) (nth r 3))))
+                              (rom (if (or (null? key) (null? chord)) "" (songs/roman chord key)))
+                              (fit (if (or (null? key) (null? chord)) "" (songs/fit chord key))))
+                         (html/div (html/attr "class" (string-append "uke-card uke-kind-" kind))
+                           (html/join
+                             (list
+                               (html/strong (html/text nm))
+                               (html/span (html/attr "class" "uke-chip") (html/text kind))
+                               (if ambig?
+                                 (html/span (html/attr "class" "uke-chip uke-ambig") (html/text "ambiguous"))
+                                 "")
+                               (if sym?
+                                 (html/span (html/attr "class" "uke-chip uke-sym") (html/text "symmetric"))
+                                 "")
+                               (if (blank? rom)
+                                 ""
+                                 (html/span (html/attr "class" "uke-chip uke-key-fit")
+                                   (html/text (string-append rom " (" fit ")")))))))))
+                     recs))))))
+      (html/div (html/attr "class" "uke-panel uke-frets-panel")
+        (html/join
+          (list
+            (html/h2 (html/text (string-append "Shape " (uke/frets-str fv))))
+            (uke/diagram-html fv)
+            cards))))))
+
+(define uke/render-arrange-panel
+  (lambda (prog-str key-str target-str)
+    "Render /uke?prog=...&target=... : arranged progression, one shape per chord, total movement."
+    (let* ((chords0 (uke/parse-prog prog-str))
+           (from-key (if (blank? key-str) (uke/infer-key chords0) (songs/parse-key key-str)))
+           (to-key (if (blank? target-str) () (songs/parse-key target-str)))
+           (chords
+             (if (null? to-key)
+               chords0
+               (list/map (lambda (c) (songs/transpose-chord c from-key to-key)) chords0)))
+           (arranged (uke/arrange chords)))
+      (if (null? arranged)
+        (html/div (html/attr "class" "uke-panel uke-arrange-panel")
+          (html/join
+            (list
+              (html/h2 (html/text "Arrangement (text fallback — unplayable gap)"))
+              (html/p* ""
+                (html/text
+                  (string-join (list/map songs/chord-str chords) " | "))))))
+        (let ((total (list/foldl (lambda (a r) (+ a (nth r 2))) 0 arranged)))
+          (html/div (html/attr "class" "uke-panel uke-arrange-panel")
+            (html/join
+              (list
+                (html/h2
+                  (html/text
+                    (string-append "Arranged progression"
+                                   (if (null? to-key) "" (string-append " (target " (songs/key-str to-key) ")"))
+                                   " — total movement " (as-str total))))
+                (html/div (html/attr "class" "uke-arrange-strip")
+                  (html/join
+                    (list/map
+                      (lambda (r)
+                        (html/div (html/attr "class" "uke-arrange-card")
+                          (html/join
+                            (list
+                              (html/strong (html/text (nth r 0)))
+                              (html/span (html/attr "class" "uke-delta")
+                                (html/text (string-append "+" (as-str (nth r 2)))))
+                              (uke/diagram-html (nth r 1))))))
+                      arranged)))))))))))
+
+(define uke/render-prog-panel
+  (lambda (prog-str key-str style-str song-bodies)
+    "Render /uke?prog=...&style=... : next-chord cards with grammar vs corpus provenance and style toggles."
+    (let* ((chords (uke/parse-prog prog-str))
+           (key (if (blank? key-str) (uke/infer-key chords) (songs/parse-key key-str)))
+           (prof (uke/style style-str))
+           (stats (uke/corpus-stats song-bodies))
+           (cands (list/take (uke/next-with-corpus chords key prof stats) 16))
+           (cur-shape
+             (if (null? chords)
+               (list 0 0 0 0)
+               (let ((fs (uke/first-shape (nth chords (- (length chords) 1)) 7)))
+                 (if (null? fs) (list 0 0 0 0) fs))))
+           (toggles
+             (html/div (html/attr "class" "uke-style-toggles")
+               (html/join
+                 (list/map
+                   (lambda (sname)
+                     (let ((href
+                             (string-append "/uke?prog=" (url-encode prog-str)
+                                            (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
+                                            (if (string-eq sname "none") "" (string-append "&style=" sname)))))
+                       (html/tag "a"
+                         (html/attrs
+                           (list (html/attr "href" href)
+                                 (html/attr "hx-get" href)
+                                 (html/attr "class"
+                                   (if (string-eq (if (blank? style-str) "none" style-str) sname)
+                                     "uke-toggle active"
+                                     "uke-toggle"))))
+                         (html/text sname))))
+                   (list "none" "jazz" "math-rock" "worship" "pop")))))
+           (cards
+             (html/div (html/attr "class" "uke-next-cards")
+               (html/join
+                 (list/map
+                   (lambda (r)
+                     (let* ((glyph (nth r 0))
+                            (mv (nth r 1))
+                            (why (nth r 2))
+                            (rom (nth r 5))
+                            (src (nth r 6))
+                            (gscore (nth r 7))
+                            (cobs (nth r 8))
+                            (parsed (songs/parse-chord glyph))
+                            (sh (if (null? parsed) () (uke/first-shape parsed 7)))
+                            (delta (if (null? sh) "?" (as-str (uke/fret-distance cur-shape sh)))))
+                       (html/div (html/attr "class" (string-append "uke-next-card uke-move-" mv))
+                         (html/join
+                           (list
+                             (html/strong (html/text glyph))
+                             (html/span (html/attr "class" "uke-chip uke-move") (html/text mv))
+                             (html/span (html/attr "class" "uke-chip uke-roman") (html/text rom))
+                             (html/span (html/attr "class" "uke-why")
+                               (html/text (string-append "from " src ": " why)))
+                             (html/span (html/attr "class" "uke-delta")
+                               (html/text (string-append "delta " delta)))
+                             (html/span (html/attr "class" "uke-prov-grammar")
+                               (html/text (string-append "grammar " (as-str gscore))))
+                             (html/span (html/attr "class" "uke-prov-corpus")
+                               (html/text (string-append "songbook prior (" (as-str cobs) ")")))
+                             (if (null? sh)
+                               (html/span (html/attr "class" "uke-text-fallback")
+                                 (html/text (string-append glyph " (no open shape)")))
+                               (uke/diagram-html sh)))))))
+                   cands)))))
+      (html/div (html/attr "class" "uke-panel uke-prog-panel")
+        (html/join
+          (list
+            (html/h2
+              (html/text
+                (string-append "Next chords after " prog-str
+                               " in " (songs/key-str key)
+                               (if (blank? style-str) "" (string-append " [" style-str "]")))))
+            toggles
+            cards))))))
+
+(define uke/render-shape-panel
+  (lambda (shape-str)
+    "Render /uke?shape=... : neighborhood graph edges and resulting name sets."
+    (let* ((fv (uke/parse-frets shape-str))
+           (edges (uke/neighbors fv)))
+      (html/div (html/attr "class" "uke-panel uke-shape-panel")
+        (html/join
+          (list
+            (html/h2 (html/text (string-append "Neighborhood of " (uke/frets-str fv))))
+            (uke/diagram-html fv)
+            (html/ul ""
+              (html/join
+                (list/map
+                  (lambda (e)
+                    (html/li ""
+                      (html/text
+                        (string-append
+                          (nth e 0) " " (nth e 1) " -> " (uke/frets-str (nth e 2))
+                          (if (uke/self-loop? fv e) " [self-loop]" "")
+                          " : " (string-join (nth e 4) ", ")))))
+                  edges)))))))))
+
+(define uke/render-solo-panel
+  (lambda (melody-str chart-str)
+    "Render /uke?melody=...&chart=... : solo tab path + invented-chord reconciliation report."
+    (let* ((mel (car (songs/melody-parse (songs/tokens melody-str) 0)))
+           (parsed (songs/parse chart-str))
+           (from-key (car (car parsed)))
+           (sections (car (cdr parsed)))
+           (events
+             (list/foldl (lambda (acc s) (append acc (nth s 4))) (list) sections))
+           (rec (uke/reconcile mel events from-key))
+           (top (if (null? rec) () (car rec)))
+           (aligned-events (if (null? top) events (nth top 5)))
+           (invented (if (null? top) (list) (nth top 6)))
+           (path (uke/solo-path mel aligned-events)))
+      (html/div (html/attr "class" "uke-panel uke-solo-panel")
+        (html/join
+          (list
+            (html/h2 (html/text "Solo chord-melody"))
+            (html/p* ""
+              (html/text
+                (if (null? top)
+                  "no key alignment"
+                  (string-append "Key " (car top) " [" (nth top 4) "]"
+                                 (if (null? invented)
+                                   ""
+                                   (string-append " — invented chords: "
+                                                  (string-join invented " ")))))))
+            (html/pre (html/text (uke/tab path)))))))))
+
+(define uke/render-drill-panel
+  (lambda (family seed-str tempo-str meter-str key-str chord-str)
+    "Render /uke?drill=... : generated technique drill tab and tempo ladder."
+    (let* ((fam (string-downcase (string-trim (as-str family))))
+           (seed (if (blank? seed-str) 7 (parse-int seed-str)))
+           (meter (if (blank? meter-str) "4/4" meter-str))
+           (key (if (blank? key-str) (songs/parse-key "C") (songs/parse-key key-str)))
+           (chord (if (blank? chord-str) (songs/parse-chord "C") (songs/parse-chord chord-str)))
+           (drill
+             (cond
+               ((string-eq fam "formby") (uke/drill-formby seed key 4))
+               ((string-eq fam "fingerstyle") (uke/drill-fingerstyle seed chord 1))
+               ((string-eq fam "inversions") (uke/drill-inversions chord 7))
+               (else (uke/drill-legato seed 6 meter key))))
+           (tstart (if (blank? tempo-str) (nth drill 4) (parse-int tempo-str)))
+           (ttarget (if (> tstart (nth drill 5)) (+ tstart 30) (nth drill 5)))
+           (ladder (uke/tempo-ladder tstart ttarget 10)))
+      (html/div (html/attr "class" "uke-panel uke-drill-panel")
+        (html/join
+          (list
+            (html/h2 (html/text (nth drill 1)))
+            (html/p* ""
+              (html/text
+                (string-append "tempo ladder: "
+                               (string-join (list/map as-str ladder) " ")
+                               " bpm (" (nth drill 3) ")")))
+            (html/p* "" (html/text (nth drill 6)))
+            (html/pre (html/text (uke/drill-tab drill)))))))))
+
+(define uke/render-explorer
+  (lambda (params song-bodies)
+    "Pure GET-query explorer renderer: pure function of (params, song-bodies), zero I/O or writes."
+    (let* ((frets (uke/param-get params "frets"))
+           (prog (uke/param-get params "prog"))
+           (target (uke/param-get params "target"))
+           (style (uke/param-get params "style"))
+           (shape (uke/param-get params "shape"))
+           (key (uke/param-get params "key"))
+           (rev? (string-eq (uke/param-get params "rev") "1"))
+           (reveal? (string-eq (uke/param-get params "reveal") "1"))
+           (melody (uke/param-get params "melody"))
+           (chart (uke/param-get params "chart"))
+           (drill (uke/param-get params "drill"))
+           (seed (uke/param-get params "seed"))
+           (tempo (uke/param-get params "tempo"))
+           (meter (uke/param-get params "meter"))
+           (chord (uke/param-get params "chord"))
+           (body
+             (cond
+               ((not (blank? frets)) (uke/render-frets-panel frets key rev? reveal?))
+               ((and (not (blank? prog)) (not (blank? target)))
+                (uke/render-arrange-panel prog key target))
+               ((not (blank? prog)) (uke/render-prog-panel prog key style song-bodies))
+               ((not (blank? shape)) (uke/render-shape-panel shape))
+               ((and (not (blank? melody)) (not (blank? chart)))
+                (uke/render-solo-panel melody chart))
+               ((not (blank? drill))
+                (uke/render-drill-panel drill seed tempo meter key chord))
+               (else
+                 (html/div (html/attr "class" "uke-panel uke-index")
+                   (html/join
+                     (list
+                       (html/h1 (html/text "Ukulele Theory Explorer"))
+                       (html/ul ""
+                         (html/join
+                           (list
+                             (html/li "" (html/a "/uke?frets=0000" (html/text "Reverse naming: 0000 (Am7 / C6)")))
+                             (html/li "" (html/a "/uke?prog=Am|Dm|Am|Esus&style=jazz" (html/text "Next chords: Am | Dm | Am | Esus (jazz)")))
+                             (html/li "" (html/a "/uke?prog=C|Am|F|G&target=C" (html/text "Arrange progression: C Am F G")))
+                             (html/li "" (html/a "/uke?shape=0000" (html/text "Neighborhood graph: 0000")))
+                             (html/li "" (html/a "/uke?drill=legato&seed=7&tempo=90" (html/text "Legato drill (seed 7, 90 bpm)")))))))))))))
+      (html/div (html/attr "id" "uke-explorer") body))))
+
+(define uke/page
+  (lambda ()
+    "Private GET /uke route: reads query params + chordsong corpus once, passes pure values down, writes nothing."
+    (let* ((params
+             (list
+               (list "frets" (as-str (request-param "frets")))
+               (list "prog" (as-str (request-param "prog")))
+               (list "target" (as-str (request-param "target")))
+               (list "style" (as-str (request-param "style")))
+               (list "shape" (as-str (request-param "shape")))
+               (list "key" (as-str (request-param "key")))
+               (list "rev" (as-str (request-param "rev")))
+               (list "reveal" (as-str (request-param "reveal")))
+               (list "melody" (as-str (request-param "melody")))
+               (list "chart" (as-str (request-param "chart")))
+               (list "drill" (as-str (request-param "drill")))
+               (list "seed" (as-str (request-param "seed")))
+               (list "tempo" (as-str (request-param "tempo")))
+               (list "meter" (as-str (request-param "meter")))
+               (list "chord" (as-str (request-param "chord")))))
+           (song-bodies
+             (if (blank? (uke/param-get params "prog"))
+               (list)
+               (list/map (lambda (r) (as-str (dict-get (cdr r) "body")))
+                         (rows (quote chordsong) 200))))
+           (frag (uke/render-explorer params song-bodies)))
+      (if (hx-request?)
+        (render-html frag)
+        (html/page (list frag))))))
+
+(route "/uke" "uke/page")

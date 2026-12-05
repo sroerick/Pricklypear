@@ -1,0 +1,9 @@
+;; End-to-end Nopales evaluation suite for borge/agent-native.borg:
+;; evaluates libs/agent/lib.pp + libs/ntfy/lib.pp via Pricklypear_lisp +
+;; Pricklypear_pure_prims against an in-memory multi-identity, space-RLS,
+;; mock-provider, mock-ntfy harness (no Postgres, no network).
+(test
+ (name agent_native_test)
+ (modules agent_native_test)
+ (libraries pricklypear-lisp pricklypear-pure-prims alcotest yojson)
+ (deps ../lib.pp ../../ntfy/lib.pp ../../std/lib.pp))

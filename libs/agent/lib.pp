@@ -170,15 +170,89 @@
           (cons (car xs) acc)))))
   "Rows not authored by this bot (accumulates reversed).")
 
+(define agent/notify-queue-retry
+  (lambda
+    (title body err)
+    (guard
+      (lambda (_e) "")
+      (create
+        (quote agent-notify-retry)
+        (dict-set*
+          "{}"
+          (list
+            "status"
+            "pending"
+            "title"
+            (as-str title)
+            "body"
+            (as-str body)
+            "last_error"
+            (as-str err)
+            "created_at"
+            (chat/timestamp))))))
+  "Record a failed outbound ntfy push for next-tick retry; never raises.")
+
 (define agent/notify
   (lambda
     (title body)
     (guard
       (lambda
         (e)
-        (string-append "notify-error " (as-str (car (cdr e)))))
+        (let ((msg (as-str (car (cdr e)))))
+          (seq
+            (agent/notify-queue-retry title body msg)
+            (string-append "notify-error " msg))))
       (begin (ntfy/send title body) "")))
-  "One ntfy push, guard-wrapped: returns \"\" on success (or quiet skip), a bounded notify-error string on failure - never fails the wake.")
+  "One ntfy push, guard-wrapped: returns \"\" on success, queues a retry row and returns a bounded notify-error string on failure - never fails the wake.")
+
+(define agent/notify-retry-one
+  (lambda
+    (row)
+    (let*
+      ((id (as-str (car row)))
+       (f (cdr row))
+       (title (as-str (dict-get f "title")))
+       (body (as-str (dict-get f "body"))))
+      (guard
+        (lambda
+          (e)
+          (seq
+            (update-field
+              (quote agent-notify-retry)
+              id
+              "last_error"
+              (as-str (car (cdr e))))
+            #f))
+        (seq
+          (ntfy/send title body)
+          (update-field (quote agent-notify-retry) id "status" "sent")
+          #t))))
+  "Retry one pending agent-notify-retry row; marks status=sent on success, updates last_error on failure.")
+
+(define agent/notify-flush-loop
+  (lambda
+    (rows sent failed)
+    (if
+      (null? rows)
+      (list sent failed)
+      (if
+        (agent/notify-retry-one (car rows))
+        (agent/notify-flush-loop (cdr rows) (+ sent 1) failed)
+        (agent/notify-flush-loop (cdr rows) sent (+ failed 1))))))
+
+(define agent/notify-flush-retries
+  (lambda
+    ()
+    (let
+      ((pending
+         (guard
+           (lambda (_e) ())
+           (find-rows (quote agent-notify-retry) "status" "pending"))))
+      (if
+        (null? pending)
+        (list 0 0)
+        (agent/notify-flush-loop pending 0 0))))
+  "Retry pending ntfy pushes from earlier failed ticks; no-op with zero writes when none are pending.")
 
 (define agent/notify-talk
   (lambda
@@ -367,7 +441,10 @@
 (define agent/wake
   (lambda
     ()
-    (agent/strjoin (agent/wake-all agent/rooms ()) "" "; ")))
+    (seq
+      (agent/notify-flush-retries)
+      (agent/strjoin (agent/wake-all agent/rooms ()) "" "; ")))
+  "Heartbeat entry point: flushes any pending notify retries, then wakes every configured room.")
 
 (define agent/wake-all
   (lambda
@@ -524,6 +601,13 @@
                                     id
                                     "cursor"
                                     (agent/last-id all))
+                                  (guard
+                                    (lambda (_e) "")
+                                    (let
+                                      ((fresh
+                                         (agent-session-new
+                                           (ai/seed+verse-range agent/seed "Josh" 24 15 15))))
+                                      (update-field (quote agent-state) id "sid" fresh)))
                                   (string-append
                                     (agent/notify
                                       (string-append room ": wake quarantined")
@@ -592,3 +676,292 @@
                       (agent/last-id all))
                     (update-field (quote agent-state) id "fails" "")
                     (string-append room ": replay-quiet")))))))))))
+
+;; ---------- identities: parameterization, provisioning, tool namespace ----------
+
+(define agent/identity
+  (lambda
+    ()
+    (let
+      ((me
+         (guard
+           (lambda (_e) "")
+           (as-str (whoami)))))
+      (if (or (blank? me) (string-eq me "anonymous"))
+        agent/bot
+        me)))
+  "Active agent identity: (whoami) when authenticated, falling back to agent/bot.")
+
+(define agent/tool-name
+  (lambda
+    (bot tool)
+    (let ((b (string-trim (as-str bot)))
+          (t (string-trim (as-str tool))))
+      (if (or (blank? b) (blank? t))
+        (error "agent/tool-name: bot and tool must be non-blank")
+        (if (string-contains? t "/")
+          (error "agent/tool-name: tool name must not contain /")
+          (string-append b "/" t)))))
+  "Canonical per-agent tool namespace <bot>/<tool> on the agent's personal branch.")
+
+(define agent/provision
+  (lambda
+    (parent label)
+    (let ((p (string-trim (as-str parent)))
+          (lbl (if (blank? (as-str label)) "agent" (string-trim (as-str label)))))
+      (if (blank? p)
+        (error "agent/provision: parent username required")
+        (let* ((uid (as-str (create-agent p)))
+               (tok (as-str (issue-token uid lbl)))
+               (uname (string-append p "/agent"))
+               (branch (string-append uname "/personal")))
+          (dict-set*
+            "{}"
+            (list
+              "user_id" uid
+              "username" uname
+              "branch" branch
+              "label" lbl
+              "token" tok))))))
+  "One-step bot provisioning (admin only via create-agent + issue-token): creates <parent>/agent, issues a token, and names its personal branch.")
+
+(define agent/rotate-token
+  (lambda
+    (credential-id)
+    (let ((cid (string-trim (as-str credential-id))))
+      (if (blank? cid)
+        (error "agent/rotate-token: credential-id required")
+        (rotate-token cid))))
+  "Rotate an agent API token by credential id (returns new raw token once).")
+
+;; ---------- rooms: space membership + author-verified scan ----------
+
+(define agent/room-space
+  (lambda
+    (room)
+    (let ((r (string-trim (as-str room))))
+      (if (string-eq r "lobby")
+        "chat-lobby"
+        (string-append "room-" r))))
+  "Canonical shared data space name for a room.")
+
+(define agent/room-ensure-space
+  (lambda
+    (room open?)
+    (let ((sp (agent/room-space room)))
+      (seq
+        (if (not (space-exists? sp))
+          (if open?
+            (space-create sp "open")
+            (space-create sp))
+          "")
+        (space-admit (quote chat-message) sp)
+        sp)))
+  "Ensure a room's shared data space exists (member-gated or open) and admits chat-message.")
+
+(define agent/room-add-member
+  (lambda (room user)
+    (space-add-member (agent/room-space room) (as-str user)))
+  "Add a user or bot to a member-gated room space.")
+
+(define agent/room-remove-member
+  (lambda (room user)
+    (space-remove-member (agent/room-space room) (as-str user)))
+  "Remove a user or bot from a member-gated room space.")
+
+(define agent/room-members
+  (lambda (room)
+    (space-members (agent/room-space room)))
+  "List members of a room's shared data space.")
+
+(define agent/room-msgs-author
+  (lambda
+    (room)
+    (guard
+      (lambda (_e)
+        (list/map
+          (lambda (r)
+            (list (as-str (car r))
+                  (as-str (dict-get (cdr r) "from"))
+                  (cdr r)))
+          (agent/room-msgs room)))
+      (find-rows-author (quote chat-message) "room_id" room)))
+  "All chat-message rows for room as [id author fields] triples with verified DB author.")
+
+(define agent/after-author
+  (lambda
+    (xs marker)
+    (if (blank? (as-str marker))
+      xs
+      (if (null? xs)
+        ()
+        (if (string-eq (as-str (car (car xs))) (as-str marker))
+          (cdr xs)
+          (agent/after-author (cdr xs) marker)))))
+  "Author-triples strictly after marker (all rows when marker is blank).")
+
+(define agent/room-scan
+  (lambda
+    (room cursor)
+    (let* ((all (agent/room-msgs-author room))
+           (fresh (agent/after-author all cursor))
+           (records
+             (list/map
+               (lambda (t)
+                 (let ((id (as-str (car t)))
+                       (author (as-str (nth t 1)))
+                       (fields (nth t 2)))
+                   (list id author (as-str (dict-get fields "wake_id")) fields)))
+               fresh)))
+      (agent/reverse records ())))
+  "Scan room since cursor; returns rows newest-first as (id author wake-id fields) with verified DB author and wake_id intact.")
+
+;; ---------- tool-loop: session rotation + tool proposal push trigger ----------
+
+(define agent/rotate-session
+  (lambda
+    (room)
+    (let* ((st (agent/state-for room))
+           (id (as-str (car st)))
+           (fresh
+             (agent-session-new
+               (ai/seed+verse-range agent/seed "Josh" 24 15 15))))
+      (seq
+        (update-field (quote agent-state) id "sid" fresh)
+        (update-field (quote agent-state) id "fails" "")
+        fresh)))
+  "Mint a fresh ai_store session for room and clear its failure counter (recovers from context overflow).")
+
+(define agent/propose-tool
+  (lambda
+    (name branch summary)
+    (let ((nm (string-trim (as-str name)))
+          (br (string-trim (as-str branch)))
+          (sum (string-trim (as-str summary))))
+      (if (or (blank? nm) (blank? br))
+        (error "agent/propose-tool: name and branch required")
+        (let* ((pid
+                 (create
+                   (quote tool-proposal)
+                   (dict-set*
+                     "{}"
+                     (list
+                       "name" nm
+                       "branch" br
+                       "summary" sum
+                       "author" (agent/identity)
+                       "status" "pending"
+                       "created_at" (chat/timestamp)))))
+               (noted
+                 (agent/notify
+                   (string-append "tool proposal: " nm)
+                   (string-append br " — " sum))))
+          (list pid noted)))))
+  "Propose an agent-authored tool on the agent's branch for human promote review and push an ntfy notification; never promotes to system/main.")
+
+;; ---------- glochid-pairing: shared transcript + verified-author call/result ----------
+
+(define agent/post-message
+  (lambda
+    (room body turn to)
+    (let* ((base
+             (dict-set*
+               "{}"
+               (list
+                 "room_id" (as-str room)
+                 "from" (agent/identity)
+                 "body" (agent/clamp (as-str body) 3900)
+                 "created_at" (chat/timestamp))))
+           (fields
+             (if (and (or (equal? turn #t) (string-eq (as-str turn) "true"))
+                      (not (blank? (as-str to))))
+               (dict-set* base (list "turn" "true" "to" (as-str to)))
+               base)))
+      (create (quote chat-message) fields)))
+  "Shared room post helper for either residence (native or glochid); stamps turn/to only when explicitly requested.")
+
+(define agent/glochid-call
+  (lambda
+    (node tool args-json)
+    (create
+      (quote glochid-call)
+      (dict-set*
+        "{}"
+        (list
+          "node" (as-str node)
+          "tool" (as-str tool)
+          "args" (as-str args-json)
+          "from" (agent/identity)
+          "created_at" (chat/timestamp)))))
+  "Append one glochid-call row targeting node (append-only, idempotent by call id).")
+
+(define agent/glochid-result-for
+  (lambda
+    (call-id)
+    (let ((hits
+            (find-rows-author (quote glochid-result) "call_id" (as-str call-id))))
+      (if (null? hits) () (car hits))))
+  "First verified-author glochid-result triple [id author fields] for call-id, or ().")
+
+(define agent/glochid-pending
+  (lambda
+    (node)
+    (let ((calls (find-rows-author (quote glochid-call) "node" (as-str node))))
+      (list/filter
+        (lambda (c) (null? (agent/glochid-result-for (car c))))
+        calls)))
+  "Unanswered glochid-call triples [id verified-author fields] for node; skips any call that already has a result row.")
+
+(define agent/glochid-answer
+  (lambda
+    (call-id ok? exit-code output)
+    (let ((existing (agent/glochid-result-for call-id)))
+      (if (not (null? existing))
+        (as-str (car existing))
+        (create
+          (quote glochid-result)
+          (dict-set*
+            "{}"
+            (list
+              "call_id" (as-str call-id)
+              "ok" (if ok? "true" "false")
+              "exit_code" (as-str exit-code)
+              "output" (agent/clamp (as-str output) 8192)
+              "created_at" (chat/timestamp)))))))
+  "Idempotently append one glochid-result row keyed by call_id; returns existing result id if already answered.")
+
+(define agent/glochid-secret-path?
+  (lambda
+    (path)
+    (let ((p (string-downcase (string-trim (as-str path)))))
+      (or (blank? p)
+          (string-contains? p "..")
+          (string-contains? p "env-")
+          (string-contains? p ".env")
+          (string-contains? p "secret")
+          (string-contains? p "id_rsa")
+          (string-contains? p "credentials"))))
+  "True when a path looks secret or traverses parent directories (denied on fs.read).")
+
+(define agent/prefix-match?
+  (lambda
+    (cmd prefixes)
+    (cond
+      ((null? prefixes) #f)
+      ((string-starts-with? cmd (car prefixes)) #t)
+      (else (agent/prefix-match? cmd (cdr prefixes)))))
+  "True when cmd starts with any allowlisted prefix.")
+
+(define agent/glochid-allowed?
+  (lambda
+    (verified-author tool target owners shell-prefixes)
+    (let ((a (string-trim (as-str verified-author)))
+          (t (string-trim (as-str tool)))
+          (arg (string-trim (as-str target))))
+      (cond
+        ((blank? a) #f)
+        ((member a owners) #t)
+        ((string-eq t "fs.read") (not (agent/glochid-secret-path? arg)))
+        ((string-eq t "shell") (agent/prefix-match? arg shell-prefixes))
+        (else #f))))
+  "Default-deny glochid ACL bound to the VERIFIED DB author (never caller-written from): owners full; non-owners restricted to non-secret fs.read and allowlisted shell prefixes.")

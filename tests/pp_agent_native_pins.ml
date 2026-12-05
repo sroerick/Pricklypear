@@ -143,10 +143,47 @@ let () =
   check_absent "addressing is not a body scan" agent
     "(agent/has? (as-str (dict-get f \"body\"))";
 
-  (* the chapter's own declared verification stays stated, and the book still
-     inlines the chapter (the only link between the requirement and the text). *)
+  (* the chapter's own declared sections + kernel seams stay wired, and the book
+     still inlines the chapter. *)
+  let mig008 = read "../migrations/008_agent_users.sql" in
+  check "008_agent_users.sql" mig008 "user_type text NOT NULL DEFAULT 'human'";
+  let auth_store = read "../image/lib/auth_store.ml" in
+  check "auth_store.ml" auth_store "let create_agent ";
+  check "auth_store.ml" auth_store "let set_user_type ";
+  check "auth_store.ml" auth_store "let rotate_token ";
+  let prims_auth = read "../image/lib/prims_auth.ml" in
+  check "prims_auth.ml" prims_auth {|Primitives.register tbl "create-agent"|};
+  check "prims_auth.ml" prims_auth {|Primitives.register tbl "rotate-token"|};
+  check "prims_auth.ml" prims_auth {|Primitives.register tbl "promote-to-main"|};
+  check "prims_auth.ml" prims_auth {|"requires admin", "denied"|};
+  let prims_net = read "../image/lib/prims_net.ml" in
+  check "prims_net.ml" prims_net "let is_admin_or_agent ()";
+  check "prims_net.ml" prims_net {|u.user_type = "agent"|};
+  let prims_data = read "../image/lib/prims_data.ml" in
+  check "prims_data.ml" prims_data {|register_crud "rows-author"|};
+  check "prims_data.ml" prims_data {|register_crud "find-rows-author"|};
+  check "prims_data.ml" prims_data {|register_crud "space-create"|};
+  check "prims_data.ml" prims_data {|register_crud "space-add-member"|};
+  let http_pages = read "../image/lib/http_pages.ml" in
+  check "http_pages.ml" http_pages "Prim_refused_server_only";
+  check "http_pages.ml" http_pages {|("kind", `String "server_only")|};
+  let crud = read "../image/lib/crud.ml" in
+  check "crud.ml" crud "find_rows_with_author";
+  (* libs/agent/lib.pp covers identities, rooms, tool-loop, push, glochid-pairing *)
+  check "libs/agent/lib.pp" agent "(define agent/identity";
+  check "libs/agent/lib.pp" agent "(define agent/provision";
+  check "libs/agent/lib.pp" agent "(define agent/tool-name";
+  check "libs/agent/lib.pp" agent "(define agent/room-scan";
+  check "libs/agent/lib.pp" agent "(define agent/rotate-session";
+  check "libs/agent/lib.pp" agent "(define agent/propose-tool";
+  check "libs/agent/lib.pp" agent "(define agent/notify-flush-retries";
+  check "libs/agent/lib.pp" agent "(define agent/glochid-pending";
+  check "libs/agent/lib.pp" agent "(define agent/glochid-allowed?";
+
   let chapter = read "../borge/agent-native.borg" in
-  check "agent-native.borg" chapter "(section wake-loop";
+  List.iter
+    (fun sec -> check "agent-native.borg" chapter ("(section " ^ sec))
+    [ "identities"; "rooms"; "wake-loop"; "tool-loop"; "push"; "glochid-pairing" ];
   check "agent-native.borg" chapter
     {|(test "quiet tick on an up-to-date room makes no provider call and writes no rows (idempotent, observed 09-03)")|};
   check "agent-native.borg" chapter
