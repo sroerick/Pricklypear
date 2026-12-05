@@ -156,3 +156,22 @@
  (name pp_agent_pins)
  (modules pp_agent_pins)
  (deps ../pricklypear.borg ../borge/glochid.borg))
+
+; pp/pricklypear.borg#one-tree + borge/one-tree.borg#one-tree/{tree-edges,migration-plan}:
+; pins implemented status, :ref edge materialization, Phase 3 migration 055,
+; and pure tree-transform migration runner.
+(test
+ (name pp_one_tree_pins)
+ (modules pp_one_tree_pins)
+ (deps ../pricklypear.borg ../borge/one-tree.borg
+   ../image/lib/tree_store.ml ../migrations/055_tree_phase3_truth.sql))
+
+; pp/pricklypear.borg#local-first + borge/local-first.borg#local-first/{sync-conflicts,client-packages,phasing}:
+; pins implemented status, conflict resolution/offline-identity/skew/tx-atomicity,
+; real Nopales sync+replication packages, and Phase 1/2 + code-lens sync flows.
+(test
+ (name pp_local_first_pins)
+ (modules pp_local_first_pins)
+ (deps ../pricklypear.borg ../borge/local-first.borg
+   ../image/lib/sync.ml ../libs/sync/lib.pp ../libs/replication/lib.pp
+   ../remote/lib/sync_client.ml))

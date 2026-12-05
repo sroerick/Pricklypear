@@ -1,12 +1,12 @@
 (project pricklypear-one-tree
  (doc "Pricklypear book chapter: one-tree — ONE BIG TREE as the storage substrate, typed nodes for data modelling")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: tree-model/typed-nodes/projections/non-goals implemented; branching-interaction+migration-plan still partial (shared /data A, full tree-diff merge, phase-3 retire tables).|) *)
+ (status implemented)
+ (* agent note (|2026-12-05 full chapter implemented: tree-edges (:ref field specs + deterministic materialized ref_* edges on create/update/upsert/move + outgoing link cleanup on delete) and migration-plan (Phase 3 tree write-truth + 055_tree_phase3_truth.sql package provenance in tree_nodes.payload + pure tree-transform migration engine) landed and unit-tested.|) *)
  (convention ocaml-dune)
  (section one-tree
 
   (doc "One tree is the storage truth. Tables become projections. Nodes carry types.")
-  (status partial)
+  (status implemented)
   (implements image/lib/tree_store.ml image/lib/store.ml image/lib/crud.ml
               migrations/009_tree.sql scripts/verify_one_tree.sh)
   (verify
@@ -723,22 +723,18 @@
     (smoke "notes/tree/parent-of and kernel tree/parent agree on the notes corpus")))
   (subsection tree-edges
    (doc "Links between nodes are first-class typed nodes — the graph is nodes AND edges")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (implements migrations/026_tree_edges.sql image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_db.ml)
-   (* agent note (|2026-08-28 make pass (tree-traversal branch): edges +
-      prims implemented and smoked (link/unlink/out-links/backlinks,
-      dangle-by-design, warn-not-forbid inbound reporting on
-      tree/delete + tree/move — both now return JSON
-      {deleted|moved, inbound_edges}, versioned edges incl. undo of
-      unlink). PARTIAL for one reason: :ref materialization is deferred
-      (BORGE-1787972072) because type_defs.fields are bare NAMES today —
-      no field types, no deftype surface for :ref; that is a slice of
-      the type-system track, not of this subsection. The edge shape and
-      read-time resolution are independent of typed-boundary
-      validation; materialization later is purely additive.|) *)
+   (implements migrations/026_tree_edges.sql image/lib/tree_store.ml image/lib/crud.ml image/lib/prims_data.ml)
+   (* agent note (|2026-12-05 implemented: edges + prims (link/unlink/out-links/backlinks,
+      dangle-by-design, warn-not-forbid inbound reporting on tree/delete + tree/move,
+      versioned edges incl. undo of unlink) PLUS :ref field declarations in deftype
+      (bare, tagged, structured (field :ref target), and (fields ...) block),
+      boundary validation, deterministic materialized ref_* edge nodes refreshed
+      on create/update/update-field/tree-upsert/tree-move, and outgoing edge
+      cleanup on datum/node delete.|) *)
    (details
     (doc (|
          MOTIVATION. typed-nodes already declares :ref fields as
@@ -1126,12 +1122,20 @@
     (smoke "RLS floor: SET LOCAL pp.user=bob; direct SQL SELECT of data.u.alice.* returns zero rows")))
   (subsection migration-plan
    (doc "Phased cutover: shadow tree → flip reads → projections derive → retire tables")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-08-02 confirm: 009_tree + mirrors + tree_store + verify_one_tree.sh (P0–P2 territory). Phase 3 retire scaffolding tables not done; PP_TREE_* knobs remain. Added Phase 2b (data user-scoping backfill keyed off author + RLS on user) per the /data revision.|) *)
-   (implements migrations/009_tree.sql image/lib/store.ml image/lib/crud.ml)
+   (* agent note (|2026-12-05 implemented: Phases 0, 1, 2, 2b, and 3 complete.
+      PP_TREE_* knobs retired; store_defs/store_history/store_branch/store_packages
+      read unconditionally from tree_* views and write through tree_nodes (promote,
+      merge, package provenance). Migration 055_tree_phase3_truth.sql stores
+      package provenance in tree_nodes.payload, keeps scaffolding tables as inert
+      additive-only compat projections (never DROP), and adds tree_migration_status().
+      Pure tree-level migration transforms live in Tree_store.dry_run_tree_transform.|) *)
+   (implements migrations/009_tree.sql migrations/013_data_user_scoping.sql
+               migrations/055_tree_phase3_truth.sql image/lib/tree_store.ml
+               image/lib/store.ml image/lib/store_branch.ml image/lib/crud.ml)
    (details
     (doc (|
          NO BIG BANG. The prim ABI is stable throughout; each

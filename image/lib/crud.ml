@@ -304,25 +304,75 @@ let safe_sort_sql ~(prim : string) ~(sort : string) : string =
     (admin for system/*, the tenant for their own garden). Anonymous is
     denied; delegated sessions are denied (schema authority is
     code-adjacent). See borge/security.borg §code-write-authorization. *)
+(** Pure parser for (deftype ...) arguments (one-tree.typed-nodes + tree-edges).
+    Accepts all Nopales spellings:
+      - bare names:       (deftype 'card 'front 'back)
+      - tagged strings:   (deftype 'card 'front "deck:ref:flash-deck")
+      - typed field lists:(deftype 'card '(front :string) '(deck :ref flash-deck))
+      - fields block:     (deftype 'card '(fields (front :string) (deck :ref flash-deck)))
+    Returns Ok (type_name, canonical_field_entries) or Error msg. Pure — no DB. *)
+let parse_deftype_args (args : value list) : (string * string list, string) result =
+  let sym_or_str = function
+    | VStr s | VSymbol s -> Some s
+    | _ -> None
+  in
+  let strip_colon s =
+    if String.length s > 0 && s.[0] = ':' then String.sub s 1 (String.length s - 1)
+    else s
+  in
+  let parse_field_item = function
+    | VStr s | VSymbol s -> Ok s
+    | VList items -> (
+        match List.filter_map sym_or_str items with
+        | [ fname ] -> Ok fname
+        | [ fname; ty ] ->
+            let t = strip_colon ty in
+            Ok (Printf.sprintf "%s:%s" fname t)
+        | [ fname; ty; target ] ->
+            let t = strip_colon ty in
+            let tgt = strip_colon target in
+            Ok (Printf.sprintf "%s:%s:%s" fname t tgt)
+        | fname :: ty :: rest ->
+            let parts = strip_colon ty :: List.map strip_colon rest in
+            Ok (fname ^ ":" ^ String.concat ":" parts)
+        | [] -> Error "empty field specification")
+    | _ -> Error "field specification must be a name or (name :type ...)"
+  in
+  match args with
+  | [] -> Error "need at least a type name"
+  | name_v :: rest -> (
+      match sym_or_str name_v with
+      | None -> Error "type name must be a symbol or string"
+      | Some name ->
+          let raw_items =
+            match rest with
+            | [ VList (hdr :: body) ]
+              when (match sym_or_str hdr with Some "fields" -> true | _ -> false) ->
+                body
+            | _ -> rest
+          in
+          let rec collect acc = function
+            | [] -> Ok (name, List.rev acc)
+            | item :: tl -> (
+                match parse_field_item item with
+                | Ok s -> collect (s :: acc) tl
+                | Error e -> Error e)
+          in
+          collect [] raw_items)
+
 let deftype (store : Store.t) ~(args : value list)
     ~(author : string) : value =
-  let field_strs =
-    List.filter_map
-      (fun v -> match v with VStr s -> Some s | _ -> None)
-      args
-  in
-  (match field_strs with
-   | [] ->
-       raise (Pricklypear_lisp.Ast.Interp_error
-                (Pricklypear_lisp.Ast.Prim_error
-                   ("deftype", "need at least a type name", "bad-args")))
-   | name :: fields -> (
-       match Store.persist_type_checked store ~name ~fields ~author with
-       | Ok () -> VStr (Printf.sprintf "defined type %s" name)
-       | Error msg ->
-           raise
-             (Pricklypear_lisp.Ast.Interp_error
-                (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args")))))
+  match parse_deftype_args args with
+  | Error msg ->
+      raise (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args")))
+  | Ok (name, fields) -> (
+      match Store.persist_type_checked store ~name ~fields ~author with
+      | Ok () -> VStr (Printf.sprintf "defined type %s" name)
+      | Error msg ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "bad-args"))))
 
 (** (get 'type id) -> VStr fields-json | VNil.
     Reads ONE row by (type_name, id). The id is a UUID string.
@@ -834,6 +884,17 @@ type datum_write =
   | W_rejected of string  (* typed-boundary validation rejection *)
   | W_no_row              (* update matched no row *)
 
+(** Synchronize materialized :ref edge nodes for a datum write (create,
+    update, update-field, tree/upsert, tree/move type-change) inside the
+    caller's active transaction (one-tree.tree-edges :ref UNIFICATION). *)
+let sync_datum_ref_edges (store : Store.t) (conn : Store_db.conn)
+    ~(type_name : string) ~(source_path : string) ~(body_json : string)
+    ~(author : string) : unit =
+  match Store.lookup_type_fields store ~name:type_name with
+  | Some declared when Tree_store.ref_fields_of_declared declared <> [] ->
+      Tree_store.sync_ref_edges conn ~source_path ~declared ~body_json ~author
+  | _ -> ()
+
 let create_outcome
     (store : Store.t) ~(type_name : string) ~(fields_json : string)
     ~(author : string) : datum_write =
@@ -844,10 +905,10 @@ let create_outcome
   with_tree_tx store ~none:(fun () -> no_db "create") (fun conn ->
     guard_space_write conn ~prim:"create" ~type_name ~caller:author ~id:None;
     (* tree is truth; reverse trigger mirrors to data_rows *)
-    let id = Tree_store.insert_datum conn ~type_name ~fields_json ~author
+    let id_res = Tree_store.insert_datum_with_path conn ~type_name ~fields_json ~author
         ~acted_by:(session_actor ()) in
-      (match id with
-       | Ok s ->
+      (match id_res with
+       | Ok (s, datum_path) ->
            (* Row-level body-space routing (034): the pre-insert guard with
               ~id:None only checks admitted types, so a create whose body
               carries "space" skipped the membership check entirely —
@@ -855,6 +916,8 @@ let create_outcome
               landed row's actual space; the tx aborts on denial. *)
            guard_space_write conn ~prim:"create" ~type_name ~caller:author
              ~id:(Some s);
+           sync_datum_ref_edges store conn ~type_name ~source_path:datum_path
+             ~body_json:fields_json ~author;
            emit_write ~caller:author ~cls:"data.write" ~type_name ~id:s
              ~outcome:"ok";
            W_ok s
@@ -890,10 +953,12 @@ let update_outcome
   with_tree_tx store ~none:(fun () -> no_db "update") (fun conn ->
     guard_space_write conn ~prim:"update" ~type_name ~caller
       ~id:(Some id);
-    let id' = Tree_store.update_datum conn ~type_name ~id ~fields_json
+    let id' = Tree_store.update_datum_with_path conn ~type_name ~id ~fields_json
         ~acted_by:(session_actor ()) in
     (match id' with
-     | Ok s ->
+     | Ok (s, datum_path) ->
+         sync_datum_ref_edges store conn ~type_name ~source_path:datum_path
+           ~body_json:fields_json ~author:caller;
          emit_write ~caller ~cls:"data.write" ~type_name ~id:s
            ~outcome:"ok";
          W_ok s
@@ -1017,10 +1082,16 @@ let update_field_impl
              in
              let updated_json = Yojson.Safe.to_string (`Assoc updated) in
              let id' =
-            Tree_store.update_datum conn ~type_name ~id ~fields_json:updated_json
+            Tree_store.update_datum_with_path conn ~type_name ~id ~fields_json:updated_json
               ~acted_by:(session_actor ())
              in
-             (match id' with Ok s -> VStr s | Error _ -> VNil)))
+             (match id' with
+              | Ok (s, datum_path) ->
+                  sync_datum_ref_edges store conn ~type_name
+                    ~source_path:datum_path ~body_json:updated_json
+                    ~author:caller;
+                  VStr s
+              | Error _ -> VNil)))
 
 let update_field store ~type_name ~id ~field ~value =
   update_field_impl store ~type_name ~id ~field ~value ~caller:"unknown"
@@ -2454,6 +2525,11 @@ let tree_upsert_outcome (store : Store.t) ~(path : string) ~(kind : string)
             Tree_store.upsert_datum conn ~path ~type_name ~body_json ~author
               ~rank:None ~acted_by:(session_actor ())
         in
+        (match r with
+         | Ok landed_path ->
+             sync_datum_ref_edges store conn ~type_name ~source_path:landed_path
+               ~body_json ~author
+         | Error _ -> ());
        emit_tree_write ~caller:author ~target:path
          ~outcome:(match r with Ok _ -> "ok" | Error _ -> "error");
        r))
@@ -2678,6 +2754,15 @@ let tree_move (store : Store.t) ~(old_path : string) ~(new_path : string)
            let r = Tree_store.move_subtree conn ~old_path ~new_path in
            (match r with
             | Ok n ->
+                (match datum_path_type new_path with
+                 | Some new_ty -> (
+                     match Tree_store.get_by_path conn ~path:new_path with
+                     | Some node ->
+                         let body_json = Yojson.Safe.to_string node.body in
+                         sync_datum_ref_edges store conn ~type_name:new_ty
+                           ~source_path:new_path ~body_json ~author:node.author
+                     | None -> ())
+                 | None -> ());
                 (VStr
                    (Yojson.Safe.to_string
                       (`Assoc
