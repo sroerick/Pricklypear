@@ -1,20 +1,21 @@
 (project pricklypear-notify
- (doc "Pricklypear book chapter: notify — getting events out of the image to a human. Server-push via ntfy (HTTP POST from a jobs schedule) is the v1; an in-habitat unread feed is the named next surface. Records the trigger-split: server-known events push from the image; locally-known events are the client lens's business (local-first.borg), never this chapter's.")
- (status planned)
- (* agent note (|2026-12 plan pass: chapter born from the daily-scripture discussion. Key recon that shapes it: (a) the Net effect tag and a curl-backed, admin/agent-gated http-get ALREADY ship (image/lib/prims_net.ml, lisp/lib/effect.ml); (b) jobs + cron schedules are live (borge/jobs.borg); (c) the ONLY missing kernel piece for push is image.outbound-http's http-post. The split that must not blur: server-known triggers (cron, chat mentions, shared events) push from the image — the phone need not run anything; locally-known triggers (lens-computed reminders while offline) belong to a resident agent on the client (Termux:API / WorkManager per local-first.borg), not to this chapter.|) *)
+ (doc "Pricklypear book chapter: notify — getting events out of the image to a human. Server-push via ntfy (HTTP POST from a jobs schedule) and the in-habitat unread feed (libs/notify) are implemented. Records the trigger-split: server-known events push from the image; locally-known events are the client lens's business (local-first.borg), never this chapter's.")
+ (status implemented)
+ (* agent note (|2026-12: ntfy-delivery (libs/ntfy/lib.pp) and in-habitat-feed (libs/notify/lib.pp) implemented and verified via Pricklypear_lisp alcotest suite libs/notify/test/notify_test.ml.|) *)
  (convention ocaml-dune)
  (section notify
-  (doc "Delivery of image-side events to humans. jobs.borg says 'result delivery is pull, not push'; this chapter is the sanctioned push exception — narrow, outbound-HTTP-based, identity-gated.")
-  (status planned)
+  (doc "Delivery of image-side events to humans. jobs.borg says 'result delivery is pull, not push'; this chapter is the sanctioned push exception — narrow, outbound-HTTP-based, identity-gated — plus the uniform pull-side in-habitat feed.")
+  (status implemented)
 
   (subsection ntfy-delivery
    (doc "libs/ntfy — one POST per event to an ntfy topic; the ntfy Android app (or any UnifiedPush distributor reading the same topic) turns it into a native lock-screen notification. No native app development on our side.")
-   (status planned)
+   (status implemented)
    (execution
     (scope pp1)
     (kind code))
    (implements libs/ntfy/lib.pp)
    (verify
+    (test "dune runtest --root=pp libs/notify — evaluates libs/ntfy/lib.pp via Pricklypear_lisp (headers, priority/tags/click/auth, secret non-leakage, 4xx dict return, transient propagation)")
     (smoke "(load-library \"ntfy\") then (ntfy/send \"t\" \"b\") POSTs to the configured topic (observe via the ntfy app or topic URL)")
     (smoke "ntfy/send raises transient on unreachable host (job runner retries per jobs.runner backoff)")
     (smoke "ntfy/send returns the payload dict for 4xx/5xx (caller can inspect); topic config row missing -> clean User_error, not a crash"))
@@ -69,12 +70,14 @@
   )
 
   (subsection in-habitat-feed
-   (doc "DEFERRED next surface: a (notify title body link) fn + per-user notification rows + an unread-count badge in the layout chrome that hx-polls. The pull-side 'inbox flow' generalization — every package (todo due-soon, flashcards due, chat mentions) gets a uniform in-image feed before any push adapter runs.")
-   (status planned)
+   (doc "libs/notify — (notify title body link) + (notify/from source title body link) + per-user notification rows + hx-poll unread-count badge contributed to layout chrome (/partials/notify/badge) + chrome-free feed fragment (/partials/notify/feed) + interactive /notify route. Uniform pull-side inbox flow aggregating notification rows across packages.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements libs/notify/lib.pp)
    (verify
+    (test "dune runtest --root=pp libs/notify — evaluates libs/notify/lib.pp via Pricklypear_lisp (manifest nav contribution, notification schema, multi-package aggregation, unread counts, mark-read/mark-all-read, notify/deliver fan-out, hx-poll chrome-free fragments)")
     (test "Spec section pp/borge/notify.borg#notify/in-habitat-feed is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (details
     (doc (|

@@ -1,0 +1,8 @@
+;; libs/notify -- uniform in-habitat notification feed (borge/notify.borg).
+;; lib.pp is SEED SOURCE (Loader seeds libs/<pkg>/lib.pp at boot); the
+;; behavioural suite in test/ evaluates libs/ntfy/lib.pp and libs/notify/lib.pp
+;; directly under Pricklypear_lisp (`dune runtest --root=pp libs/notify`).
+(rule
+ (alias runtest)
+ (deps lib.pp ../ntfy/lib.pp test/dune test/notify_test.ml)
+ (action (echo "notify lib.pp present\n")))

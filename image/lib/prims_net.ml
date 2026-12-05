@@ -54,6 +54,65 @@ let curl_header_args (hdrs : (string * string) list) : string =
        (fun (k, v) -> "-H " ^ Llm_client.shell_quote (k ^ ": " ^ v))
        hdrs)
 
+(* Validate outbound HTTP URL scheme and reject control characters before
+   DNS resolution or curl invocation. Only http:// and https:// are allowed
+   (blocks file://, gopher://, ftp://, etc. which bypass host-based egress
+   checks when url_host returns ""). *)
+let validate_http_url ~(prim : string) (url : string) : unit =
+  let open Pricklypear_lisp.Ast in
+  let fail msg = raise (Interp_error (Prim_error (prim, msg, "bad-args"))) in
+  let lower = String.lowercase_ascii url in
+  let has_scheme =
+    (String.length lower > 7 && String.sub lower 0 7 = "http://")
+    || (String.length lower > 8 && String.sub lower 0 8 = "https://")
+  in
+  if not has_scheme then fail "url must start with http:// or https://";
+  if String.contains url '\r' || String.contains url '\n' || String.contains url '\000' then
+    fail "url must not contain control characters"
+
+(* Strict headers-json parser shared by http-get / http-post (image.outbound-http):
+   an object mapping non-empty header names to string (or int) values, with no
+   CR/LF characters (blocks header injection). Anything else — invalid JSON,
+   non-object, nested/bool/null value, or CR/LF — is a loud bad-args Prim_error,
+   never a silent drop (i-hdrs-silent-drop). *)
+let hdrs_of_json ~(prim : string) (hdrs_json : string)
+    : (string * string) list =
+  let open Pricklypear_lisp.Ast in
+  let fail msg = raise (Interp_error (Prim_error (prim, msg, "bad-args"))) in
+  let has_ctl s =
+    String.contains s '\r' || String.contains s '\n' || String.contains s '\000'
+  in
+  let j =
+    try Yojson.Safe.from_string hdrs_json
+    with e -> fail ("headers-json: invalid JSON: " ^ Printexc.to_string e)
+  in
+  match j with
+  | `Assoc kvs ->
+      List.map
+        (fun (k, v) ->
+           if String.trim k = "" then
+             fail "headers-json: header name must not be empty";
+           if has_ctl k then
+             fail (Printf.sprintf "headers-json: invalid control char in header name %S" k);
+           let sv =
+             match v with
+             | `String s -> s
+             | `Int n -> string_of_int n
+             | _ ->
+                 fail
+                   (Printf.sprintf
+                      "headers-json: value for %S must be a string or int, got %s"
+                      k (Yojson.Safe.to_string v))
+           in
+           if has_ctl sv then
+             fail (Printf.sprintf "headers-json: invalid control char in value for %S" k);
+           (k, sv))
+        kvs
+  | other ->
+      fail
+        ("headers-json: need a JSON object of string values, got "
+         ^ Yojson.Safe.to_string other)
+
 let do_http (name : string)
     (meth : string)
     (body : string option)
@@ -61,11 +120,18 @@ let do_http (name : string)
     (req_hdrs : (string * string) list)
     : Pricklypear_lisp.Ast.value =
   let open Pricklypear_lisp.Ast in
+  validate_http_url ~prim:name url;
   let shell_quote = Llm_client.shell_quote in
   let timeout =
-    List.assoc_opt "_timeout_ms" req_hdrs
-    |> Option.map int_of_string
-    |> Option.value ~default:20000
+    match List.assoc_opt "_timeout_ms" req_hdrs with
+    | None -> 20000
+    | Some s ->
+        (match int_of_string_opt (String.trim s) with
+         | Some n when n > 0 -> n
+         | _ ->
+             raise
+               (Interp_error
+                  (Prim_error (name, "_timeout_ms must be a positive integer", "bad-args"))))
   in
   let real_hdrs =
     List.filter (fun (k, _) -> k <> "_timeout_ms") req_hdrs
@@ -118,7 +184,7 @@ let do_http (name : string)
          | Some b ->
              let req = make_private_temp "pp_http_" ".req" in
              req_tmp := req;
-             let oc = open_out req in
+             let oc = open_out_bin req in
              output_string oc b;
              close_out oc
          | None -> ());
@@ -136,7 +202,7 @@ let do_http (name : string)
         in
         let cmd =
           Printf.sprintf
-            "curl -sS -L --max-redirs 5 %s -D %s -o %s --max-time %d %s %s %s 2>&1"
+            "curl -sS -L --max-redirs 5 --proto =http,https --proto-redir =http,https %s -D %s -o %s --max-time %d %s %s -- %s 2>&1"
             pin_arg
             (shell_quote !hdr_tmp)
             (shell_quote !body_tmp)
@@ -152,7 +218,7 @@ let do_http (name : string)
         in
         let resp_body =
           try
-            let ic = open_in !body_tmp in
+            let ic = open_in_bin !body_tmp in
             let n = in_channel_length ic in
             let s = really_input_string ic n in
             close_in ic; s
@@ -160,7 +226,7 @@ let do_http (name : string)
         in
         let hdr_blob =
           try
-            let ic = open_in !hdr_tmp in
+            let ic = open_in_bin !hdr_tmp in
             let n = in_channel_length ic in
             let s = really_input_string ic n in
             close_in ic; s
@@ -258,6 +324,10 @@ let do_http_get (url : string) (req_hdrs : (string * string) list) :
     Pricklypear_lisp.Ast.value =
   do_http "http-get" "GET" None url req_hdrs
 
+let do_http_post (url : string) (req_hdrs : (string * string) list) (body : string) :
+    Pricklypear_lisp.Ast.value =
+  do_http "http-post" "POST" (Some body) url req_hdrs
+
 let register (t : t) (tbl : Primitives.t) : unit =
   let deny_anon name =
     raise
@@ -314,45 +384,6 @@ let register (t : t) (tbl : Primitives.t) : unit =
       (raise (Pricklypear_lisp.Ast.Interp_error
                 (Pricklypear_lisp.Ast.Prim_error
                    (name, "denied (admin/agent/human only)", "denied"))))
-  in
-  (* headers-json -> (string * string) list; same Assoc format as the
-     payload's "headers" field. Unknown shapes parse to []. *)
-  (* Headers JSON is STRICT: an object mapping names to string (or int)
-     values. Anything else — a non-object, a nested/bool/null value, or
-     invalid JSON — is a loud prim error, NOT a silent drop
-     (i-hdrs-silent-drop, 2026-09-07: `{"Authorization": {"token": "…"}}`
-     used to vanish, the request went out unauthenticated, and the shim
-     read its silent success as a kernel LIE — the agent retried a broken
-     config forever). Rejection surfaces on the caller's error path (job
-     log, /api/eval error JSON, REPL) where a config bug belongs. *)
-  let hdrs_of_json ~(prim : string) (hdrs_json : string)
-      : (string * string) list =
-    let fail msg =
-      raise
-        (Pricklypear_lisp.Ast.Interp_error
-           (Pricklypear_lisp.Ast.Prim_error (prim, msg, "bad-args")))
-    in
-    let j =
-      try Yojson.Safe.from_string hdrs_json
-      with e -> fail ("headers-json: invalid JSON: " ^ Printexc.to_string e)
-    in
-    match j with
-    | `Assoc kvs ->
-        List.map
-          (fun (k, v) ->
-             match v with
-             | `String s -> (k, s)
-             | `Int n -> (k, string_of_int n)
-             | _ ->
-                 fail
-                   (Printf.sprintf
-                      "headers-json: value for %S must be a string or int, got %s"
-                      k (Yojson.Safe.to_string v)))
-          kvs
-    | other ->
-        fail
-          ("headers-json: need a JSON object of string values, got "
-           ^ Yojson.Safe.to_string other)
   in
   Primitives.register tbl "http-get"
     (fun args ->
