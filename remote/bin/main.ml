@@ -598,22 +598,19 @@ let () =
          Printf.eprintf "[sync-loop] every %.0fs against %s\n%!"
            !sync_interval cfg.base_url;
          Eio.Fiber.fork ~sw (fun () ->
+             let st = ref Sync_client.initial_loop_state in
              while true do
-               let r =
-                 try Sync_client.run_round ~transport ~lens ~quiet:true ()
-                 with exn ->
-                   Printf.eprintf "[sync-loop] round failed: %s\n%!"
-                     (Printexc.to_string exn);
-                   { (Sync_client.empty_report ()) with
-                     Sync_client.ok = false;
-                     error = Some (Printexc.to_string exn) }
+               let r, backoff, next_st =
+                 Sync_client.sync_loop_step ~mode:Sync_client.Phase2_readwrite
+                   ~transport ~lens ~base_interval:!sync_interval ~state:!st ()
                in
-               let backoff =
-                 if r.Sync_client.ok then !sync_interval
-                 else Float.min !sync_interval 5.0
-               in
+               st := next_st;
+               (match r.Sync_client.error with
+                | Some msg when not r.Sync_client.ok ->
+                    Printf.eprintf "[sync-loop] round failed: %s\n%!" msg
+                | _ -> ());
                Eio.Time.sleep clock backoff
-           done));
+             done));
 
   (* ---- --work-loop: the out-of-process worker (borge/jobs.borg THE
      FLEET QUESTION). Claims jobs from the image's queue, runs the ones it

@@ -42,7 +42,7 @@
 (test
  (name tree_store_test)
  (modules tree_store_test)
- (libraries pricklypear-image alcotest))
+ (libraries pricklypear-image pricklypear-lisp alcotest yojson))
 
 (test
  (name crud_no_db_test)
@@ -159,7 +159,8 @@
 (test
  (name sync_test)
  (modules sync_test)
- (libraries pricklypear-image pricklypear-lisp alcotest eio_main yojson pgx unix))
+ (deps ../../libs/sync/lib.pp ../../libs/replication/lib.pp)
+ (libraries pricklypear-image pricklypear-lisp pricklypear-pure-prims alcotest eio_main yojson pgx unix))
 
 (test
  (name sync_db_test)

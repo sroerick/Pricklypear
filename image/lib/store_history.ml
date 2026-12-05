@@ -218,7 +218,7 @@ let live_code_body_text (t : Store_db.t) ~(branch_id : string) ~(name : string)
       (try
          let try_fn () =
            let sql =
-             "SELECT body::text FROM function_defs " ^
+             "SELECT body::text FROM " ^ Store_common.fn_rel () ^ " " ^
              "WHERE branch_id = $1 AND name = $2"
            in
            match
@@ -232,7 +232,7 @@ let live_code_body_text (t : Store_db.t) ~(branch_id : string) ~(name : string)
          in
          let try_ty () =
            let sql =
-             "SELECT fields::text FROM type_defs " ^
+             "SELECT fields::text FROM " ^ Store_common.ty_rel () ^ " " ^
              "WHERE branch_id = $1 AND name = $2"
            in
            match
@@ -248,7 +248,7 @@ let live_code_body_text (t : Store_db.t) ~(branch_id : string) ~(name : string)
            let sql =
              "SELECT jsonb_build_object('handler', handler, " ^
              "  'visibility', COALESCE(visibility, 'private'))::text " ^
-             "FROM view_bindings WHERE branch_id = $1 AND route = $2"
+             "FROM " ^ Store_common.rt_rel () ^ " WHERE branch_id = $1 AND route = $2"
            in
            match
              Store_db.exec conn

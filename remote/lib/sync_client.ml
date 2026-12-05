@@ -898,3 +898,203 @@ let run_round ~(transport : transport) ~(lens : Lens_store.lens)
     | Error (`Failed msg) ->
         if not quiet then prerr_endline ("[sync] failed: " ^ msg);
         { (empty_report ()) with ok = false; error = Some msg }
+
+(* ====================================================================
+   PHASING FLOWS & BACKGROUND LOOP SCHEDULER
+   (borge/local-first.borg#local-first/phasing)
+
+   - Phase 1 (Read-only offline): pin a (branch, generation, semantics_version)
+     snapshot, evaluate offline against the filesystem substrate, and on
+     reconnect refresh via [run_readonly_refresh] (discard-and-repull with
+     ZERO local pushes and ZERO conflict machinery).
+   - Phase 2 (Write-capable lenses): [run_round] above (delta + v1 fallback +
+     conflict surfacing), driven automatically by the background loop
+     scheduler ([next_backoff] / [sync_loop_step]) on reconnect / timer.
+   - Code-lens sync separation: [sync_code_lens] merges b.<lens>.* via the
+     server-mediated branch-pointer move (merge-branch), deliberately separate
+     from data sync (sync/push and sync/push2).
+   ==================================================================== *)
+
+type lens_mode = Phase1_readonly | Phase2_readwrite
+
+(** Phase 1 read-only offline reconnect refresh: asks the server for its
+    current data manifest via two-way [sync/plan], pulls every server-only
+    and diverged path (discarding any stale local copy), removes local paths
+    the server no longer holds, and pins the new (branch, generation,
+    semantics_version) snapshot. Never pushes local edits. *)
+let run_readonly_refresh ~(transport : transport) ~(lens : Lens_store.lens)
+    ~(quiet : bool) () : round_report =
+  let log fmt =
+    Printf.ksprintf (fun s -> prerr_endline ("[sync-ro] " ^ s)) fmt
+  in
+  let report = ref (empty_report ()) in
+  (try
+     let manifest = data_manifest ~lens in
+     let manifest_v =
+       Ast.VList
+         (List.map
+            (fun (p, h) -> Ast.VList [ Ast.VStr p; Ast.VStr h ])
+            manifest)
+     in
+     match transport "sync/plan" [ manifest_v ] with
+     | Error e ->
+         report :=
+           { !report with ok = false; error = Some (Printexc.to_string e) };
+         if not quiet then log "offline/failed: %s" (Printexc.to_string e)
+     | Ok v -> (
+         match prim_json_of_value v with
+         | Ok (`Assoc kv) ->
+             let strs k =
+               match List.assoc_opt k kv with
+               | Some (`List xs) ->
+                   List.filter_map (function `String s -> Some s | _ -> None) xs
+               | _ -> []
+             in
+             let server_only = strs "server_only_paths" in
+             let diverge = strs "diverge_paths" in
+             let client_only = strs "client_only_paths" in
+             (* Phase 1 read-only: re-pull server_only + diverge; drop any
+                stale client_only copy so the snapshot matches server truth. *)
+             let to_pull =
+               List.sort_uniq String.compare (server_only @ diverge)
+             in
+             let pull_failed = ref false in
+             let pulled =
+               List.fold_left
+                 (fun n p ->
+                   match transport "tree/get" [ Ast.VStr p ] with
+                   | Ok node ->
+                       if materialize_node ~lens node then n + 1
+                       else (pull_failed := true; n)
+                   | Error _ -> pull_failed := true; n)
+                 0 to_pull
+             in
+             let deleted_local =
+               List.fold_left
+                 (fun n p ->
+                   if Lens_store.delete_node ~lens p then n + 1 else n)
+                 0 client_only
+             in
+             let branch =
+               match
+                 (try transport "current-branch" [] with _ -> Error (Failure "offline"))
+               with
+               | Ok (Ast.VStr b) -> b
+               | _ -> lens.Lens_store.branch
+             in
+             let gen =
+               match
+                 (try transport "gen-now" [] with _ -> Error (Failure "offline"))
+               with
+               | Ok (Ast.VInt g) -> g
+               | Ok (Ast.VStr s) -> (try Int64.of_string s with _ -> 0L)
+               | _ -> 0L
+             in
+             if not !pull_failed then begin
+               Lens_store.record_base_manifest ~lens (data_manifest ~lens);
+               Lens_store.record_snapshot_full ~lens ~branch ~generation:gen
+                 ~semantics_version:Lens_store.current_semantics_version
+             end;
+             report :=
+               { (empty_report ()) with
+                 ok = not !pull_failed;
+                 error =
+                   (if !pull_failed then Some "readonly refresh pull failed"
+                    else None);
+                 pushed = 0;
+                 pulled;
+                 deleted_local;
+                 diverge = List.length diverge;
+                 branch;
+                 generation = gen }
+         | _ ->
+             report :=
+               { !report with ok = false; error = Some "readonly plan: bad shape" })
+   with exn ->
+     report :=
+       { !report with ok = false; error = Some (Printexc.to_string exn) });
+  !report
+
+(** Code-lens sync (borge/local-first.borg#local-first/lens-model + phasing):
+    merges a forked code lens [source_branch] -> [target_branch] via the
+    server-mediated branch-pointer move ([merge-branch]), deliberately
+    separate from data sync ([sync/push] / [sync/push2]). Re-pins the snapshot on success. *)
+let sync_code_lens ~(transport : transport) ~(lens : Lens_store.lens)
+    ~(source_branch : string) ~(target_branch : string) ()
+    : (string, string) result =
+  match
+    transport "merge-branch" [ Ast.VStr source_branch; Ast.VStr target_branch ]
+  with
+  | Error e -> Error (Printexc.to_string e)
+  | Ok (Ast.VStr msg) ->
+      let gen =
+        match
+          (try transport "gen-now" [] with _ -> Error (Failure "offline"))
+        with
+        | Ok (Ast.VInt g) -> g
+        | Ok (Ast.VStr s) -> (try Int64.of_string s with _ -> 0L)
+        | _ -> 0L
+      in
+      Lens_store.record_snapshot_full ~lens ~branch:target_branch
+        ~generation:gen ~semantics_version:Lens_store.current_semantics_version;
+      Ok msg
+  | Ok v -> Ok (Pricklypear_lisp.Reader.pp_value v)
+
+(** Background sync-loop scheduling state (pure, unit-tested).
+    - On a successful round: resets [consecutive_failures = 0], waits
+      [base_interval].
+    - On an offline/failed round: backs off exponentially from 2s capped at
+      [min base_interval max_backoff] so reconnect is prompt without busy-
+      spinning. *)
+type loop_state = {
+  consecutive_failures : int;
+  rounds_ok : int;
+  rounds_failed : int;
+}
+
+let initial_loop_state : loop_state =
+  { consecutive_failures = 0; rounds_ok = 0; rounds_failed = 0 }
+
+let next_backoff ~(base_interval : float) ?(max_backoff : float = 30.0)
+    ~(state : loop_state) ~(round_ok : bool) () : float * loop_state =
+  if round_ok then
+    let st =
+      { state with
+        consecutive_failures = 0;
+        rounds_ok = state.rounds_ok + 1 }
+    in
+    (base_interval, st)
+  else
+    let fails = state.consecutive_failures + 1 in
+    let exp_delay = 2.0 *. Float.pow 2.0 (float_of_int (min (fails - 1) 4)) in
+    let cap = Float.min base_interval max_backoff in
+    let delay = Float.min exp_delay (Float.max cap 2.0) in
+    let st =
+      { state with
+        consecutive_failures = fails;
+        rounds_failed = state.rounds_failed + 1 }
+    in
+    (delay, st)
+
+(** Execute one scheduled iteration of the background sync loop in either
+    Phase 1 (read-only refresh) or Phase 2 (read-write sync) mode, returning
+    the round report, next sleep interval, and updated scheduler state. *)
+let sync_loop_step ~(mode : lens_mode) ~(transport : transport)
+    ~(lens : Lens_store.lens) ~(base_interval : float) ~(state : loop_state) ()
+    : round_report * float * loop_state =
+  let report =
+    try
+      match mode with
+      | Phase1_readonly ->
+          run_readonly_refresh ~transport ~lens ~quiet:true ()
+      | Phase2_readwrite ->
+          run_round ~transport ~lens ~quiet:true ()
+    with exn ->
+      { (empty_report ()) with
+        ok = false;
+        error = Some (Printexc.to_string exn) }
+  in
+  let delay, next_state =
+    next_backoff ~base_interval ~state ~round_ok:report.ok ()
+  in
+  (report, delay, next_state)

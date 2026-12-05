@@ -1055,6 +1055,20 @@ type datum_write =
   | W_rejected of string  (* typed-boundary validation rejection *)
   | W_no_row              (* update matched no row *)
 
+(** Synchronize materialized :ref edge nodes for a datum write (create,
+    update, update-field, tree/upsert, tree/move type-change) inside the
+    caller's active transaction (one-tree.tree-edges :ref UNIFICATION).
+    Always delegates to [Tree_store.sync_ref_edges] even when [specs] has no
+    :ref fields so moving a datum to a non-ref type deletes stale ref_* edges
+    while keeping manual UUID (link ...) edges intact. *)
+let sync_datum_ref_edges (store : Store.t) (conn : Store_db.conn)
+    ~(type_name : string) ~(source_path : string) ~(body_json : string)
+    ~(author : string) : unit =
+  let specs =
+    Option.value ~default:[] (Store.lookup_type_specs store ~name:type_name)
+  in
+  Tree_store.sync_ref_edges conn ~source_path ~specs ~body_json ~author
+
 let create_outcome
     (store : Store.t) ~(type_name : string) ~(fields_json : string)
     ~(author : string) : datum_write =
@@ -1065,10 +1079,10 @@ let create_outcome
   with_tree_tx store ~none:(fun () -> no_db "create") (fun conn ->
     guard_space_write conn ~prim:"create" ~type_name ~caller:author ~id:None;
     (* tree is truth; reverse trigger mirrors to data_rows *)
-    let id = Tree_store.insert_datum conn ~type_name ~fields_json ~author
+    let id_res = Tree_store.insert_datum_with_path conn ~type_name ~fields_json ~author
         ~acted_by:(session_actor ()) in
-      (match id with
-       | Ok s ->
+      (match id_res with
+       | Ok (s, datum_path) ->
            (* Row-level body-space routing (034): the pre-insert guard with
               ~id:None only checks admitted types, so a create whose body
               carries "space" skipped the membership check entirely —
@@ -1076,6 +1090,8 @@ let create_outcome
               landed row's actual space; the tx aborts on denial. *)
            guard_space_write conn ~prim:"create" ~type_name ~caller:author
              ~id:(Some s);
+           sync_datum_ref_edges store conn ~type_name ~source_path:datum_path
+             ~body_json:fields_json ~author;
            emit_write ~caller:author ~cls:"data.write" ~type_name ~id:s
              ~outcome:"ok";
            W_ok s
@@ -1111,10 +1127,12 @@ let update_outcome
   with_tree_tx store ~none:(fun () -> no_db "update") (fun conn ->
     guard_space_write conn ~prim:"update" ~type_name ~caller
       ~id:(Some id);
-    let id' = Tree_store.update_datum conn ~type_name ~id ~fields_json
+    let id' = Tree_store.update_datum_with_path conn ~type_name ~id ~fields_json
         ~acted_by:(session_actor ()) in
     (match id' with
-     | Ok s ->
+     | Ok (s, datum_path) ->
+         sync_datum_ref_edges store conn ~type_name ~source_path:datum_path
+           ~body_json:fields_json ~author:caller;
          emit_write ~caller ~cls:"data.write" ~type_name ~id:s
            ~outcome:"ok";
          W_ok s
@@ -1291,10 +1309,16 @@ let update_field_impl
              in
              let updated_json = Yojson.Safe.to_string (`Assoc updated) in
              let id' =
-            Tree_store.update_datum conn ~type_name ~id ~fields_json:updated_json
+            Tree_store.update_datum_with_path conn ~type_name ~id ~fields_json:updated_json
               ~acted_by:(session_actor ())
              in
-             (match id' with Ok s -> VStr s | Error _ -> VNil)))
+             (match id' with
+              | Ok (s, datum_path) ->
+                  sync_datum_ref_edges store conn ~type_name
+                    ~source_path:datum_path ~body_json:updated_json
+                    ~author:caller;
+                  VStr s
+              | Error _ -> VNil)))
 
 let update_field_value_guarded store ~type_name ~id ~field ~value ~caller =
   update_field_impl store ~type_name ~id ~field ~value ~caller
@@ -2732,6 +2756,11 @@ let tree_upsert_outcome (store : Store.t) ~(path : string) ~(kind : string)
             Tree_store.upsert_datum conn ~path ~type_name ~body_json ~author
               ~rank:None ~acted_by:(session_actor ())
         in
+        (match r with
+         | Ok landed_path ->
+             sync_datum_ref_edges store conn ~type_name ~source_path:landed_path
+               ~body_json ~author
+         | Error _ -> ());
        emit_tree_write ~caller:author ~target:path
          ~outcome:(match r with Ok _ -> "ok" | Error _ -> "error");
        r))
@@ -2956,6 +2985,15 @@ let tree_move (store : Store.t) ~(old_path : string) ~(new_path : string)
            let r = Tree_store.move_subtree conn ~old_path ~new_path in
            (match r with
             | Ok n ->
+                (match datum_path_type new_path with
+                 | Some new_ty -> (
+                     match Tree_store.get_by_path conn ~path:new_path with
+                     | Some node ->
+                         let body_json = Yojson.Safe.to_string node.body in
+                         sync_datum_ref_edges store conn ~type_name:new_ty
+                           ~source_path:new_path ~body_json ~author:node.author
+                     | None -> ())
+                 | None -> ());
                 (VStr
                    (Yojson.Safe.to_string
                       (`Assoc
