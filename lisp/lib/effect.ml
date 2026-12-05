@@ -191,7 +191,7 @@ let pure_prims = [
 
 let read_db_prims = [
   "get"; "rows"; "select-for-update";
-  "find-row"; "find-rows"; "find-text"; "find-random";
+  "find-row"; "find-rows"; "find-text"; "find-text-fts"; "find-random";
   "list-branches"; "current-branch"; "list-bindings";
   "whoami"; "current-author";
   "current-actor";  (* auth.delegation-tokens: session identity provenance *)
@@ -262,6 +262,7 @@ let read_db_prims = [
   "replication/unit";
   "list-packages"; "packages";
   "is-admin?";
+  "type-schema";
 
 ]
 
@@ -342,7 +343,7 @@ let write_db_prims = [
 let branch_prims = [
   "fork"; "merge"; "checkout";
   (* promote upserts code onto a target branch (prims_auth) *)
-  "promote"; "promote-to-main";
+  "promote"; "promote-to-main"; "migrate-type";
 ]
 let publish_prims = [ "route"; "public-route" ]
 let html_prims = [ "render-html"; "redirect" ]

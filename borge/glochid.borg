@@ -96,7 +96,7 @@
 
   (subsection nopales-embed
    (doc "Embedding pricklypear-lisp as the host of the plugin environment")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -167,7 +167,7 @@
 
   (subsection agent-loop
    (doc "The minimal agent turn loop and tool registry")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -226,7 +226,7 @@
 
   (subsection plugin-model
    (doc "Nopales plugin API: events, custom tools, commands, session REPL")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

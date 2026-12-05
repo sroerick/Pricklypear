@@ -284,6 +284,26 @@ let register (t : t) (tbl : Primitives.t) : unit =
       | _ ->
           ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("find-text", "need type, field, needle [, limit]", "bad-args"))))));
 
+  (* (find-text-fts 'type "field" "query" [limit]) *)
+  register_crud "find-text-fts"
+    (fun args ->
+      match args with
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VStr field;
+          Pricklypear_lisp.Ast.VStr query ] ->
+          Crud.find_text_fts t.store ~type_name ~field ~query ()
+      | [ Pricklypear_lisp.Ast.VStr type_name;
+          Pricklypear_lisp.Ast.VStr field;
+          Pricklypear_lisp.Ast.VStr query;
+          Pricklypear_lisp.Ast.VInt n ] ->
+          Crud.find_text_fts t.store ~type_name ~field ~query
+            ~limit:(Int64.to_int n) ()
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("find-text-fts", "need type, field, query [, limit]", "bad-args"))));
+
   (* (find-random 'type) -> (id . fields) | () *)
   register_crud "find-random"
     (fun args ->
@@ -1220,3 +1240,34 @@ let register (t : t) (tbl : Primitives.t) : unit =
                (Printf.sprintf "deftype: denied: branch %s is owned by %s"
                   t.manifest.branch_name cur_owner))
           else Crud.deftype t.store ~args ~author:uname);
+
+    (* (type-schema 'name) -> VStr JSON describing the branch's declared
+       type_defs schema vs system/main's current migrated schema (fields,
+       schema_vers, migrated). borge/migrations.borg#migrations/branching-interaction. *)
+    register_crud "type-schema"
+      (fun args ->
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr name ] ->
+            let json_of_schema = function
+              | None -> `Null
+              | Some (s : Tree_store.type_schema) ->
+                  `Assoc
+                    [ ("fields", `List (List.map (fun f -> `String f) s.fields))
+                    ; ("schema_vers", `Int s.schema_vers)
+                    ; ("migrated", `Bool s.migrated)
+                    ]
+            in
+            let branch = Store.lookup_type_schema t.store ~name in
+            let main = Store.lookup_main_type_schema t.store ~name in
+            Pricklypear_lisp.Ast.VStr
+              (Yojson.Safe.to_string
+                 (`Assoc
+                    [ ("type", `String name)
+                    ; ("branch", json_of_schema branch)
+                    ; ("main", json_of_schema main)
+                    ]))
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("type-schema", "need type name", "bad-args"))));

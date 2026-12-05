@@ -1,11 +1,11 @@
 (project pricklypear-image
  (doc "Pricklypear book chapter: image")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: flipped htmx/http-robustness/system-browser/tree-browser/function-editor/inspector/dnu-stubs → implemented. Still partial: repl-experience (linenoise), per-request-context (store phase).|) *)
+ (status implemented)
+ (* agent note (|2026-08-02 status reconcile: flipped htmx/http-robustness/system-browser/tree-browser/function-editor/inspector/dnu-stubs → implemented. 2026-12-05: repl-experience + outbound-http implemented & verified; zero planned/in-progress leaves remain.|) *)
  (convention ocaml-dune)
  (section image
   (doc "The per-user unikernel: Nopales interpreter, REPL endpoint, htmx interface")
-  (status partial)
+  (status implemented)
   
   (subsection boot
    (doc "Single-image boot process: initialize Postgres, load stdlib, start services")
@@ -355,7 +355,7 @@
   (subsection repl-experience
    (doc "What the user sees: prompt, multi-line, line editing, meta-commands")
    (implements image/lib/lineedit.ml)
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -999,13 +999,15 @@
   )
   (subsection outbound-http
    (doc "(http-post url headers-json body) — send-side sibling of the shipped http-get. Same curl-backed shape, same gate, same payload contract. The first consumer is notify.ntfy-delivery (lock-screen push from jobs schedules).")
-   (status planned)
+   (implements image/lib/prims_net.ml lisp/lib/effect.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-12 plan pass: daily-scripture campaign. The Net effect tag already exists in the lattice (lisp/lib/effect.ml tag 8; net_prims = [http-get]); http-get is shipped (prims_net.ml, curl-backed, admin/agent-only). http-post is the additive send half.|) *)
+   (* agent note (|2026-12: http-post shipped in image/lib/prims_net.ml + Net effect in lisp/lib/effect.ml; hardened with scheme validation, CRLF header rejection, SSRF blocklist, identity gates, and verified via loopback POST round-trip tests in image/test/http_get_test.ml + lisp/test/eval_test.ml.|) *)
    (verify
     (build "dune build image")
+    (test "image/test/http_get_test.ml + lisp/test/eval_test.ml (Net effect classification, SSRF/scheme/CRLF/gate guards, loopback POST 200/404/500 round-trips)")
     (smoke "(http-post \"http://127.0.0.1:18080/health\" \"{}\" \"x\") as admin returns a payload dict with ok/status/body")
     (smoke "anonymous + non-admin/non-agent caller -> denied Prim_error, same gate as http-get")
     (smoke "unreachable host raises transient Prim_error (curl (7) ...), NOT a payload dict")

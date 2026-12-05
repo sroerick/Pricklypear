@@ -1,11 +1,12 @@
-;; libs/dabar FTS pins (borge/dabar.borg, subsection search-fts): the suite
-;; reads lib.pp (seed source, the film_ingest_test precedent) and asserts
-;; ranked full-text search over verse text -- term extraction, scoring, the
-;; ordered cap, and the panel/route wiring.
+;; libs/dabar FTS tests (borge/dabar.borg, subsection search-fts): loads
+;; ../lib.pp directly through the real Nopales interpreter (Pricklypear_lisp +
+;; Prims_pure) with mock find-text-fts / find-text prims to verify term
+;; extraction, mid-string substring counting, FTS prim dispatch + fallback,
+;; ranking, dedupe, 40-hit cap, and panel/route wiring.
 (test
  (name dabar_fts_test)
  (modules dabar_fts_test)
- (libraries alcotest)
+ (libraries pricklypear-lisp pricklypear-pure-prims alcotest)
  (deps ../lib.pp))
 
 ;; libs/dabar daily-scripture pins (borge/dabar.borg, subsection

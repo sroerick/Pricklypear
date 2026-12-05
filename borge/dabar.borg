@@ -1,11 +1,11 @@
 (project pricklypear-dabar
  (doc "Pricklypear book chapter: dabar — BSB study library (reader + Strong's + interlinear)")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: packaging/reader/nav/strongs/interlinear/note-bible-links/work-packages/non-goals shipped; only search-fts remains partial (find-text ILIKE, not tsvector FTS). Live /dabar+/strongs 200; bible/verse John 3 16 ok.|) *)
+ (status implemented)
+ (* agent note (|2026-12-05 chapter closed: all subsections implemented including search-fts (real Postgres find-text-fts prim with tsvector/plainto_tsquery/ts_rank + GIN migration 053 + fixed dabar/count-from substring length bug + real Nopales interpreter FTS suite).|) *)
  (convention ocaml-dune)
  (section dabar
   (doc "Bible study layer on the live image: plugin libs, seeds, routes")
-  (status partial)
+  (status implemented)
   
   (verify
    (build "dune build image")
@@ -256,15 +256,16 @@
 
   (subsection search-fts
    (doc "Postgres full-text search over verse text (not semantic)")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope pp1)
     (kind code))
+   (implements libs/dabar/lib.pp libs/bible/lib.pp image/lib/crud.ml image/lib/prims_data.ml migrations/053_bible_verse_fts_gin.sql libs/dabar/test/dabar_fts_test.ml image/test/find_text_fts_test.ml)
    (details
     (doc (|
       ACCEPTANCE for this leaf: implement the behaviour above in pp/libs/dabar (its lib.pp and dune) with an Alcotest suite under pp/libs/dabar/test that prints the standard `Test Successful in <t>. N tests run.` line (the gate's receipt parses that line); run it with `dune runtest --root=pp libs/dabar`. The verify smokes below are the chapter's end-to-end check, run by the operator.
       |)))
-   (* agent note (|2026-08-02 confirm partial: bible/search = find-text ILIKE on bible-verse text (live "love" → 40 hits + UI form). True tsvector/rank FTS + index still optional WP.|) *)
+   (* agent note (|2026-12-05 implemented: kernel prim find-text-fts in image/lib/crud.ml + prims_data.ml (PostgreSQL to_tsvector('english', ...) @@ plainto_tsquery('english', ...) ordered by ts_rank DESC), GIN index migration 053_bible_verse_fts_gin.sql, fixed dabar/count-from substring length bug in libs/dabar/lib.pp, wired bible/search + dabar/search to prefer find-text-fts with find-text fallback, verified via real Nopales interpreter in libs/dabar/test/dabar_fts_test.ml and image/test/find_text_fts_test.ml.|) *)
    (verify
     (smoke "bible/search love returns ranked hits"))
    (details
@@ -279,7 +280,7 @@
   )
   (subsection daily-scripture
    (doc "Verse-of-the-day, pushed to yourself: a deterministic picker, a deliver fn that lands the verse in your daily note and pings ntfy, fired by a jobs schedule. The product answer to 'at the very least I want to push daily scripture to myself.'")
-   (status planned)
+   (status implemented)
    (execution
     (scope pp1)
     (kind code)
