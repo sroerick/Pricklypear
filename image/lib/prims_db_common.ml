@@ -45,14 +45,19 @@ let deny_anon name =
 let json_body = Prims_pure.json_body
 
 (* Per-request identity snapshot (avoids the cotenant race where the
-   live t.manifest is mid-swap). Falls back to t.manifest outside HTTP. *)
+   live t.manifest is mid-swap). Falls back to t.manifest outside HTTP
+   (and outside an Eio scheduler, e.g. pure unit tests). *)
+let request_context_opt () =
+  try Request_context.get ()
+  with Stdlib.Effect.Unhandled _ -> None
+
 let actor ~(t : t) () =
-  match Request_context.get () with
+  match request_context_opt () with
   | Some c -> (Request_context.manifest c).username
   | None -> t.manifest.username
 
 let caller_username ~(t : t) () =
-  match Request_context.get () with
+  match request_context_opt () with
   | Some c -> (Request_context.manifest c).username
   | None -> t.manifest.username
 
@@ -62,14 +67,14 @@ let caller_username ~(t : t) () =
    flip t.is_admin under an in-flight /api/eval. *)
 let require_admin ~(t : t) (op : string) (k : unit -> Pricklypear_lisp.Ast.value)
   : Pricklypear_lisp.Ast.value =
-  let uname = caller_username ~t () in
+  let uname = String.trim (caller_username ~t ()) in
   (* Delegated tokens carry the data-only tier: FIRST, before the admin
      re-check below, because the delegated session's manifest.username is
      the OWNER it acts for — an owner who happens to be admin must not
      launder the carrying agent into an admin op. *)
   if t.delegated then
     (Pricklypear_lisp.Ast.VStr (op ^ ": denied for delegated sessions"))
-  else if uname = "anonymous" then
+  else if uname = "" || uname = "anonymous" then
     (Pricklypear_lisp.Ast.VStr (op ^ ": denied for anonymous"))
   else
     let u = Auth_store.get_user_by_username t.store uname in
@@ -91,15 +96,16 @@ let require_admin ~(t : t) (op : string) (k : unit -> Pricklypear_lisp.Ast.value
     garden, promote into system/main, cross-tenant media reads.
 
     Shape mirrors require_admin's rationale ("a concurrent attach
-    cannot flip t.is_admin"): read the per-request snapshot username,
+    cannot flip t.is_admin"): reject delegated sessions FIRST, read the
+    per-request snapshot username, reject blank/anonymous usernames,
     re-check users.is_admin in PG, fail closed when the row is missing
     or the DB is unreachable. Cheap on the common path — a non-admin
     session (t.is_admin=false) answers false with NO db round trip. *)
 let is_verified_admin ~(t : t) () : bool =
-  if not t.is_admin then false
+  if t.delegated || not t.is_admin then false
   else
-    let uname = caller_username ~t () in
-    if uname = "anonymous" then false
+    let uname = String.trim (caller_username ~t ()) in
+    if uname = "" || uname = "anonymous" then false
     else
       match Auth_store.get_user_by_username t.store uname with
       | Some u -> u.Auth_store.is_admin

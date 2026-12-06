@@ -164,20 +164,8 @@ let stamp_package_bindings (t : Store_db.t) ~(package : string)
   | Some conn ->
       (try
       let exp_json = string_list_to_json exports in
-          let sql =
-            "UPDATE function_defs SET package = $2 " ^
-            "WHERE branch_id = $1 AND package IS NULL AND ( " ^
-            "  name = $2 " ^
-            "  OR name LIKE $2 || '/%' " ^
-            "  OR name = ANY (SELECT jsonb_array_elements_text($3::jsonb)) " ^
-            ")" in
-          let _ =
-            Store_db.exec conn
-              ~params:[ Pgx.Value.of_string t.branch_id;
-                        Pgx.Value.of_string package;
-                        Pgx.Value.of_string exp_json ]
-              sql
-          in
+          Tree_store.stamp_package_tree_nodes conn ~branch_id:t.branch_id
+            ~package ~exports_json:exp_json;
           ()
     with exn -> Store_db.reraise ~op:"stamp_package_bindings" exn)
 

@@ -416,6 +416,43 @@ let test_client_config () =
     Alcotest.(check (option string)) "model preserved"
       (Some "hf:local/dial") c2.model)
 
+let test_snapshot_full_and_conflict_copy () =
+  with_tmpdir (fun root ->
+    let lens = lens_of ~root in
+    record_snapshot_full ~lens ~branch:"admin/personal" ~generation:42L
+      ~semantics_version:2;
+    (match snapshot_full ~lens with
+     | Some (b, g, sem) ->
+         Alcotest.(check string) "branch" "admin/personal" b;
+         Alcotest.(check int64) "generation" 42L g;
+         Alcotest.(check int) "semantics_version" 2 sem
+     | None -> Alcotest.fail "snapshot_full None");
+    (* legacy snapshot accessor still works *)
+    (match snapshot ~lens with
+     | Some (b, g) ->
+         Alcotest.(check string) "legacy branch" "admin/personal" b;
+         Alcotest.(check int64) "legacy gen" 42L g
+     | None -> Alcotest.fail "snapshot None");
+    (* keep-both conflict copy preserves original and writes .ppconflict-<stamp> *)
+    let path = "data.u." ^ enc_label "admin" ^ ".file.doc1" in
+    let orig_env =
+      Yojson.Safe.to_string
+        (`Assoc [ ("v", `Int 1); ("kind", `String "datum");
+                  ("path", `String path); ("type", `String "file");
+                  ("body", `Assoc [ ("name", `String "readme.md") ]);
+                  ("author", `String "admin"); ("hash", `String "hsrv");
+                  ("created_at", `String "t"); ("updated_at", `String "t") ])
+    in
+    ignore (materialize ~lens orig_env);
+    let copy_path =
+      materialize_conflict_copy ~lens ~path ~stamp:"20261205"
+        ~envelope_json:orig_env
+    in
+    Alcotest.(check string) "conflict copy path"
+      (path ^ ".ppconflict-20261205") copy_path;
+    Alcotest.(check bool) "original still present" true (get ~lens path <> None);
+    Alcotest.(check bool) "conflict copy present" true (get ~lens copy_path <> None))
+
 let () =
   Random.self_init ();
   Alcotest.run "lens_store"
@@ -432,6 +469,8 @@ let () =
          ; Alcotest.test_case "node_manifest" `Quick test_node_manifest
          ; Alcotest.test_case "delete_node" `Quick test_delete_node
          ; Alcotest.test_case "base_manifest" `Quick test_base_manifest
-         ; Alcotest.test_case "lens_fetch_first" `Quick test_lens_fetch_first ])
+         ; Alcotest.test_case "lens_fetch_first" `Quick test_lens_fetch_first
+         ; Alcotest.test_case "snapshot_full_and_conflict_copy" `Quick
+             test_snapshot_full_and_conflict_copy ])
     ; ("client-config", [ Alcotest.test_case "record_and_preserve" `Quick test_client_config ])
     ]

@@ -122,6 +122,37 @@ let m5_tests = [
     Alcotest.(check (option (list string)))
       "params" None
       (Pricklypear_image_lib.Agent_tools.lambda_params e));
+  ("help_text renders Special_forms.catalog + discovery loop", `Quick, fun () ->
+    let contains ~sub s =
+      let n = String.length sub and m = String.length s in
+      let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+      n = 0 || go 0
+    in
+    let h = Pricklypear_image_lib.Agent_tools.help_text () in
+    List.iter
+      (fun (e : Pricklypear_lisp.Special_forms.entry) ->
+        Alcotest.(check bool) ("lists special form " ^ e.name) true
+          (contains ~sub:e.name h))
+      Pricklypear_lisp.Special_forms.catalog;
+    List.iter
+      (fun needle ->
+        Alcotest.(check bool) ("orientation mentions " ^ needle) true
+          (contains ~sub:needle h))
+      [ "(list-packages)"; "(describe"; "(apropos-docs"; "(function-doc"
+      ; "(docs-missing"; "(app-check"; "(verify-route"; "(quiet!"; "(agent-profile" ]);
+  ("help_text topic returns special-form card or prim badge", `Quick, fun () ->
+    let contains ~sub s =
+      let n = String.length sub and m = String.length s in
+      let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
+      n = 0 || go 0
+    in
+    let def_card = Pricklypear_image_lib.Agent_tools.help_text ~topic:"define" () in
+    Alcotest.(check bool) "define is special form" true (contains ~sub:"special form" def_card);
+    Alcotest.(check bool) "define has arity" true (contains ~sub:"arity:" def_card);
+    let prim_card = Pricklypear_image_lib.Agent_tools.help_text ~topic:"describe" () in
+    Alcotest.(check bool) "describe has db-read badge" true (contains ~sub:"[db-read]" prim_card);
+    let miss_card = Pricklypear_image_lib.Agent_tools.help_text ~topic:"no-such-xyz" () in
+    Alcotest.(check bool) "unknown points to describe" true (contains ~sub:"(describe" miss_card));
 ]
 
 let () =

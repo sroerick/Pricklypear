@@ -157,6 +157,7 @@ BEGIN
     'tree_nodes',         -- the fixture rows themselves
     'data_spaces',        -- fixture: the closed member space row
     'data_space_members', -- fixture: alice's membership row
+    'data_public_types',  -- fixture: 055 declared-public row type
     'tree_versions',      -- 019/038 version shadow (append-only)
     'function_defs',      -- 009 tree_from_nodes: kind fn
     'type_defs',          -- 009 tree_from_nodes: kind type
@@ -178,7 +179,8 @@ BEGIN
   -- so this adds no reach; it is what the trigger does to itself.
   FOREACH v_tbl IN ARRAY ARRAY[
     'tree_branches', 'tree_generations', 'branch_generations',
-    'function_defs', 'type_defs', 'view_bindings', 'data_rows'
+    'function_defs', 'type_defs', 'view_bindings', 'data_rows',
+    'data_public_types', 'data_space_types'
   ] LOOP
     CONTINUE WHEN to_regclass(format('public.%I', v_tbl)) IS NULL;
     EXECUTE format('GRANT SELECT ON public.%I TO deploy', v_tbl);
