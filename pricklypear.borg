@@ -614,7 +614,8 @@
  )
  (section notes
   (doc "Book chapter — outline-first notes (org/roam/obsidian-shaped); full text inlined from borge/notes.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12 EVIDENCE: outline-actions, garden-import, tree-cutover, and unified-todos implemented and verified via image/test/notes_chapter_test.ml, tests/pp_book_document_subtypes.ml, scripts/verify_plugins.sh, and borge lint pp; notes-path-migration remains in-progress until live storage migration runs on prod tree_nodes.|) *)
   (execution
    (scope m1)
    (kind code))
