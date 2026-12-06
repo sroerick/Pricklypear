@@ -844,15 +844,46 @@ type conflict_resolution = {
   conflict_copy : (string * Yojson.Safe.t) option;
 }
 
-(** Resolve a single node conflict according to [policy]. Every resolution
-    produces a non-empty [obituary] string (the obituary rule applies to sync
-    losses — nothing is ever silently dropped). Pure — no DB. *)
-let resolve_conflict ~(policy : type_merge_policy) ~(path : string)
+let policy_of_node_kind (kind : string) : type_merge_policy =
+  match Security_high.Convergent.semantics_of_kind kind with
+  | Security_high.Convergent.Union_and_order ->
+      { default_strategy = `Semantic
+      ; field_policies =
+          [ ("body", Merge_three_way_text)
+          ; ("text", Merge_three_way_text)
+          ; ("tags", Merge_set_union)
+          ; ("children", Merge_set_union)
+          ; ("items", Merge_set_union)
+          ]
+      }
+  | Security_high.Convergent.Lww_logical_clock -> default_lww_policy
+  | Security_high.Convergent.Conflict_and_surface ->
+      { default_strategy = `Keep_both; field_policies = [] }
+
+(** Resolve a single node conflict according to [policy] (or the typed
+    per-kind convergence policy when [?kind] is supplied with
+    [default_lww_policy]). Every resolution produces a non-empty [obituary]
+    string (the obituary rule applies to sync losses — nothing is ever
+    silently dropped). When [ours_clock] and [theirs_clock] are provided,
+    logical-clock ordering arbitrates instead of wall clock. Pure — no DB. *)
+let resolve_conflict ~(policy : type_merge_policy) ?(kind : string option)
+    ?(ours_clock : Security_high.Convergent.logical_clock option)
+    ?(theirs_clock : Security_high.Convergent.logical_clock option)
+    ~(path : string)
     ?(stamp : string = "conflict")
     ~(base_body : Yojson.Safe.t) ~(ours_body : Yojson.Safe.t)
     ~(theirs_body : Yojson.Safe.t) ~(ours_updated : float)
     ~(theirs_updated : float option) () : conflict_resolution =
-  let client_newer = lww_client_wins theirs_updated ours_updated in
+  let policy =
+    match kind with
+    | Some k when policy = default_lww_policy -> policy_of_node_kind k
+    | _ -> policy
+  in
+  let client_newer =
+    match (ours_clock, theirs_clock) with
+    | Some oc, Some tc -> Security_high.Convergent.compare_clock tc oc > 0
+    | _ -> lww_client_wins theirs_updated ours_updated
+  in
   match policy.default_strategy with
   | `Keep_both ->
       let copy_path = conflict_copy_path ~path ~stamp in
@@ -1164,4 +1195,205 @@ let json_of_plan (plans : plan list) : string =
                   `Assoc [ ("path", `String path); ("outcome", `String tag); ("detail", detail) ])
                 plans)
          ) ])
+
+(* ==================================================================
+   HIGH-LEVEL SECURITY WIRING (signing, partition, convergent, exit,
+   residences — pp/borge/security.borg#laws/high-level)
+   ================================================================== *)
+
+let compute_head_hash = Security_high.Signing.compute_head_hash
+let sign_manifest = Security_high.Signing.sign_manifest
+let verify_signed_manifest = Security_high.Signing.verify_signed_manifest
+let signed_manifest_to_yojson = Security_high.Signing.signed_manifest_to_yojson
+let signed_manifest_of_yojson = Security_high.Signing.signed_manifest_of_yojson
+let sign_branch_root = Security_high.Signing.sign_branch_root
+let verify_branch_root = Security_high.Signing.verify_branch_root
+
+(** Partition trust-boundary admission: verify peer's Ed25519-signed
+    manifest, migration-027 root hash, optional trusted peer keys, and
+    monotonic generation BEFORE planning a three-way merge. *)
+let admit_peer_manifest
+    ?(trusted_pubs : Mirage_crypto_ec.Ed25519.pub list option)
+    ?(last_seen_gen : int64 option)
+    ?(expected_hashes : (string * string) list option)
+    ~(base : manifest) ~(ours : manifest)
+    (peer_sm : Security_high.Signing.signed_manifest) :
+    (plan list * Security_high.Partition.peer_merge_verdict, string) result =
+  match
+    Security_high.Partition.verify_peer_merge_boundary ?trusted_pubs
+      ?last_seen_gen ?expected_hashes peer_sm
+  with
+  | Error e -> Error e
+  | Ok verdict ->
+      let plans = plan_of base ours verdict.verified_manifest in
+      Ok (plans, verdict)
+
+(** Convergent replication admission: verify Ed25519 signature +
+    migration-027 root_hash AND reject stale-generation replay via
+    [tracker] before running [plan_of]. *)
+let reconcile_signed_manifest
+    ~(tracker : Security_high.Convergent.generation_tracker)
+    ?(expected_pub : Mirage_crypto_ec.Ed25519.pub option)
+    ~(base : manifest) ~(ours : manifest)
+    (sm : Security_high.Signing.signed_manifest) :
+    (plan list * Mirage_crypto_ec.Ed25519.pub, string) result =
+  match
+    Security_high.Convergent.verify_fresh_manifest ~tracker ?expected_pub sm
+  with
+  | Error e -> Error e
+  | Ok pub ->
+      let plans = plan_of base ours (normalize sm.manifest) in
+      Ok (plans, pub)
+
+(** Read nodes under [prefixes] from [store] as [Security_high.Exit.exported_node]
+    values when a DB connection is live. *)
+let read_exit_nodes (store : Store.t) ~(prefixes : string list) :
+    Security_high.Exit.exported_node list =
+  match Store.conn_of store with
+  | None -> []
+  | Some conn ->
+      List.concat_map
+        (fun prefix ->
+          let rows =
+            Store_db.exec conn
+              ~params:[ Pgx.Value.of_string prefix ]
+              "SELECT path::text, kind, type_name, (payload->'body')::text, \
+               hash, author, updated_at::text \
+               FROM tree_nodes WHERE path <@ $1::ltree ORDER BY path::text ASC"
+          in
+          List.filter_map
+            (function
+              | [ p; k; ty; b; h; a; u ] -> (
+                  match
+                    ( Pgx.Value.to_string p,
+                      Pgx.Value.to_string k,
+                      Pgx.Value.to_string ty,
+                      Pgx.Value.to_string h )
+                  with
+                  | Some path, Some kind, Some type_name, Some hash ->
+                      let body =
+                        match Pgx.Value.to_string b with
+                        | Some s -> (
+                            try Yojson.Safe.from_string s
+                            with _ -> `String s)
+                        | None -> `Assoc []
+                      in
+                      let author =
+                        Pgx.Value.to_string a |> Option.value ~default:""
+                      in
+                      let updated_at =
+                        Pgx.Value.to_string u |> Option.value ~default:""
+                      in
+                      Some
+                        { Security_high.Exit.path;
+                          kind;
+                          type_name;
+                          body;
+                          hash;
+                          author;
+                          updated_at }
+                  | _ -> None)
+              | _ -> None)
+            rows)
+        prefixes
+
+(** Create a signed single-file offline exit bundle (LAW 5) for [owner].
+    Reads nodes from [store] when [?nodes] is omitted and a DB is live. *)
+let export_exit_bundle (store : Store.t)
+    ~(priv : Mirage_crypto_ec.Ed25519.priv) ~(owner : string)
+    ~(branch : string) ?(generation : int64 option)
+    ?(exported_at : string = "offline")
+    ?(packages : Security_high.Exit.exported_package list = [])
+    ?(nodes : Security_high.Exit.exported_node list option) () :
+    Security_high.Exit.exit_bundle =
+  let nodes =
+    match nodes with
+    | Some ns -> ns
+    | None ->
+        let prefix = "data.u." ^ Tree_store.enc_label owner in
+        read_exit_nodes store ~prefixes:[ prefix ]
+  in
+  let gen =
+    match generation with
+    | Some g -> g
+    | None -> (
+        let bid = Store.current_branch_id store in
+        match Store.current_generation store ~branch_id:bid with
+        | Some n -> n
+        | None -> 0L)
+  in
+  Security_high.Exit.create_bundle ~priv ~owner ~branch ~generation:gen
+    ~exported_at ~packages ~nodes ()
+
+(** Verify an exit bundle offline using ONLY public key. *)
+let verify_exit_bundle ?(expected_pub : Mirage_crypto_ec.Ed25519.pub option)
+    (b : Security_high.Exit.exit_bundle) :
+    (Mirage_crypto_ec.Ed25519.pub, string) result =
+  Security_high.Exit.verify_bundle ?expected_pub b
+
+(** Ingest an encoded single-file exit bundle completely offline. Verifies
+    the Ed25519 signature, package digests, and migration-027 tree_root_hash
+    BEFORE touching [store]. Returns the verified bundle on success. *)
+let ingest_exit_bundle (store : Store.t)
+    ?(expected_pub : Mirage_crypto_ec.Ed25519.pub option)
+    ?(apply_to_store : bool = false) (raw_bundle : string) :
+    (Security_high.Exit.exit_bundle * int, string) result =
+  match Security_high.Exit.decode_bundle raw_bundle with
+  | Error e -> Error e
+  | Ok bundle -> (
+      match Security_high.Exit.verify_bundle ?expected_pub bundle with
+      | Error e -> Error e
+      | Ok _pub ->
+          if not apply_to_store then Ok (bundle, 0)
+          else
+            match Store.conn_of store with
+            | None -> Ok (bundle, 0)
+            | Some conn ->
+                let applied =
+                  List.fold_left
+                    (fun n (node : Security_high.Exit.exported_node) ->
+                      let body_json = Yojson.Safe.to_string node.body in
+                      if node.kind = "datum" then (
+                        ignore
+                          (Tree_store.upsert_datum conn ~path:node.path
+                             ~type_name:node.type_name ~body_json
+                             ~author:node.author ~rank:None);
+                        n + 1)
+                      else (
+                        ignore
+                          (Tree_store.upsert_hier conn ~path:node.path
+                             ~kind:node.kind ~type_name:node.type_name
+                             ~body_json ~author:node.author ~rank:None);
+                        n + 1))
+                    0 bundle.nodes
+                in
+                Ok (bundle, applied))
+
+(** Admit a residence write fenced by the branch's monotonic [def_gen] and
+    verified against [owner_pub] and [revocations]. *)
+let admit_residence_write (store : Store.t)
+    ~(owner_pub : Mirage_crypto_ec.Ed25519.pub)
+    ~(revocations : Security_high.Residences.revocation_list)
+    ~(registry : Security_high.Residences.residence_registry)
+    ~(tok : Security_high.Residences.residence_token) ~(branch_id : string)
+    ~(write_gen : int64) ?(default_def_gen : int64 = 0L)
+    ~(is_code_write : bool) ~(now : float) () : (unit, string) result =
+  let current_def_gen =
+    match Store.current_generation store ~branch_id with
+    | Some g -> g
+    | None -> default_def_gen
+  in
+  Security_high.Residences.admit_write ~owner_pub ~revocations ~registry ~tok
+    ~branch_id ~write_gen ~current_def_gen ~is_code_write ~now ()
+
+(** Admit a snapshot-pinned effect against the store's current [def_gen]. *)
+let admit_snapshot_pinned_effect (store : Store.t)
+    ?(default_def_gen : int64 = 0L)
+    (eff : Security_high.Residences.pinned_effect) : (unit, string) result =
+  let current_def_gen =
+    match Store.current_generation store ~branch_id:eff.branch_id with
+    | Some g -> g
+    | None -> default_def_gen
+  in
+  Security_high.Residences.admit_pinned_effect ~current_def_gen eff
 

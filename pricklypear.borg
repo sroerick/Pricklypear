@@ -894,7 +894,7 @@
         Owns the threat model and the laws; each mechanism it names
         is owned by its own chapter. Full text inlined from
         borge/security.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

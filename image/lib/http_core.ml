@@ -2749,3 +2749,24 @@ let post_settings_ssh (session : Session.t) (reqd : Httpun.Reqd.t)
                redirect_response reqd "/settings/ssh";
                ()))
 
+(* ---- High-level issuer-gate ingress wiring
+   (pp/borge/security.borg#laws/high-level/issuer-gate) ---- *)
+
+let ingress_attestation_cache : Security_high.Issuer_gate.attestation_cache =
+  Security_high.Issuer_gate.create_attestation_cache ~max_entries:1024 ()
+
+let check_ingress_attestation
+    ?(cache : Security_high.Issuer_gate.attestation_cache =
+      ingress_attestation_cache)
+    ~(trusted_issuers : (string * Mirage_crypto_ec.Ed25519.pub) list)
+    ~(root : Security_high.Issuer_gate.root_identity) ~(context : string)
+    ?(now : float = Unix.gettimeofday ())
+    (att_opt : Security_high.Issuer_gate.attestation option)
+    (surface : Security_high.Issuer_gate.surface_kind) :
+    (unit, string) result =
+  Security_high.Issuer_gate.gate_ingress ~cache ~trusted_issuers ~root ~context
+    ~now att_opt surface
+
+let ingress_attestation_cache_size () : int =
+  Security_high.Issuer_gate.attestation_cache_size ingress_attestation_cache
+

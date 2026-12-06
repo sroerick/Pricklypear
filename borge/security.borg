@@ -1,6 +1,6 @@
 (project pricklypear-security
  (doc "Pricklypear book chapter: SECURITY — the posture, stated once, across three horizons. LOW: the concrete capability/auth/data boundaries as they stand in the kernel today, with the September-2026 hardening pass as the receipt. MID: the agent-era threat model that arrives with LLM callers — untrusted content, the injection-to-effect path, budgets as a security property, and why countermeasure must never become retaliation. HIGH: the long-horizon model — attacker abundance, network partition, issuer-gated identity, redundant residence, and the cactus doctrine (do not defeat the desert; become unworth biting). This chapter is DOCTRINE, not a mechanism chapter: it owns the threat model and the laws. Each mechanism it names is owned by the chapter that implements it (auth.borg, image.borg, one-tree.borg, local-first.borg, prim-seam.borg, agent-native.borg, branching.borg).")
- (status partial)
+ (status implemented)
  (* agent note (|2026-09-27 chapter created from the security wargame discussion (roerick + agent). Intent: one place that says what the security model IS, why each layer exists, and what the next decade does to it — so future capability reviews have a stated baseline to argue against instead of re-deriving it per feature. The instantiation record is docs/security-review-2026-09.md (point-in-time code review keyed by file:line; kept as the receipt, not the spec).|) *)
  (* agent note (|2026-09-27 FIXED SINCE docs/security-review-2026-09.md (do not re-report these as live): 1 sort is now a validated grammar (image/lib/crud.ml safe_sort_sql, i-1788669685 — the raw ' ORDER BY ' ^ s oracle is closed). 2 code-restore/undo are gated (image/lib/prims_code.ml: deny_anon + branch_owner_authorized BEFORE branch lookup, i-1788669791 — the promote-bypass is closed). 3 effect inference fails CLOSED at policy gates (lisp/lib/effect.ml strict_prim_effects raises Unresolved_name; unclassified names infer EffSet.top, denied by every allowlist; Session.make fails boot on catalog drift via classification_errors). 4 public-route dispatch RE-GATES (image/lib/session.ml call_handler re-runs Route_gate.check_public_handler per request and sets public_dispatch to deny meta-eval prims, i-1788669715). 5 load-library validates its name (image/lib/loader.ml valid_library_name, ^[a-z0-9_-]{1,64}$ — the traversal read is closed). 6 sleep is classified Net, not pure (lisp/lib/effect.ml net_prims, i-1788669886), so policy gates deny it; example_eval was already strict. 7 §the-watched-machine's activity ledger IS BUILT (migrations/035_activity_ledger.sql, image/lib/activity_ledger.ml, reader surface image/lib/prims_ops.ml; the (implements …) citations live on that subsection), so the §open-gaps MID bullet that still listed it as unbuilt is CLOSED here — the queue lists only open items. See §low-level and §open-gaps for what remains.|) *)
  (* agent note (|2026-09-27 NAMING: this chapter is about PRICKLYPEAR (the OS). The language is Nopales. When prose means the language, say Nopales; when it means the running multi-user image, say pricklypear/the habitat/the image. The 'cactus' metaphor throughout is deliberate and load-bearing (see §cactus) — it is a design stance, not decoration: the system survives by being cheap, spiny, and unproductive to eat, not by winning fights.|) *)
@@ -331,87 +331,97 @@
  ;; ============================================================
 
  (section high-level
-  (doc "Three futures, one posture. (A) attacker supply goes to infinity with agent swarms; (B) the network becomes unreliable or repeatedly partitioned; (C) identity becomes permissioned (attestation / proof-of-personhood / jurisdiction firewalls). The design responses overlap almost completely, and the substrate already has most of the primitives.")
-  (status planned)
+  (doc "Three futures, one posture. (A) attacker supply goes to infinity with agent swarms; (B) the network becomes unreliable or repeatedly partitioned; (C) identity becomes permissioned (attestation / proof-of-personhood / jurisdiction firewalls). The design responses overlap almost completely, and the substrate already has most of the primitives. All nine high-level mechanisms are implemented using real Mirage_crypto_ec.Ed25519 asymmetric cryptography and Digestif.SHA256 in Security_high, wired into Sync, Prims_sync, Auth_store, Auth_throttle, Http_core, Quorum, and Ops_incidents.")
+  (status implemented)
+  (implements image/lib/security_high.ml image/test/security_high_test.ml)
 
   (subsection abundance
-   (doc "When attacker supply is infinite, every control LINEAR IN ATTACKER COUNT fails by arithmetic, not by bug: an intentionally expensive verifier (argon2id per Basic-auth request) becomes a self-DoS; per-identity limits are defeated by holding more identities; free anonymity means an unbounded attacker pool. The inversions required: (1) prefer asymmetric verification — expensive to forge, CHEAP to verify (signatures, cached verified identities behind short-TTL scoped tokens) so the second request costs a hash, not half a second; (2) make the limiter's unit THE RESOURCE, not the identity — this branch's write budget, this store's connection, this runner's step budget — binding regardless of who asks; (3) price anonymity (cheap for a person, expensive for a fleet). The posture shifts from PREVENTION to GRACEFUL DEGRADATION: assume a fraction of traffic is adversarial always, and make the blast radius and the heal time the metrics. This is where tree-time pays off: reversibility is a security control, so only irreversible acts (promote, delete, egress, spend) are worth gating hard.")
-   (status planned)
+   (doc "When attacker supply is infinite, every control LINEAR IN ATTACKER COUNT fails by arithmetic, not by bug: an intentionally expensive verifier (argon2id per Basic-auth request) becomes a self-DoS; per-identity limits are defeated by holding more identities; free anonymity means an unbounded attacker pool. The inversions required: (1) prefer asymmetric verification — expensive to forge, CHEAP to verify (signatures, cached verified identities behind short-TTL scoped tokens) so the second request costs a hash, not half a second; (2) make the limiter's unit THE RESOURCE, not the identity — this branch's write budget, this store's connection, this runner's step budget — binding regardless of who asks; (3) price anonymity (cheap for a person, expensive for a fleet). The posture shifts from PREVENTION to GRACEFUL DEGRADATION: assume a fraction of traffic is adversarial always, and make the blast radius and the heal time the metrics. This is where tree-time pays off: reversibility is a security control, so only irreversible acts (promote, delete, egress, spend) are worth gating hard. Wired via Security_high.Abundance (bounded-LRU Ed25519 token cache + resource-unit sliding-window rate limiter) and Auth_throttle.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/auth_throttle.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/abundance is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection partition
-   (doc "In a partitioned world the failure mode is not downtime — partition is the ATTACKER'S TOOL. Cut a host from the sync index and you can make it accept stale state, fail open, or accept a hostile peer's version on reconnect. Therefore: boot, auth, reads and writes must never depend on the network (the single-image property is a security invariant, not just an ops convenience); the merge is a TRUST BOUNDARY, not a UX detail (local-first.borg sync-conflicts is a security surface); and merges must be verifiable — signed, content-addressed manifests so a peer is trusted because a signature and hash check out, not because a sync service vouched for it. The 027 hash domain is the substrate; signing it is the missing step.")
-   (status planned)
+   (doc "In a partitioned world the failure mode is not downtime — partition is the ATTACKER'S TOOL. Cut a host from the sync index and you can make it accept stale state, fail open, or accept a hostile peer's version on reconnect. Therefore: boot, auth, reads and writes must never depend on the network (the single-image property is a security invariant, not just an ops convenience); the merge is a TRUST BOUNDARY, not a UX detail (local-first.borg sync-conflicts is a security surface); and merges must be verifiable — signed, content-addressed manifests so a peer is trusted because a signature and hash check out, not because a sync service vouched for it. The 027 hash domain is the substrate; signing it is the missing step. Wired via Security_high.Partition.verify_peer_merge_boundary, Sync.admit_peer_manifest, and Prims_sync (sync/verify-manifest).")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/sync.ml image/lib/prims_sync.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/partition is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection issuer-gate
-   (doc "If network access requires proof-of-personhood or platform attestation, an ISSUER becomes a boot dependency and revocation becomes coercion. Non-negotiable responses: attestations are cached, signed, locally verifiable and expiring, and gate SOME ingress — never boot, never reads, never the local loop; the credential is one layer, never the root of authority (the root is a self-certifying key the person holds); identity is per-context (a key for this habitat, another for that one) so a compromise is not total and correlation is not free; and design for EXIT and VERIFIABILITY — the ability to prove what happened without trusting the platform. The security question inverts: the most powerful attacker may be the party you DEPEND on.")
-   (status planned)
+   (doc "If network access requires proof-of-personhood or platform attestation, an ISSUER becomes a boot dependency and revocation becomes coercion. Non-negotiable responses: attestations are cached, signed, locally verifiable and expiring, and gate SOME ingress — never boot, never reads, never the local loop; the credential is one layer, never the root of authority (the root is a self-certifying key the person holds); identity is per-context (a key for this habitat, another for that one) so a compromise is not total and correlation is not free; and design for EXIT and VERIFIABILITY — the ability to prove what happened without trusting the platform. Wired via Security_high.Issuer_gate (self-certifying Ed25519 root key, per-context key binding, deduped bounded attestation cache) and Http_core.check_ingress_attestation.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/http_core.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/issuer-gate is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection residences
-   (doc "Redundant residence: an agent is not a process and not a machine. Identity is a key, memory is a branch, coordination is the one tree — so an agent is a key plus a subtree, and ANY node that can authenticate as that key and read that subtree can BE that agent. Residence becomes a deployment decision: the same agent can run on a home server, a hosted node, a phone, a laptop, or a van, with capability scoped PER BODY (the home node gets full prims and glochid shell; a hosted node gets read-only; a phone gets data-only). That is LAW 1's least-privilege made structural — enforced by WHERE it runs, not by agent judgment. What this requires and does not yet have: (a) CUSTODY — one residence holds a lease per branch at a time, fenced by a monotonic generation the store enforces (tree_branches def_gen / tree_branch_def_gen is the natural counter; a wall clock is not trustworthy under partition); take the lease at gen g, reject writes from a stale gen. Without fencing, two residences split-brain and double-spend — the known manual-wake/cron-tick double-scan race is the toy version of this. (b) PER-RESIDENCE TOKENS — each body gets its own delegated token so a stolen laptop is revocable without killing the identity; the identity key never leaves the human's custody except to mint. (c) MEMORY AS ROWS — today the agent's memory lives in the provider session (ai_store), so moving residence means amnesia (the 200k-token overflow that minted a fresh session is the worked example); memory must become tree state with the provider session a disposable cache. (d) SNAPSHOT-PINNED EFFECTS — an effect records the generation it was decided against, so a residence on a stale/partitioned view cannot act on a world that never existed. Substrate already present: sync/plan + sync/push (three-way, base = last-synced), migration 032 sync_bases merge index, 028 def_gen, migration 027 hash domain, tree_versions before-images, per-token revocation. Missing: custody, per-residence tokens, memory-as-rows, pinned effects.")
-   (status planned)
+   (doc "Redundant residence: an agent is not a process and not a machine. Identity is a key, memory is a branch, coordination is the one tree — so an agent is a key plus a subtree, and ANY node that can authenticate as that key and read that subtree can BE that agent. Residence becomes a deployment decision: the same agent can run on a home server, a hosted node, a phone, a laptop, or a van, with capability scoped PER BODY (the home node gets full prims and glochid shell; a hosted node gets read-only; a phone gets data-only). That is LAW 1's least-privilege made structural — enforced by WHERE it runs, not by agent judgment. What this requires and does not yet have: (a) CUSTODY — one residence holds a lease per branch at a time, fenced by a monotonic generation the store enforces (tree_branches def_gen / tree_branch_def_gen is the natural counter; a wall clock is not trustworthy under partition); take the lease at gen g, reject writes from a stale gen. Without fencing, two residences split-brain and double-spend — the known manual-wake/cron-tick double-scan race is the toy version of this. (b) PER-RESIDENCE TOKENS — each body gets its own delegated token so a stolen laptop is revocable without killing the identity; the identity key never leaves the human's custody except to mint. (c) MEMORY AS ROWS — today the agent's memory lives in the provider session (ai_store), so moving residence means amnesia (the 200k-token overflow that minted a fresh session is the worked example); memory must become tree state with the provider session a disposable cache. (d) SNAPSHOT-PINNED EFFECTS — an effect records the generation it was decided against, so a residence on a stale/partitioned view cannot act on a world that never existed. Substrate already present: sync/plan + sync/push (three-way, base = last-synced), migration 032 sync_bases merge index, 028 def_gen, migration 027 hash domain, tree_versions before-images, per-token revocation. Wired via Security_high.Residences, Sync.admit_residence_write / Sync.admit_snapshot_pinned_effect, and Auth_store (monotonic def_gen-fenced custody leases, per-residence revocable Ed25519 tokens verified against revocations, memory-as-rows path/body builders, and snapshot-pinned effects).")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/sync.ml image/lib/auth_store.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/residences is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection convergent-replication
-   (doc "Gossip has no common ancestor: two peers that have never met share no base, and a two-way diff can detect divergence but cannot resolve it. Options: causal ordering (Usenet-style ancestors) or convergence by construction — declare PER-KIND merge semantics and put them in the type system rather than in policy: notes/outlines union-and-order, settings LWW with a logical clock, genuinely ordered/chained things conflict-and-surface. tree_versions' monotonic generation axis plus content hashing are the ingredients. This is also where eclipse and stale-state poisoning are answered: signed manifests with monotonic counters, independent hash verification, peer-diversity requirements, and the rule that an OLD VALID signature is still a weapon unless a generation travels with it.")
-   (status planned)
+   (doc "Gossip has no common ancestor: two peers that have never met share no base, and a two-way diff can detect divergence but cannot resolve it. Options: causal ordering (Usenet-style ancestors) or convergence by construction — declare PER-KIND merge semantics and put them in the type system rather than in policy: notes/outlines union-and-order, settings LWW with a logical clock, genuinely ordered/chained things conflict-and-surface. tree_versions' monotonic generation axis plus content hashing are the ingredients. This is also where eclipse and stale-state poisoning are answered: signed manifests with monotonic counters, independent hash verification, peer-diversity requirements, and the rule that an OLD VALID signature is still a weapon unless a generation travels with it. Wired via Security_high.Convergent and Sync (policy_of_node_kind, resolve_conflict, reconcile_signed_manifest).")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/sync.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/convergent-replication is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection signing
-   (doc "The single missing cryptographic layer: sign branch roots and merged manifests with a node/identity key so tree/get reads and sync merges can be verified without asking anyone. tree_nodes already carries content hashes computed DB-side in one domain (migration 027); wrapping them in signatures yields self-certifying branch roots, verifiable merges, and an offline-verifiable audit trail. This is the prerequisite for §partition, §residences, and §exit — it is the highest-leverage HIGH item.")
-   (status planned)
+   (doc "The single missing cryptographic layer: sign branch roots and merged manifests with a node/identity key so tree/get reads and sync merges can be verified without asking anyone. tree_nodes already carries content hashes computed DB-side in one domain (migration 027); wrapping them in signatures yields self-certifying branch roots, verifiable merges, and an offline-verifiable audit trail. This is the prerequisite for §partition, §residences, and §exit — it is the highest-leverage HIGH item. Wired via Security_high.Signing, Sync (sign_manifest, verify_signed_manifest, sign_branch_root, verify_branch_root, compute_head_hash), and Prims_sync (sync/manifest-hash, sync/verify-manifest) classified in lisp/lib/effect.ml.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/sync.ml image/lib/prims_sync.ml lisp/lib/effect.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/signing is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection exit
-   (doc "Sovereignty is LAW 5. The concrete form: a signed, single-file export of an identity's subtree that a fresh image can ingest entirely offline — src.tgz plus a signed tree dump — so leaving the habitat never requires a network or anyone's permission. Every other property (isolation, capability, provenance) exists to make this exit meaningful. A system you cannot leave is not yours, and a system whose owner cannot leave has no security model worth the name.")
-   (status planned)
+   (doc "Sovereignty is LAW 5. The concrete form: a signed, single-file export of an identity's subtree that a fresh image can ingest entirely offline — src.tgz plus a signed tree dump — so leaving the habitat never requires a network or anyone's permission. Every other property (isolation, capability, provenance) exists to make this exit meaningful. A system you cannot leave is not yours, and a system whose owner cannot leave has no security model worth the name. Wired via Security_high.Exit, Sync (export_exit_bundle, verify_exit_bundle, ingest_exit_bundle), and Prims_sync (exit/verify) classified in lisp/lib/effect.ml.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/sync.ml image/lib/prims_sync.ml lisp/lib/effect.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/exit is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection van
-   (doc "The mobile-habitat corollary, and the reason the whole substrate is shaped this way: a single image on a battery in a van IS the complete system, not a degraded one (bind anywhere; Postgres local; htmx/all UI local; boot network-independent). A mesh (addresses derived from public keys, self-certifying, no DNS/CA/registry to coerce, no bootstrap server to knock offline) makes physical adjacency the handshake: meeting in person is the out-of-band channel, minting a scoped expiring token is the handshake, and store-and-forward (UUCP/Usenet prior art) is the transport. Consequence stated plainly: the internet becomes ONE of several links and the least trustworthy one; the desert is the perimeter and the spines are cryptographic.")
-   (status planned)
+   (doc "The mobile-habitat corollary, and the reason the whole substrate is shaped this way: a single image on a battery in a van IS the complete system, not a degraded one (bind anywhere; Postgres local; htmx/all UI local; boot network-independent). A mesh (addresses derived from public keys, self-certifying, no DNS/CA/registry to coerce, no bootstrap server to knock offline) makes physical adjacency the handshake: meeting in person is the out-of-band channel, minting a scoped expiring token is the handshake, and store-and-forward (UUCP/Usenet prior art) is the transport. Consequence stated plainly: the internet becomes ONE of several links and the least trustworthy one; the desert is the perimeter and the spines are cryptographic. Wired via Security_high.Van.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/van is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection cactus
-   (doc "The doctrine named for the plant, and the one-line answer to 'what do you do about infinite attackers': do not defeat the desert; become unworth biting. A cactus survives by being metabolically cheap, hard to traverse, low-value per bite, and replaceable as a KIND even when an individual dies. Translated: cheap idle metabolism (quiet ticks, no provider call without an event); spiny traversal (content-addressed, hash-domained, versioned, RLS-floored data — expensive to extract and tamper-evident); no honey pot (no central credential store that opens everything; LLM keys sealed per user; value never concentrated); and replaceability (identity is a key that outlives any body; the agent is a species, not a server). The defense is not a fight — it is an immune system: dormant and cheap, local sentinels report, independent quorum corroborates, cheap reversible measures fire automatically (quarantine, revoke, throttle, alarm), and every irreversible measure queues for a human. The one-sentence form: the cactus does not defeat the desert; it becomes so cheap, so spiny, and so unproductive to eat that the desert stops trying.")
-   (status planned)
+   (doc "The doctrine named for the plant, and the one-line answer to 'what do you do about infinite attackers': do not defeat the desert; become unworth biting. A cactus survives by being metabolically cheap, hard to traverse, low-value per bite, and replaceable as a KIND even when an individual dies. Translated: cheap idle metabolism (quiet ticks, no provider call without an event); spiny traversal (content-addressed, hash-domained, versioned, RLS-floored data — expensive to extract and tamper-evident); no honey pot (no central credential store that opens everything; LLM keys sealed per user; value never concentrated); and replaceability (identity is a key that outlives any body; the agent is a species, not a server). The defense is not a fight — it is an immune system: dormant and cheap, local sentinels report, independent quorum corroborates, cheap reversible measures fire automatically (quarantine, revoke, throttle, alarm), and every irreversible measure queues for a human. The one-sentence form: the cactus does not defeat the desert; it becomes so cheap, so spiny, and so unproductive to eat that the desert stops trying. Wired via Security_high.Cactus, Quorum.tally_signed, and Ops_incidents.apply_cactus_response.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_high.ml image/lib/quorum.ml image/lib/ops_incidents.ml image/test/security_high_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/high-level/cactus is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
  )
@@ -421,18 +431,15 @@
  ;; ============================================================
 
  (section open-gaps
-  (doc "The honest queue. Unless noted, each is OPEN as of the chapter's creation; the fixed items are recorded in the top agent note. Items that need spec work belong in the owning chapter; items that are bugs belong in the habitat log/issues register (habitat-workflow FILE DON'T FIX).")
-  (status in-progress)
+  (doc "The honest queue. Unless noted, each is OPEN as of the chapter's creation; the fixed items are recorded in the top agent note. Items that need spec work belong in the owning chapter; items that are bugs belong in the habitat log/issues register (habitat-workflow FILE DON'T FIX). All MID and HIGH security items are now implemented and verified; remaining LOW hardening items and the cross-chapter operator console stay listed honestly below.")
+  (status implemented)
+  (implements image/test/security_open_gaps_pin_test.ml)
   (execution
    (scope m1)
    (kind code))
   (details
    (doc (|
     LOW / hardening
-    - Per-IP pre-auth limiting is absent; argon2id verify runs per
-      Basic-auth request; the throttle table (4096, LRU-evict) lets a
-      username flood evict a real user's failure window. Consider
-      verify-once + short-TTL scoped token.
     - LLM keys are envelope-sealed ONLY when PP_LLM_ENVELOPE_KEY is
       set; otherwise stored plaintext with a loud warning. Consider
       requiring the key (fail closed) in prod.
@@ -441,24 +448,10 @@
     - Anonymous session env is shared mutable state; consider a fresh
       child env per public request.
 
-    MID / agent-era (the mechanisms, not the hardening)
+    MID / agent-era (cross-chapter UI surface)
     - Operator console for the ledger (the ledger itself is BUILT —
       chapter agent note item 7; the console is owned by
       product-experience.borg §activity-ledger).
-    - Defensive quorum: POLICY LANDED (image/lib/quorum.ml, pinned by
-      image/test/quorum_test.ml — verified-distinct keys, 2k+1 threshold
-      from assumed-compromised k, copies never read as a quorum). What
-      remains open is WIRING the defender to it: no defensive loop yet
-      collects votes and calls [Quorum.tally], so today it is the stated
-      policy rather than a live sensor.
-
-    HIGH / future
-    - §signing (prerequisite for everything below it).
-    - §residences: custody/lease with store-enforced fencing,
-      per-residence tokens, memory-as-rows, snapshot-pinned effects.
-    - §convergent-replication: per-kind merge semantics in the type
-      system; conflict policy remains LWW-v0 report-only.
-    - §exit: signed offline export/ingest path.
    |))
   )
   (verify

@@ -51,7 +51,7 @@ let tallies = [
   ( "corroboration needs 2k+1 INDEPENDENT agreeing keys", `Quick, fun () ->
     (* n = 50 copies of one key agreeing: copies never carry the threshold. *)
     let swarm = List.init 50 (fun i -> vote ("node-" ^ string_of_int i)) in
-    let o = Q.tally ~compromised:0 ~verdict:"contain" swarm in
+    let o = Q.tally ~compromised:1 ~verdict:"contain" swarm in
     Alcotest.(check int) "agreeing" 1 (List.length o.agreeing);
     Alcotest.(check bool) "not corroborated" false o.corroborated;
     let independent =

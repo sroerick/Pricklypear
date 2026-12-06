@@ -296,6 +296,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
                                           (List.rev (co_fails @ lww_fails))))
                              ; ("generation",
                                 `String (Int64.to_string gen))
+                             ; ("root_hash",
+                                `String (Sync.compute_head_hash server))
                              ; ("semantics_version",
                                 `Int Sync.current_semantics_version)
                              ]
@@ -391,6 +393,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
                                        (Sync.normalize merged)))
                            ; ("generation",
                               `String (Int64.to_string gen))
+                           ; ("root_hash",
+                              `String (Sync.compute_head_hash merged))
                            ; ("semantics_version",
                               `Int Sync.current_semantics_version)
                            ]
@@ -707,6 +711,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                    ; ("committed", `Bool true)
                    ; ("paths", `Int (List.length merged))
                    ; ("generation", `String (Int64.to_string gen))
+                   ; ("root_hash", `String (Sync.compute_head_hash merged))
                    ; ("semantics_version", `Int Sync.current_semantics_version)
                    ])))
       | _ ->
@@ -716,3 +721,147 @@ let register (t : t) (tbl : Primitives.t) : unit =
                     ( "sync/commit2"
                     , "need (lens)"
                     , "bad-args" ))))));
+
+  (* Pure migration-027 canonical manifest aggregate hash. *)
+  Primitives.register tbl "sync/manifest-hash"
+    (fun args ->
+      match args with
+      | [ cm ] -> (
+          match parse_manifest cm with
+          | Some m -> Pricklypear_lisp.Ast.VStr (Sync.compute_head_hash m)
+          | None ->
+              raise
+                (Pricklypear_lisp.Ast.Interp_error
+                   (Pricklypear_lisp.Ast.Prim_error
+                      ( "sync/manifest-hash",
+                        "manifest must be [[path, hash], ...]",
+                        "bad-args" ))))
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("sync/manifest-hash", "need (manifest)", "bad-args"))));
+
+  (* Offline Ed25519 signed-manifest verification using public key only. *)
+  Primitives.register tbl "sync/verify-manifest"
+    (fun args ->
+      let verify_with ~json_str ~expected_pub_b64 =
+        let expected_pub =
+          match expected_pub_b64 with
+          | None -> Ok None
+          | Some s -> (
+              match Security_high.Signing.pub_of_b64 s with
+              | Ok p -> Ok (Some p)
+              | Error e -> Error e)
+        in
+        match expected_pub with
+        | Error e ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("sync/verify-manifest", e, "denied")))
+        | Ok expected_pub -> (
+            let j =
+              try Yojson.Safe.from_string json_str
+              with Yojson.Json_error e ->
+                raise
+                  (Pricklypear_lisp.Ast.Interp_error
+                     (Pricklypear_lisp.Ast.Prim_error
+                        ("sync/verify-manifest", "bad JSON: " ^ e, "bad-args")))
+            in
+            match Sync.signed_manifest_of_yojson j with
+            | Error e ->
+                raise
+                  (Pricklypear_lisp.Ast.Interp_error
+                     (Pricklypear_lisp.Ast.Prim_error
+                        ("sync/verify-manifest", e, "denied")))
+            | Ok sm -> (
+                match Sync.verify_signed_manifest ?expected_pub sm with
+                | Error e ->
+                    raise
+                      (Pricklypear_lisp.Ast.Interp_error
+                         (Pricklypear_lisp.Ast.Prim_error
+                            ("sync/verify-manifest", e, "denied")))
+                | Ok _pub ->
+                    Pricklypear_lisp.Ast.VStr
+                      (Yojson.Safe.to_string
+                         (`Assoc
+                            [ ("valid", `Bool true);
+                              ("branch", `String sm.branch);
+                              ( "generation",
+                                `String (Int64.to_string sm.generation) );
+                              ("root_hash", `String sm.root_hash);
+                              ("signer_pub", `String sm.signer_pub_b64) ]))))
+      in
+      match args with
+      | [ Pricklypear_lisp.Ast.VStr json_str ] ->
+          verify_with ~json_str ~expected_pub_b64:None
+      | [ Pricklypear_lisp.Ast.VStr json_str;
+          Pricklypear_lisp.Ast.VStr pub_b64 ] ->
+          verify_with ~json_str ~expected_pub_b64:(Some pub_b64)
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ( "sync/verify-manifest",
+                    "need (signed-manifest-json [expected-pub-b64])",
+                    "bad-args" ))));
+
+  (* Offline Ed25519 exit-bundle verification using public key only (LAW 5). *)
+  Primitives.register tbl "exit/verify"
+    (fun args ->
+      let verify_with ~bundle_str ~expected_pub_b64 =
+        let expected_pub =
+          match expected_pub_b64 with
+          | None -> Ok None
+          | Some s -> (
+              match Security_high.Signing.pub_of_b64 s with
+              | Ok p -> Ok (Some p)
+              | Error e -> Error e)
+        in
+        match expected_pub with
+        | Error e ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error ("exit/verify", e, "denied")))
+        | Ok expected_pub -> (
+            match Security_high.Exit.decode_bundle bundle_str with
+            | Error e ->
+                raise
+                  (Pricklypear_lisp.Ast.Interp_error
+                     (Pricklypear_lisp.Ast.Prim_error
+                        ("exit/verify", e, "denied")))
+            | Ok b -> (
+                match Sync.verify_exit_bundle ?expected_pub b with
+                | Error e ->
+                    raise
+                      (Pricklypear_lisp.Ast.Interp_error
+                         (Pricklypear_lisp.Ast.Prim_error
+                            ("exit/verify", e, "denied")))
+                | Ok _pub ->
+                    Pricklypear_lisp.Ast.VStr
+                      (Yojson.Safe.to_string
+                         (`Assoc
+                            [ ("valid", `Bool true);
+                              ("owner", `String b.owner);
+                              ("branch", `String b.branch);
+                              ( "generation",
+                                `String (Int64.to_string b.generation) );
+                              ("node_count", `Int (List.length b.nodes));
+                              ("package_count", `Int (List.length b.packages));
+                              ("tree_root_hash", `String b.tree_root_hash);
+                              ("signer_pub", `String b.signer_pub_b64) ]))))
+      in
+      match args with
+      | [ Pricklypear_lisp.Ast.VStr bundle_str ] ->
+          verify_with ~bundle_str ~expected_pub_b64:None
+      | [ Pricklypear_lisp.Ast.VStr bundle_str;
+          Pricklypear_lisp.Ast.VStr pub_b64 ] ->
+          verify_with ~bundle_str ~expected_pub_b64:(Some pub_b64)
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ( "exit/verify",
+                    "need (bundle-json [expected-pub-b64])",
+                    "bad-args" ))))

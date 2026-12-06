@@ -206,3 +206,42 @@ let admit_ip (key : string) (now : float) : bool =
 
 (** Forget source ip [key] — a successful login clears the IP bucket too. *)
 let clear_ip (key : string) : unit = Hashtbl.remove ip_table key
+
+(* ---- High-level abundance controls (security.borg#laws/high-level/abundance):
+   1. Bounded-LRU short-TTL Ed25519 token verification cache (verify once,
+      hash lookup thereafter; strict capacity cap).
+   2. Resource-unit rate limiter (keyed by resource such as branch/store,
+      binding regardless of caller identity count). *)
+
+let ed25519_token_cache : Security_high.Abundance.token_cache =
+  Security_high.Abundance.create_token_cache ~max_entries:1024 ~ttl_s:60.0 ()
+
+let resource_limiter : Security_high.Abundance.resource_limiter =
+  Security_high.Abundance.create_resource_limiter ~max_resources:4096 ()
+
+let verify_cached_ed25519_token
+    ?(cache : Security_high.Abundance.token_cache = ed25519_token_cache)
+    ~(pub : Mirage_crypto_ec.Ed25519.pub) ~(token_payload : string)
+    ~(sig_b64 : string) ?(now : float = now ()) ~(expires_at : float)
+    ~(subject : string) ~(scope : string) () =
+  Security_high.Abundance.verify_or_cache_token ~cache ~pub ~token_payload
+    ~sig_b64 ~now ~expires_at ~subject ~scope ()
+
+let token_cache_size () : int =
+  Security_high.Abundance.token_cache_size ed25519_token_cache
+
+let reset_token_cache () : unit =
+  Security_high.Abundance.reset_token_cache ed25519_token_cache
+
+let admit_resource
+    ?(limiter : Security_high.Abundance.resource_limiter = resource_limiter)
+    ~(resource : string) ~(limit : int) ~(window_s : float)
+    ?(now : float = now ()) () : (unit, string) result =
+  Security_high.Abundance.admit_resource ~limiter ~resource ~limit ~window_s
+    ~now ()
+
+let reset_resource_limiter () : unit =
+  Security_high.Abundance.reset_resource_limiter resource_limiter
+
+let resource_limiter_size () : int =
+  Security_high.Abundance.resource_limiter_size resource_limiter
