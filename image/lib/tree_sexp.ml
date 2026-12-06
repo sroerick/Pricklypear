@@ -148,10 +148,24 @@ let type_arg (v : value_) : string option =
    data.s.<space>, b.<branch>), or :any. *)
 let zone_arg (v : value_) : A.zone_filter A.result =
   match v with
-  | VNil | VStr "" | VStr "any" -> Ok A.Any
+  | VNil | VStr "" | VStr "any" | VStr ":any" | VSymbol "any" | VSymbol ":any" ->
+      Ok A.Any
   | VStr p -> (
       match A.resolve_path p with Ok r -> Ok (A.Only r.A.zone) | Error e -> Error e)
   | _ -> Error (A.Bad_path "zone")
+
+(* Optional equality predicate list for [find]: an alist of (field . value)
+   or ((field value) ...) pairs. *)
+let where_arg (v : value_) : (string * string) list =
+  match v with
+  | VList xs ->
+      List.filter_map
+        (function
+          | VPair (k, v) -> Some (str_arg k, str_arg v)
+          | VList [ k; v ] -> Some (str_arg k, str_arg v)
+          | _ -> None)
+        xs
+  | _ -> []
 
 (* ------------------------------------------------------------------ *)
 (* core-ops: the 15-op surface, one total dispatcher                  *)
@@ -166,7 +180,7 @@ let core_ops : (string * string * string) list =
   ; ("node-exists", "[path]", ":ok #t|#f")
   ; ("children", "[path [limit [cursor [with-body]]]]", "listing of shallow refs")
   ; ("subtree", "[path depth [limit [cursor [with-body]]]]", "listing, depth N = N levels")
-  ; ("find", "[zone|nil kind|nil type|nil [prefix [limit [cursor [with-body]]]]]",
+  ; ("find", "[zone|nil kind|nil type|nil [prefix [limit [cursor [with-body [where]]]]]]",
      "listing over the index, never a forest scan")
   ; ("count", "[zone|nil kind|nil type|nil [prefix]]", ":ok n (indexed)")
   ; ("move", "[path new-parent]", ":ok new-path")
@@ -205,17 +219,24 @@ let run (t : A.t) ~(caller : A.caller) ~(now : float) (op : string)
           let type_name = type_arg (arg args 2) in
           let body = str_arg (arg args 3) in
           (* CAS: nil = no expectation; "" = CREATE-ONLY (the algebra calls
-             the absent-state hash "absent"). *)
-          let expected =
-            match arg args 4 with
-            | VNil -> None
-            | VStr "" -> Some "absent"
-            | VStr s -> Some s
-            | _ -> None
-          in
-          (match A.put t ~caller ~now ~path ~kind ?type_name ~body ?expected () with
-           | Ok (hash, t') -> (ok_value (vstr hash), t')
-           | Error e -> (error_value e, t))
+             the absent-state hash "absent"). Non-string non-nil is a bad arg
+             so invalid CAS values never silently bypass the check. *)
+          (match arg args 4 with
+           | VNil ->
+               (match A.put t ~caller ~now ~path ~kind ?type_name ~body () with
+                | Ok (hash, t') -> (ok_value (vstr hash), t')
+                | Error e -> (error_value e, t))
+           | VStr "" ->
+               (match A.put t ~caller ~now ~path ~kind ?type_name ~body
+                        ~expected:"absent" () with
+                | Ok (hash, t') -> (ok_value (vstr hash), t')
+                | Error e -> (error_value e, t))
+           | VStr s ->
+               (match A.put t ~caller ~now ~path ~kind ?type_name ~body
+                        ~expected:s () with
+                | Ok (hash, t') -> (ok_value (vstr hash), t')
+                | Error e -> (error_value e, t))
+           | _ -> bad_args ())
       | _ -> bad_args ())
   | "node-delete" -> (
       match arg args 0 with
@@ -261,9 +282,10 @@ let run (t : A.t) ~(caller : A.caller) ~(now : float) (op : string)
           let limit = int_arg ~default:100 (arg args 4) in
           let cursor = cursor_arg (arg args 5) in
           let with_body = bool_arg (arg args 6) in
+          let where = where_arg (arg args 7) in
           listing
-            (A.find t ~caller ~zone ?kind ?type_name ~prefix ~limit ?cursor
-               ~with_body ()))
+            (A.find t ~caller ~zone ?kind ?type_name ~prefix ~where ~limit
+               ?cursor ~with_body ()))
   | "count" -> (
       match zone_arg (arg args 0) with
       | Error e -> error e
@@ -375,6 +397,8 @@ let solid_prims : string list =
   ; "tree/child"
   ; "tree/ancestors"
   ; "tree/garden-root"
+  ; "tree/resolve-path"
+  ; "tree/inventory"
   ]
 
 (** Legacy-shaped answers the chapter's §contracts has not reached yet: a bare
@@ -423,3 +447,16 @@ let inventory () : (string * contract * string) list =
        solid_prims
     @ List.map (fun (n, why) -> (n, Underspecified, why)) underspecified_prims
     @ List.map (fun (n, why) -> (n, Broken, why)) incident_prims)
+
+(** SEXP projection of [inventory ()] for the live [(tree/inventory)] prim:
+    list of alists with keys name / contract / note, built directly as AST. *)
+let inventory_value () : value_ =
+  VList
+    (List.map
+       (fun (name, c, note) ->
+         dict
+           [ ("name", vstr name)
+           ; ("contract", vstr (contract_name c))
+           ; ("note", vstr note)
+           ])
+       (inventory ()))

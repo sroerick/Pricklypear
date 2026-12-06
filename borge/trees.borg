@@ -6,7 +6,7 @@
    DECISION (roerick 2026-10-06): the core ops may be OCaml for performance —
    system-wide primitives — but they return SEXP values (the interpreter's
    own AST shapes), never a parallel JSON universe.")
- (status planned)
+ (status implemented)
   (* agent note (|2026-11-28 impl-pp-trees: the pure core landed as
      image/lib/tree_algebra.ml — resolve_path (the one zone classifier over the
      data grammar), VIS(zone,caller), the 15-op core, the listing contract
@@ -212,6 +212,7 @@
     hot path. Lisp-visible shapes match the JSON-dict shapes existing
     callers already consume, so the 107-prim callers keep working while the
     core set replaces their hot paths.")
+  (implements "image/lib/tree_sexp.ml" "image/lib/prims_data.ml" "image/test/tree_sexp_test.ml")
   (status implemented)
   (execution
    (scope m1)
@@ -250,5 +251,4 @@
    (kind code))
   (verify
    (test "Spec section pp/borge/trees.borg#process is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")
-   (test "every register_crud \"tree/…\" name in image/lib/prims_data.ml appears exactly once in the inventory and classifies")))
- (status implemented))
+   (test "every register_crud \"tree/…\" name in image/lib/prims_data.ml appears exactly once in the inventory and classifies"))))

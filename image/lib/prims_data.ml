@@ -1289,6 +1289,33 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/garden-root", "[] or user", "bad-args"))))));
 
+    (* borge/trees.borg#core-ops / #ocaml-sexp / #process: direct SEXP
+       bindings over Tree_algebra.resolve_path and the rim contract table.
+       Total: bad paths return (error bad-path <reason>), never exceptions,
+       and values are built directly as AST shapes with no JSON round-trip. *)
+    register_crud "tree/resolve-path"
+      (fun args ->
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr path ] ->
+            Tree_sexp.result_value Tree_sexp.resolved_value
+              (Tree_algebra.resolve_path path)
+        | _ ->
+            Tree_sexp.error_value
+              (Tree_algebra.Bad_path "tree/resolve-path needs path"));
+
+    register_crud "tree/inventory"
+      (fun args ->
+        match args with
+        | [] -> Tree_sexp.inventory_value ()
+        | [ Pricklypear_lisp.Ast.VStr name ] ->
+            Pricklypear_lisp.Ast.VStr
+              (Tree_sexp.contract_name (Tree_sexp.classify_prim name))
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("tree/inventory", "[] or prim-name", "bad-args"))));
+
     (* (deftype 'name 'field1 'field2 ...) -> VStr "defined type <name>".
        All args are quoted symbols (now VSymbol; coerced above). Persists
        the declaration into type_defs on the session's branch.
