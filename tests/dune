@@ -156,3 +156,13 @@
  (name pp_agent_pins)
  (modules pp_agent_pins)
  (deps ../pricklypear.borg ../borge/glochid.borg))
+
+; pp/pricklypear.borg#pads and pp/borge/pads.borg#pads-contract/* regression
+; pins: holds the root-book inline, implemented status across all 7 chapter
+; subsections, the full Nopales contract surface in libs/pads/lib.pp, and the
+; dual-render smoke script.
+(test
+ (name pp_pads_contract_test)
+ (modules pp_pads_contract_test)
+ (deps ../pricklypear.borg ../borge/pads.borg ../libs/pads/lib.pp
+   ../scripts/smoke_pads_hello.py))
