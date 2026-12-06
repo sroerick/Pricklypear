@@ -574,6 +574,27 @@ let test_real_notes_runtime_refusal () =
     (call "notes/doc/upsert-in"
        [ Ast.VStr "ch"; Ast.VStr "T"; valid_outline;
          Ast.VStr ""; Ast.VStr "note"; Ast.VStr ""; Ast.VStr "data.book.ch" ]);
+  assert_notes_refuses "notes/doc/upsert refuses data.book.ch.foo slug"
+    (call "notes/doc/upsert"
+       [ Ast.VStr "data.book.ch.foo"; Ast.VStr "T"; valid_outline;
+         Ast.VStr ""; Ast.VStr "note"; Ast.VStr "" ]);
+  assert_notes_refuses "notes/doc/upsert refuses foo.borg slug"
+    (call "notes/doc/upsert"
+       [ Ast.VStr "foo.borg"; Ast.VStr "T"; valid_outline;
+         Ast.VStr ""; Ast.VStr "note"; Ast.VStr "" ]);
+  assert_notes_refuses "notes/doc/upsert-in refuses spec.foo folder"
+    (call "notes/doc/upsert-in"
+       [ Ast.VStr "ch"; Ast.VStr "T"; valid_outline;
+         Ast.VStr ""; Ast.VStr "note"; Ast.VStr ""; Ast.VStr "spec.foo" ]);
+  assert_notes_refuses "notes/doc/assert-note-target refuses path=spec.foo"
+    (call "notes/doc/assert-note-target"
+       [ Ast.VStr "spec.foo"; Ast.VStr "ok"; Ast.VStr "note" ]);
+  assert_notes_refuses "notes/doc/assert-note-target refuses bare path=spec"
+    (call "notes/doc/assert-note-target"
+       [ Ast.VStr "spec"; Ast.VStr "ok"; Ast.VStr "note" ]);
+  assert_notes_refuses "notes/doc/assert-note-target refuses bare path=borge"
+    (call "notes/doc/assert-note-target"
+       [ Ast.VStr "borge"; Ast.VStr "ok"; Ast.VStr "note" ]);
 
   (* Legitimate NoteDocument save through the EXACT SAME real notes/doc/upsert succeeds *)
   let ok_res =
@@ -587,11 +608,110 @@ let test_real_notes_runtime_refusal () =
   check "notes/doc/upsert wrote 0 claims" (!store_claims = 0);
   check "notes/doc/upsert wrote 0 projection versions" (!store_projection_versions = 0);
 
+  (* Finding 2 regression: plain personal slug "borge" and garden folder "spec" succeed *)
+  let ok_borge_in_spec =
+    eval_form
+      (call "notes/doc/upsert-in"
+         [ Ast.VStr "borge"; Ast.VStr "My Borge notes"; valid_outline;
+           Ast.VStr ""; Ast.VStr "note"; Ast.VStr ""; Ast.VStr "spec" ])
+  in
+  check "notes/doc/upsert-in accepts slug=borge in folder=spec"
+    (ok_borge_in_spec = Ast.VStr "borge");
+  let ok_borge_upsert =
+    eval_form
+      (call "notes/doc/upsert"
+         [ Ast.VStr "borge"; Ast.VStr "My Borge notes"; valid_outline;
+           Ast.VStr ""; Ast.VStr "note"; Ast.VStr "" ])
+  in
+  check "notes/doc/upsert accepts slug=borge" (ok_borge_upsert = Ast.VStr "borge");
+  let ok_borge_dosave =
+    eval_form
+      (call "notes/do-save"
+         [ Ast.VStr "borge"; Ast.VStr "[\"root\",\"My Borge notes\",\"B\",\"\",[]]" ])
+  in
+  check "notes/do-save accepts slug=borge" (ok_borge_dosave = Ast.VStr "redirect:/notes?slug=borge");
+  let ok_spec_in_borge =
+    eval_form
+      (call "notes/doc/upsert-in"
+         [ Ast.VStr "spec"; Ast.VStr "My Spec notes"; valid_outline;
+           Ast.VStr ""; Ast.VStr "note"; Ast.VStr ""; Ast.VStr "borge" ])
+  in
+  check "notes/doc/upsert-in accepts slug=spec in folder=borge"
+    (ok_spec_in_borge = Ast.VStr "spec");
+  check "legitimate borge/spec notes wrote 0 claims" (!store_claims = 0);
+  check "legitimate borge/spec notes wrote 0 projection versions"
+    (!store_projection_versions = 0);
+
+  (* Direct OCaml Document_subtype.refuse_non_note_path & refuse_note_write_on_body checks *)
+  check "refuse_non_note_path allows slug=borge folder=spec on data.note.*"
+    (Result.is_ok
+       (DS.refuse_non_note_path ~slug:"borge" ~folder:"spec" ~kind:"note"
+          "data.note.u.alice.spec.borge"));
+  check "refuse_non_note_path refuses slug=data.book.ch.foo"
+    (Result.is_error (DS.refuse_non_note_path ~slug:"data.book.ch.foo" ""));
+  check "refuse_non_note_path refuses slug=foo.borg"
+    (Result.is_error (DS.refuse_non_note_path ~slug:"foo.borg" ""));
+  check "refuse_non_note_path refuses path=spec.foo"
+    (Result.is_error (DS.refuse_non_note_path "spec.foo"));
+  check "refuse_non_note_path refuses bare path=spec"
+    (Result.is_error (DS.refuse_non_note_path "spec"));
+  check "refuse_non_note_path refuses bare path=borge"
+    (Result.is_error (DS.refuse_non_note_path "borge"));
+
+  (* Finding 1 regression: book-chapter / book-loader-canary writes with kind="note" are ALLOWED,
+     while generic note writes (type_name="note" or type_name="") on data.book.* are REFUSED *)
+  check "refuse_note_write_on_body allows kind=note type_name=book-chapter on data.book.ch.foo"
+    (Result.is_ok
+       (DS.refuse_note_write_on_body ~path:"data.book.ch.foo" ~kind:"note"
+          ~type_name:"book-chapter"
+          ~body_json:{|{"node":"chapter","chapter":"foo","title":"Foo"}|}));
+  check "refuse_note_write_on_body allows kind=note type_name=book-loader-canary"
+    (Result.is_ok
+       (DS.refuse_note_write_on_body
+          ~path:"data.note.u.alice.book_loader_canary" ~kind:"note"
+          ~type_name:"book-loader-canary"
+          ~body_json:{|{"node":"book-loader-canary","title":"canary"}|}));
+  check "refuse_note_write_on_body refuses kind=note type_name=note on data.book.ch.foo"
+    (Result.is_error
+       (DS.refuse_note_write_on_body ~path:"data.book.ch.foo" ~kind:"note"
+          ~type_name:"note" ~body_json:{|{"slug":"foo","title":"t"}|}));
+  check "refuse_note_write_on_body refuses kind=note type_name='' on data.book.ch.foo"
+    (Result.is_error
+       (DS.refuse_note_write_on_body ~path:"data.book.ch.foo" ~kind:"note"
+          ~type_name:"" ~body_json:{|{"slug":"foo","title":"t"}|}));
+  check "refuse_note_write_on_body refuses kind=note type_name='' with claim+spec_version"
+    (Result.is_error
+       (DS.refuse_note_write_on_body ~path:"data.note.u.alice.foo" ~kind:"note"
+          ~type_name:"" ~body_json:{|{"slug":"foo","claim":"c-1","spec_version":2}|}));
+
   (* Direct OCaml Crud write guards refuse BEFORE DB connection (no_db store) *)
   let no_db_store =
     Store.make ~cfg:(Store.config_from_env ())
       ~branch_id:"00000000-0000-0000-0000-000000000001" ()
   in
+  let reaches_no_db f =
+    try
+      ignore (f ());
+      false
+    with
+    | Ast.Interp_error (Ast.Prim_error ("tree/upsert", msg, "failed")) ->
+        msg = "failed: no DB"
+    | _ -> false
+  in
+  check "Crud.tree_upsert_outcome allows kind=note type_name=book-chapter on data.book.ch.foo past guard to DB step"
+    (reaches_no_db (fun () ->
+         Crud.tree_upsert_outcome no_db_store ~path:"data.book.ch.foo"
+           ~kind:"note" ~type_name:"book-chapter"
+           ~body_json:{|{"node":"chapter","chapter":"foo"}|} ~author:"alice"));
+  (match
+     Crud.tree_upsert_outcome no_db_store ~path:"data.book.ch.foo"
+       ~kind:"note" ~type_name:""
+       ~body_json:{|{"slug":"foo","title":"t"}|} ~author:"alice"
+   with
+  | Error msg ->
+      check "Crud.tree_upsert_outcome refuses kind=note type_name='' on data.book.ch.foo before DB"
+        (String.length msg > 0 && msg <> "no_db")
+  | Ok _ -> check "Crud.tree_upsert_outcome refused kind=note type_name='' on data.book.ch.foo" false);
   (match
      Crud.tree_upsert_outcome no_db_store ~path:"data.book.ch.habitat-book"
        ~kind:"note" ~type_name:"note"

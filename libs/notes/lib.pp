@@ -1286,6 +1286,18 @@
                 (string-eq v "borge")
                 (string-starts-with? v "borge.")
                 (string-ends-with? v ".borg")))))
+          (borge-slug?
+            (lambda (v)
+              (and
+                (not (string-eq v ""))
+                (or
+                  (string-eq v "data.book")
+                  (string-starts-with? v "data.book.")
+                  (string-starts-with? v "spec.")
+                  (string-starts-with? v "spec_work.")
+                  (string-starts-with? v "spec_origin.")
+                  (string-starts-with? v "borge.")
+                  (string-ends-with? v ".borg")))))
           (borge-kind?
             (lambda (v)
               (or
@@ -1300,7 +1312,7 @@
                 (string-eq v "spec-work")))))
         (seq
           (if
-            (or (borge-path? p) (borge-path? s) (borge-kind? k))
+            (or (borge-path? p) (borge-slug? s) (borge-kind? k))
             (error
               "wrong-subtype"
               (string-append
@@ -1414,7 +1426,11 @@
       day
       folder)
     (seq
-      (notes/doc/assert-note-target folder slug kind)
+      (notes/doc/assert-note-target "" slug kind)
+      (if
+        (string-eq (as-str folder) "")
+        #t
+        (notes/doc/assert-note-target "" folder kind))
       (if
         (notes/tree/enabled?)
         (if

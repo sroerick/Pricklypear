@@ -197,6 +197,16 @@ let is_borge_path (raw : string) : bool =
      || has_prefix_or_eq ~prefix:"borge" p
      || String.ends_with ~suffix:".borg" p)
 
+let is_borge_slug (raw : string) : bool =
+  let s = String.trim raw |> String.lowercase_ascii in
+  s <> ""
+  && (has_prefix_or_eq ~prefix:"data.book" s
+     || String.starts_with ~prefix:"spec." s
+     || String.starts_with ~prefix:"spec_work." s
+     || String.starts_with ~prefix:"spec_origin." s
+     || String.starts_with ~prefix:"borge." s
+     || String.ends_with ~suffix:".borg" s)
+
 let is_note_path (raw : string) : bool =
   let p = String.trim raw |> String.lowercase_ascii in
   p <> "" && has_prefix_or_eq ~prefix:"data.note" p
@@ -214,20 +224,29 @@ let is_borge_kind (raw : string) : bool =
   | _ -> false
 
 (** Runtime refusal check for the generic notes save path.
-    Refuses any target whose tree path, slug, or kind belongs to Borge,
-    data.book.*, spec.*, spec_origin.*, or spec_work.*. *)
-let refuse_non_note_path ?(slug = "") ?(kind = "") (path : string) :
+    Refuses any target whose tree path belongs to Borge, [data.book.*],
+    [spec.*], [spec_origin.*], [spec_work.*], or [*.borg]; or whose slug/folder
+    uses a dotted Borge prefix ([data.book.*], [spec.*], [spec_origin.*],
+    [spec_work.*], [borge.*]), exact "data.book", or [*.borg]; or whose kind
+    is a Borge kind. Plain personal slugs or garden folders like "borge" or
+    "spec" are allowed. *)
+let refuse_non_note_path ?(slug = "") ?(folder = "") ?(kind = "") (path : string) :
     (unit, string) result =
   if is_borge_path path then
     Error
       (Printf.sprintf
          "refused: generic notes save path cannot write BorgeDocument target %S"
          path)
-  else if is_borge_path slug then
+  else if is_borge_slug slug then
     Error
       (Printf.sprintf
          "refused: generic notes save path cannot write BorgeDocument slug %S"
          slug)
+  else if is_borge_slug folder then
+    Error
+      (Printf.sprintf
+         "refused: generic notes save path cannot write BorgeDocument folder %S"
+         folder)
   else if is_borge_kind kind then
     Error
       (Printf.sprintf
@@ -263,7 +282,12 @@ let refuse_note_write_on_body ~(path : string) ~(kind : string)
   let is_note_writer =
     let k = String.lowercase_ascii (String.trim kind) in
     let t = String.lowercase_ascii (String.trim type_name) in
-    k = "note" || t = "note"
+    (* Tree_store.is_hier_kind restricts kind to folder|note|heading, so book
+       loaders and book/precompute1 legitimately write data.book.* rows with
+       kind="note" and an explicit non-note type_name (e.g. "book-chapter",
+       "book-loader-canary"). Only treat the write as a generic note write when
+       type_name is "note" or when kind="note" with an empty type_name. *)
+    t = "note" || (k = "note" && t = "")
   in
   if not is_note_writer then Ok ()
   else
@@ -275,11 +299,12 @@ let refuse_note_write_on_body ~(path : string) ~(kind : string)
       with Yojson.Json_error _ -> []
     in
     let slug = Option.value (assoc_string body_kvs "slug") ~default:"" in
+    let folder = Option.value (assoc_string body_kvs "folder") ~default:"" in
     let body_kind = Option.value (assoc_string body_kvs "kind") ~default:"" in
     let body_subtype =
       Option.value (assoc_string body_kvs "subtype") ~default:""
     in
-    match refuse_non_note_path ~slug ~kind:body_kind path with
+    match refuse_non_note_path ~slug ~folder ~kind:body_kind path with
     | Error _ as err -> err
     | Ok () ->
         if is_borge_kind body_subtype then
