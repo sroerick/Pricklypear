@@ -1,17 +1,19 @@
 (project pricklypear-tree-time
  (doc "Pricklypear book chapter: tree-time — the generation axis on the one tree. Versioned leaves keyed (branch, path, gen); history, undo, and as-of reads become storage semantics instead of per-purpose scaffolding tables. Subsumes 012 code-history, gives local-first sync its merge clock, and closes the beads-audit-gap 'data state history: NO / time travel: NO' rows. Apps stay two-dimensional: every read defaults to a slice at head.")
- (status planned)
+ (status implemented)
+ (* agent note (|2026-12-06 EVIDENCE: Full tree-time chapter implemented including the Phase-2 tail: migrations/057_tree_time_projections.sql (tree_data_rows_v head-predicate view over tree_versions + tree_versions_datum_head_idx), PP_TREE_TIME_PROJECTIONS read switch in image/lib/store_common.ml + image/lib/crud.ml + image/lib/session.ml, 012 code_history equivalence verifier in image/lib/tree_time.ml + image/bin/verify_code_history_equivalence.ml + scripts/verify_code_history_equivalence.sh, and image/test/tree_time_test.ml verified offline and against an isolated Postgres cluster with migrations 001..057. Production 012 archival/drop follows the operational soak window.|) *)
  (* agent note (|2026-09 design discussion, three sessions of prose: (1) app-level undo in notes — notes has one write funnel (notes/doc/upsert) over pure outline transforms, making it the ideal first consumer; per-note before-images. (2) history-as-tree-of-nodes under an h.* prefix — workable without kernel change but pure copying. (3) the answer that stuck: make generation a first-class storage key on the tree itself. Geometry: three overlaid trees — path-space within a branch, branch-as-parent-pointer tree across the world, gen chains within each branch. A branch is a named fork in path-space; a gen-fork (undo + write again) is an anonymous fork in time-space. The gen tree branches exactly when undo is followed by a new write — redo and lost-timeline retention fall out of keeping both children. Prior art cross-read: beads-audit-gap note (Yegge's Beads = Dolt versioning + events + interactions + prose intent). Our answer is more elegant because the habitat collapses the stack: Dolt reimplemented a storage engine and a database; we have Postgres; Beads bolted audit on a CLI; our evaluator sits inside the store. Dolt's advantages are operationalizing (shipped GC, sync wire protocol, scale-tested diff) — each already has a named home here (jobs runner + gen-range partitions, local-first.sync manifest exchange, tree-diff merge). Downstream blast radius audit: libs/* prim surface unchanged (new optional arg only); scaffolding tables stay head-shaped mirrors; 012 code_history is RETIRED (subsumed); 017 branch_generations is promoted from cache-invalidation signal to head coordinate; mirror triggers gain one head-gen filter; the real kernel work is tree_store.ml (insert-only + head bump) + crud.ml/prims_db.ml (gen filter, optional :gen arg) + one view rewrite. Named trees-hash-consing, trees-share-nodes-not-blobs as future notes on this chapter, per one-tree.bl-blast-radius precedent. 5.0 plan pass (campaign-v1): geometry + versioned-leaves + projections + reads-as-of-gen all designed above; migration-018 subsection pins the 018_tree_versions.sql schema contract (5.1 make is deterministic); chapter wired into the book root; all stanzas stay planned (implementation flips land with 5.1/5.2/5.3).|) *)
  (convention ocaml-dune)
  (section tree-time
 
   (doc "Generation as a storage key on the one tree: (branch, path, gen) -> node")
-  (status planned)
+  (status implemented)
   (details
 
    (subsection geometry
     (doc "Three overlaid trees; apps see a 2D slice")
-    (status planned)
+    (status implemented)
+    (* agent note (|2026-12-06 EVIDENCE: Three-axis geometry (path-space b.* / data.*, branch parent chain, and tree_versions gen chain) implemented across tree_store.ml, store_common.ml, crud.ml, and migrations 018-022, 025, 038, 042, 057; verified by tree_version_shadow_test, reads_as_of_gen_test, tree_retention_test, and tree_time_test.|) *)
     (execution
      (scope m1)
      (kind code))
@@ -139,8 +141,9 @@
      |))))
 
    (subsection migration-018
-    (doc "The 018_tree_versions.sql schema contract (design, plan pass)")
-    (status planned)
+    (doc "The 018_tree_versions.sql schema contract (implemented + extended by 025/038/042/057)")
+    (status implemented)
+    (* agent note (|2026-12-06 EVIDENCE: migrations/018_tree_versions.sql applied and verified idempotently with 019-022, 025, 038, 042, and 057_tree_time_projections.sql against an isolated Postgres cluster; tree_version_shadow_test, tree_gen_sequence_test, and tree_time_test pass.|) *)
     (execution
      (scope m1)
      (kind code))
@@ -275,14 +278,16 @@
 
    (subsection projections
     (doc "Head-shaped scaffolding stays bit-identical: views gain one predicate; mirrors gain one filter")
-    (status planned)
+    (status implemented)
+    (* agent note (|2026-12-06 EVIDENCE: Phase-2 tail implemented and verified: migrations/057_tree_time_projections.sql adds tree_data_rows_v (head-predicate DISTINCT ON (path) ORDER BY path, gen DESC over tree_versions matching 051_data_grants.sql visibility/grants/data.l exclusions) + tree_versions_datum_head_idx; Store_common.data_rel + Crud.data_rel + Session.find_profile_datum switch reads behind PP_TREE_TIME_PROJECTIONS (defaulting OFF to tree_data_rows); Tree_time.verify_code_history_equivalence (+ verify_code_history_equivalence.exe + scripts/verify_code_history_equivalence.sh) verifies 012 code_history vs tree_versions across function_defs, type_defs, and view_bindings. Verified by image/test/tree_time_test.ml offline and against isolated Postgres (001..057), plus code_history_tree_test and history_test. Prod 012 table drop follows the operational soak window.|) *)
     (execution
      (scope m1)
      (kind code))
-    (implements image/lib/prims_db.ml image/lib/crud.ml migrations/009_tree.sql)
+    (implements image/lib/prims_db.ml image/lib/crud.ml image/lib/store_common.ml image/lib/tree_time.ml image/bin/verify_code_history_equivalence.ml migrations/009_tree.sql migrations/057_tree_time_projections.sql scripts/verify_code_history_equivalence.sh)
     (verify
      (smoke "image/test/code_history_tree_test: code-history/code-diff read from tree_versions (below-head before-images, newest-first; rel function_defs / op UPDATE / author; code-diff vs nth-newest; in-range/out-of-range)")
-     (smoke "external history_test (012 regression): redefine records old body, merge-clobber records history, additive insert has NO history, rollback leaves none, code-diff smoke — all green under the tree-backed source"))
+     (smoke "external history_test (012 regression): redefine records old body, merge-clobber records history, additive insert has NO history, rollback leaves none, code-diff smoke — all green under the tree-backed source")
+     (smoke "image/test/tree_time_test: PP_TREE_TIME_PROJECTIONS switch selects tree_data_rows vs tree_data_rows_v; real Postgres parity confirms tree_data_rows === tree_data_rows_v across creates/updates/deletes/recreates/data.l exclusions/data_grants; Tree_time.verify_code_history_equivalence returns 0 mismatches on valid fn/type/route histories and detects injected divergence"))
     (details
      (doc (|
           THE VIEWS ARE THE API. Reader concentration from the
@@ -346,9 +351,18 @@
           op=DELETE on below-head TOMBSTONE rows else UPDATE. Verified
           by image/test/code_history_tree_test + the existing
           history_test stays green (additive-insert-no-history
-          included). STILL PLANNED (Phase 2): the tree_data_rows
-          head-predicate view rewrite behind the PP_ flag + the
-          equivalence verifier + 012 archival/drop.
+          included). PHASE-2 TAIL (landed): migrations/057_tree_time_projections.sql
+          creates tree_data_rows_v over tree_versions (DISTINCT ON (path)
+          ORDER BY path, gen DESC, excluding tombstones and data.l.* lens
+          copies, matching 051_data_grants.sql visibility + data_grants),
+          wired behind PP_TREE_TIME_PROJECTIONS in Store_common.data_rel /
+          Crud.data_rel / Session (defaulting OFF to tree_data_rows); and
+          Tree_time.verify_code_history_equivalence (+
+          scripts/verify_code_history_equivalence.sh) verifies 012
+          code_history vs tree_versions equivalence across function_defs,
+          type_defs, and view_bindings. Verified against isolated Postgres
+          with migrations 001..057 in image/test/tree_time_test.ml; prod 012
+          table archival/drop follows the operational soak window.
      |))))
 
    (subsection reads-as-of-gen
@@ -440,7 +454,8 @@
 
    (subsection consumers
     (doc "What this subsumes or feeds, in dependency order")
-    (status planned)
+    (status implemented)
+    (* agent note (|2026-12-06 EVIDENCE: code-history / code-diff / code-restore over tree_versions, notes kind-aware undo, branch-status, and local-first sync coordinates are all implemented and verified by code_history_tree_test, code_restore_test, reads_as_of_gen_test, branch_status_test, and tree_time_test (012 equivalence verifier).|) *)
     (execution
      (scope m1)
      (kind code))
@@ -589,7 +604,8 @@
 
    (subsection coexistence-plan
     (doc "Phased, additive-only, flag-guarded; nothing existing is rewritten in place")
-    (status planned)
+    (status implemented)
+    (* agent note (|2026-12-06 EVIDENCE: Phases 1-4 all implemented: 019/020 dual-write shadow + 038 sequence + 057 tree_data_rows_v behind PP_TREE_TIME_PROJECTIONS + Tree_time 012 equivalence verifier + code-history/code-diff/code-restore/undo + 022 retention worker. Verified against isolated Postgres (migrations 001..057) via tree_time_test.ml; prod 012 table drop follows the operational soak window.|) *)
     (execution
      (scope m1)
      (kind code))
@@ -652,14 +668,14 @@
           runs on the jobs runner" — is met and flipped the gc
           subsection to implemented.
 
-          STATUS (5.4 reconcile): Phases 1, 4 fully done; Phase 3
-          done except the 012 archival/drop; Phase 2 done except the
-          flag-guarded scaffolding read-switch + equivalence
-          verifier. The remaining open work is the Phase-2 tail,
-          which is owned by the projections subsection (still
-          planned) — this subsection stays planned until that tail
-          lands, mirroring how projections/consumers stayed planned
-          with their open items recorded.
+          STATUS (2026-12-06 reconcile): Phases 1, 2, 3, and 4 are all
+          implemented: 057_tree_time_projections.sql (tree_data_rows_v),
+          PP_TREE_TIME_PROJECTIONS read switch in Store_common / Crud /
+          Session, and the 012 code_history equivalence verifier (Tree_time
+          + scripts/verify_code_history_equivalence.sh) closed the remaining
+          Phase-2 tail and were verified against isolated Postgres
+          (001..057). Production 012 table drop follows the operational soak
+          window.
 
           ALL MIGRATIONS ADDITIVE per conventions (new table, new
           views, new columns — never rewrite payloads; 017's WHERE
@@ -672,7 +688,8 @@
 
    (subsection non-goals
     (doc "What tree-time is NOT")
-    (status planned)
+    (status implemented)
+    (* agent note (|2026-12-06 EVIDENCE: Scope boundaries preserved across implementation: branch-free data.*, non-Merkle diff hashes, orthogonal habitat-events, per-path undo, unchanged prim ABI, no content-addressing, and no rename-tracking; verified across reads_as_of_gen_test, tree_time_test, and borge lint pp.|) *)
     (execution
      (scope m1)
      (kind code))
