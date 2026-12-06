@@ -66,6 +66,9 @@ type t = {
   (* bumpers M2 session taper for the LENS process: tip kinds already
      fired locally (once per kind per process/session). *)
   mutable local_fired_tips : string list;
+  (* bumpers notice-budget: interactive local eval counter for automatic
+     session taper on the lens path. *)
+  mutable local_eval_count : int;
 }
 
 let value_to_json = Prims_pure.value_to_json
@@ -201,6 +204,7 @@ let load_def (t : t) (name : string) (src : string) : value =
    silently skipped — notices are advisory, and never modify the return
    value. Writes only [t]'s own session fields. *)
 let notice_local (t : t) (src : string) : unit =
+  t.local_eval_count <- t.local_eval_count + 1;
   match
     try Some (Reader.read_one src) with _ -> None
   with
@@ -214,6 +218,9 @@ let notice_local (t : t) (src : string) : unit =
             Effect.taper_tips ~fired:t.local_fired_tips candidates
           in
           t.local_fired_tips <- fired;
+          let kept =
+            Effect.taper_by_eval_count ~eval_count:t.local_eval_count kept
+          in
           let to_wire (n : Effect.define_notice) : Wire_codec.notice =
             { Wire_codec.kind = n.kind; name = Some n.name;
               effects = n.effects; text = n.text }
@@ -504,6 +511,7 @@ let make ~(transport : transport) ?(remote_eval : (string -> value) option)
       lens = None;
       local_notices = [];  (* bumpers M2: local-eval notice buffer *)
       local_fired_tips = [];  (* bumpers M2: lens session taper *)
+      local_eval_count = 0;  (* bumpers notice-budget: lens eval-count taper *)
     }
   in
   register_pure_prims t;

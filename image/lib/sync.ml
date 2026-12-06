@@ -400,8 +400,9 @@ let server_manifest (store : Store.t) ~(prefixes : string list) :
         typed-boundary validation preserved).
 
     Returns [Ok ()] or [Error message]. *)
-let apply_client_node (store : Store.t) ~(env : Yojson.Safe.t) : (unit, string) result =
-  let path, kind, type_name, body, author =
+let apply_client_node ?(asserted_author : string option)
+    (store : Store.t) ~(env : Yojson.Safe.t) : (unit, string) result =
+  let path, kind, type_name, body, claimed_author =
     match env with
     | `Assoc kv ->
         let str k = List.assoc_opt k kv |> function Some (`String s) -> Some s | _ -> None in
@@ -414,6 +415,15 @@ let apply_client_node (store : Store.t) ~(env : Yojson.Safe.t) : (unit, string) 
         , get_body
         , (match str "author" with Some a -> a | None -> "sync") )
     | _ -> (None, None, None, None, "sync")
+  in
+  (* local-first.sync-conflicts OFFLINE IDENTITY: identity is server-asserted,
+     never client-asserted. When the caller provides the authenticated
+     session identity [asserted_author], stamp it onto the merged node instead
+     of trusting the client's claimed envelope author. *)
+  let author =
+    match asserted_author with
+    | Some a when a <> "" -> a
+    | _ -> claimed_author
   in
   match path, kind with
   | Some p, Some "datum" ->
@@ -582,7 +592,7 @@ let is_space_path (p : string) : bool =
   let pre = "data.s." in
   String.length p >= String.length pre && String.sub p 0 (String.length pre) = pre
 
-let commit (store : Store.t)
+let commit ?(asserted_author : string option) (store : Store.t)
     ~(client_bodies : (string * Yojson.Safe.t) list)
     (plans : plan list) : commit_report =
   let epochs =
@@ -617,7 +627,7 @@ let commit (store : Store.t)
         | Theirs_add | Theirs_mod ->
             (match List.assoc_opt path client_bodies with
              | Some env ->
-                 (match apply_client_node store ~env with
+                 (match apply_client_node ?asserted_author store ~env with
                   | Ok () -> { r with applied = r.applied + 1 }
                   | Error msg -> reject path msg)
              | None -> reject path "no client body for planned path")
@@ -646,7 +656,7 @@ let commit (store : Store.t)
             if client_won then
               match List.assoc_opt p client_bodies with
               | Some env -> (
-                  match apply_client_node store ~env with
+                  match apply_client_node ?asserted_author store ~env with
                   | Ok () ->
                       { r with
                         applied = r.applied + 1;
@@ -672,6 +682,450 @@ let commit (store : Store.t)
         failed_reasons = [];
       }
       plans
+
+(* ==================================================================
+   SYNC-CONFLICTS ENGINE (borge/local-first.borg#local-first/sync-conflicts)
+
+   1. Resolution policy menu:
+      - LWW-per-node (updated_at arbitrates; ties keep server; obituary surfaced)
+      - Semantic merge per type (per-field strategies: LWW, three-way-text-merge,
+        CRDT PN-counter sum, CRDT add-wins set union)
+      - Per-path file conflict policy: (mtime, sha256) push LWW + keep-both
+        (<path>.ppconflict-<stamp>) on pull collision
+   2. Offline identity:
+      - Durable device signing key (HMAC-SHA256); client stamps credential,
+        server validates in constant time and asserts identity onto merged nodes
+   3. Semantics version skew gate:
+      - Lens pins (branch, generation, semantics_version); mismatch gates code
+        edits (rebase or re-eval source) and surfaces behavior skew on data
+   4. Transactions under sync:
+      - Cross-sync atomic transaction groups escalate ALL constituent paths
+        to Conflict if any path in the group conflicts or was server-deleted,
+        preventing silent partial merges.
+   ================================================================== *)
+
+type field_merge_policy =
+  | Merge_lww
+  | Merge_three_way_text
+  | Merge_counter_sum
+  | Merge_set_union
+
+type type_merge_policy = {
+  default_strategy : [ `Lww | `Keep_both | `Semantic ];
+  field_policies : (string * field_merge_policy) list;
+}
+
+let default_lww_policy : type_merge_policy =
+  { default_strategy = `Lww; field_policies = [] }
+
+let parse_field_merge_policy = function
+  | "lww" -> Merge_lww
+  | "three-way-text" | "three_way_text" | "text3" -> Merge_three_way_text
+  | "counter" | "counter-sum" | "sum" -> Merge_counter_sum
+  | "set" | "set-union" | "union" -> Merge_set_union
+  | _ -> Merge_lww
+
+let parse_merge_policy (j : Yojson.Safe.t) : type_merge_policy =
+  match j with
+  | `Assoc kvs ->
+      let default_strategy =
+        match List.assoc_opt "strategy" kvs with
+        | Some (`String "keep-both") | Some (`String "keep_both") -> `Keep_both
+        | Some (`String "semantic") -> `Semantic
+        | _ -> `Lww
+      in
+      let field_policies =
+        match List.assoc_opt "fields" kvs with
+        | Some (`Assoc fs) ->
+            List.filter_map
+              (function
+                | k, `String v -> Some (k, parse_field_merge_policy v)
+                | _ -> None)
+              fs
+        | _ -> []
+      in
+      { default_strategy; field_policies }
+  | _ -> default_lww_policy
+
+(** Line-level three-way text merge over (base, ours=server, theirs=client).
+    Disjoint line edits compose cleanly; overlapping edits on the same line
+    emit standard conflict markers and flag `Conflict so nothing is silently lost. *)
+let three_way_text_merge ~(base : string) ~(ours : string) ~(theirs : string)
+    : [ `Clean of string | `Conflict of string ] =
+  if ours = theirs then `Clean ours
+  else if ours = base then `Clean theirs
+  else if theirs = base then `Clean ours
+  else
+    let split s =
+      if s = "" then [||] else Array.of_list (String.split_on_char '\n' s)
+    in
+    let b = split base and o = split ours and t = split theirs in
+    let n = max (Array.length b) (max (Array.length o) (Array.length t)) in
+    let get a i = if i < Array.length a then Some a.(i) else None in
+    let had_conflict = ref false in
+    let out = ref [] in
+    for i = 0 to n - 1 do
+      match get b i, get o i, get t i with
+      | _, Some x, Some y when x = y -> out := x :: !out
+      | Some bv, Some x, Some y when x = bv -> out := y :: !out
+      | Some bv, Some x, Some y when y = bv -> out := x :: !out
+      | None, Some x, None -> out := x :: !out
+      | None, None, Some y -> out := y :: !out
+      | Some bv, None, Some y when y = bv -> ()
+      | Some bv, Some x, None when x = bv -> ()
+      | _, ox, ty ->
+          had_conflict := true;
+          let ol = Option.value ox ~default:"" in
+          let tl = Option.value ty ~default:"" in
+          out := ">>>>>>> client" :: tl :: "=======" :: ol :: "<<<<<<< server" :: !out
+    done;
+    let merged = String.concat "\n" (List.rev !out) in
+    if !had_conflict then `Conflict merged else `Clean merged
+
+(** CRDT PN-counter delta sum: merged = base + (ours - base) + (theirs - base). *)
+let merge_counter_sum ~(base : Yojson.Safe.t) ~(ours : Yojson.Safe.t)
+    ~(theirs : Yojson.Safe.t) : Yojson.Safe.t =
+  let as_int = function `Int n -> Some n | _ -> None in
+  let as_float = function `Float f -> Some f | `Int n -> Some (float_of_int n) | _ -> None in
+  match as_int base, as_int ours, as_int theirs with
+  | Some b, Some o, Some t -> `Int (b + (o - b) + (t - b))
+  | _ -> (
+      match as_float base, as_float ours, as_float theirs with
+      | Some b, Some o, Some t -> `Float (b +. (o -. b) +. (t -. b))
+      | _, Some o, _ -> `Float o
+      | _ -> ours)
+
+(** CRDT add-wins set union over JSON lists:
+    keeps elements in base unless removed by either side, plus all additions
+    from either side, deduplicated deterministically. *)
+let merge_set_union ~(base : Yojson.Safe.t) ~(ours : Yojson.Safe.t)
+    ~(theirs : Yojson.Safe.t) : Yojson.Safe.t =
+  let items = function `List xs -> xs | _ -> [] in
+  let key x = Yojson.Safe.to_string x in
+  let mem xs x =
+    let k = key x in
+    List.exists (fun y -> key y = k) xs
+  in
+  let b = items base and o = items ours and t = items theirs in
+  let added_o = List.filter (fun x -> not (mem b x)) o in
+  let added_t = List.filter (fun x -> not (mem b x)) t in
+  let kept_b = List.filter (fun x -> mem o x && mem t x) b in
+  let dedup xs =
+    let seen = Hashtbl.create 16 in
+    List.filter
+      (fun x ->
+        let k = key x in
+        if Hashtbl.mem seen k then false
+        else (Hashtbl.add seen k (); true))
+      xs
+  in
+  `List (dedup (kept_b @ added_o @ added_t))
+
+(** File conflict copy path for keep-both pull collisions
+    (borge/local-first.borg FILE-LENS reconcile). *)
+let conflict_copy_path ~(path : string) ~(stamp : string) : string =
+  Printf.sprintf "%s.ppconflict-%s" path stamp
+
+(** Per-path file push LWW using (mtime, sha256) coordinate: higher mtime
+    wins; on exact mtime tie, lexicographically higher sha256 breaks ties
+    deterministically (never silent random loss). *)
+let resolve_file_push_lww ~(ours_mtime : float) ~(ours_sha256 : string)
+    ~(theirs_mtime : float) ~(theirs_sha256 : string) : [ `Client | `Server ] =
+  if theirs_mtime > ours_mtime then `Client
+  else if theirs_mtime < ours_mtime then `Server
+  else if String.compare theirs_sha256 ours_sha256 > 0 then `Client
+  else `Server
+
+type conflict_resolution = {
+  winner : [ `Server | `Client | `Merged | `Keep_both of string ];
+  merged_body : Yojson.Safe.t;
+  obituary : string;
+  field_outcomes : (string * string) list;
+  conflict_copy : (string * Yojson.Safe.t) option;
+}
+
+(** Resolve a single node conflict according to [policy]. Every resolution
+    produces a non-empty [obituary] string (the obituary rule applies to sync
+    losses — nothing is ever silently dropped). Pure — no DB. *)
+let resolve_conflict ~(policy : type_merge_policy) ~(path : string)
+    ?(stamp : string = "conflict")
+    ~(base_body : Yojson.Safe.t) ~(ours_body : Yojson.Safe.t)
+    ~(theirs_body : Yojson.Safe.t) ~(ours_updated : float)
+    ~(theirs_updated : float option) () : conflict_resolution =
+  let client_newer = lww_client_wins theirs_updated ours_updated in
+  match policy.default_strategy with
+  | `Keep_both ->
+      let copy_path = conflict_copy_path ~path ~stamp in
+      { winner = `Keep_both copy_path
+      ; merged_body = ours_body
+      ; obituary =
+          Printf.sprintf
+            "CONFLICT %s: keep-both (server kept at %s; client copy preserved at %s)"
+            path path copy_path
+      ; field_outcomes = []
+      ; conflict_copy = Some (copy_path, theirs_body)
+      }
+  | `Lww when policy.field_policies = [] ->
+      if client_newer then
+        { winner = `Client
+        ; merged_body = theirs_body
+        ; obituary =
+            Printf.sprintf
+              "CONFLICT %s: LWW client wins (server edit superseded)" path
+        ; field_outcomes = []
+        ; conflict_copy = None
+        }
+      else
+        { winner = `Server
+        ; merged_body = ours_body
+        ; obituary =
+            Printf.sprintf
+              "CONFLICT %s: LWW server kept (client edit lost)" path
+        ; field_outcomes = []
+        ; conflict_copy = None
+        }
+  | `Semantic | `Lww -> (
+      match base_body, ours_body, theirs_body with
+      | `Assoc bk, `Assoc ok, `Assoc tk ->
+          let keys =
+            let seen = Hashtbl.create 16 in
+            List.filter
+              (fun k ->
+                if Hashtbl.mem seen k then false
+                else (Hashtbl.add seen k (); true))
+              (List.map fst bk @ List.map fst ok @ List.map fst tk)
+          in
+          let merged_kvs = ref [] and outcomes = ref [] in
+          List.iter
+            (fun k ->
+              let bv = Option.value (List.assoc_opt k bk) ~default:`Null in
+              let ov = Option.value (List.assoc_opt k ok) ~default:`Null in
+              let tv = Option.value (List.assoc_opt k tk) ~default:`Null in
+              let fp =
+                Option.value (List.assoc_opt k policy.field_policies)
+                  ~default:Merge_lww
+              in
+              let v, tag =
+                if ov = tv then (ov, "identical")
+                else if ov = bv then (tv, "client-clean")
+                else if tv = bv then (ov, "server-clean")
+                else
+                  match fp with
+                  | Merge_counter_sum ->
+                      (merge_counter_sum ~base:bv ~ours:ov ~theirs:tv, "counter-sum")
+                  | Merge_set_union ->
+                      (merge_set_union ~base:bv ~ours:ov ~theirs:tv, "set-union")
+                  | Merge_three_way_text -> (
+                      match bv, ov, tv with
+                      | `String bs, `String os, `String ts -> (
+                          match three_way_text_merge ~base:bs ~ours:os ~theirs:ts with
+                          | `Clean s -> (`String s, "text3-clean")
+                          | `Conflict s -> (`String s, "text3-conflict"))
+                      | _ ->
+                          if client_newer then (tv, "lww-client")
+                          else (ov, "lww-server"))
+                  | Merge_lww ->
+                      if client_newer then (tv, "lww-client")
+                      else (ov, "lww-server")
+              in
+              merged_kvs := (k, v) :: !merged_kvs;
+              outcomes := (k, tag) :: !outcomes)
+            keys;
+          let field_outcomes = List.rev !outcomes in
+          let summary =
+            field_outcomes
+            |> List.map (fun (k, tag) -> k ^ "=" ^ tag)
+            |> String.concat ", "
+          in
+          { winner = `Merged
+          ; merged_body = `Assoc (List.rev !merged_kvs)
+          ; obituary =
+              Printf.sprintf "CONFLICT %s: semantic merge (%s)" path summary
+          ; field_outcomes
+          ; conflict_copy = None
+          }
+      | _ ->
+          if client_newer then
+            { winner = `Client
+            ; merged_body = theirs_body
+            ; obituary =
+                Printf.sprintf
+                  "CONFLICT %s: LWW fallback client wins (non-object body)" path
+            ; field_outcomes = []
+            ; conflict_copy = None
+            }
+          else
+            { winner = `Server
+            ; merged_body = ours_body
+            ; obituary =
+                Printf.sprintf
+                  "CONFLICT %s: LWW fallback server kept (non-object body)" path
+            ; field_outcomes = []
+            ; conflict_copy = None
+            })
+
+(* ---- Offline identity: device signing credential + server-asserted author ---- *)
+
+type device_credential = {
+  device_id : string;
+  user : string;
+  key_id : string;
+  sig_hex : string;
+}
+
+let sync_envelope_signing_input ~(device_id : string) ~(user : string)
+    ~(path : string) ~(updated_at : string) ~(body_json : string) : string =
+  String.concat "\n" [ "pp-sync-v1"; device_id; user; path; updated_at; body_json ]
+
+let sign_sync_envelope ~(secret : string) ~(device_id : string) ~(user : string)
+    ~(path : string) ~(updated_at : string) ~(body_json : string) : string =
+  let msg =
+    sync_envelope_signing_input ~device_id ~user ~path ~updated_at ~body_json
+  in
+  Digestif.SHA256.(hmac_string ~key:secret msg |> to_hex)
+
+(** Verify an offline device's signed sync credential and assert the
+    server-authenticated [session_user] onto the merged node.
+    - Rejects empty secret or invalid/forged HMAC (constant-time compare).
+    - Rejects cross-user claims (cred.user <> session_user).
+    - Ignores any spoofed [claimed_author] in the envelope body and returns
+      [Ok session_user] as the authoritative server-asserted author. *)
+let verify_and_assert_author ~(session_user : string) ~(secret : string)
+    ~(cred : device_credential) ~(path : string) ~(updated_at : string)
+    ~(body_json : string) ~(claimed_author : string) : (string, string) result =
+  ignore claimed_author;
+  if session_user = "" || session_user = "anonymous" then
+    Error "offline identity: anonymous session cannot assert author"
+  else if secret = "" then
+    Error "offline identity: missing device signing secret"
+  else if cred.user <> session_user then
+    Error
+      (Printf.sprintf
+         "offline identity: credential user %S does not match authenticated session %S"
+         cred.user session_user)
+  else
+    let expected =
+      let msg =
+        sync_envelope_signing_input ~device_id:cred.device_id ~user:cred.user
+          ~path ~updated_at ~body_json
+      in
+      Digestif.SHA256.hmac_string ~key:secret msg
+    in
+    match Digestif.SHA256.of_hex_opt cred.sig_hex with
+    | Some got when Digestif.SHA256.equal expected got -> Ok session_user
+    | _ -> Error "offline identity: invalid device credential signature"
+
+(* ---- Semantics version skew gate ---- *)
+
+let current_semantics_version : int = 1
+
+type skew_decision =
+  | Skew_match
+  | Skew_data_warn of { client_ver : int; server_ver : int; notice : string }
+  | Skew_code_gate of {
+      client_ver : int;
+      server_ver : int;
+      action : [ `Rebase_required | `Reeval_source ];
+      notice : string;
+    }
+
+(** Check semantics version skew at sync time
+    (borge/local-first.borg#local-first/sync-conflicts SEMANTICS VERSION SKEW):
+    - Matching versions -> [Skew_match].
+    - Client older than server with code edits -> [`Reeval_source] gate
+      (defs are durable source; server re-evaluates under current semantics
+      and surfaces behavior skew).
+    - Client newer than server with code edits -> [`Rebase_required] gate.
+    - Data-only edits across versions -> [Skew_data_warn] (surfaced notice). *)
+let check_semantics_skew ~(server_ver : int) ~(client_ver : int)
+    ~(has_code_edits : bool) : skew_decision =
+  if client_ver = server_ver then Skew_match
+  else if has_code_edits then
+    let action =
+      if client_ver < server_ver then `Reeval_source else `Rebase_required
+    in
+    let action_s =
+      match action with
+      | `Reeval_source -> "server re-eval of def source required"
+      | `Rebase_required -> "client rebase to server semantics required"
+    in
+    Skew_code_gate
+      { client_ver
+      ; server_ver
+      ; action
+      ; notice =
+          Printf.sprintf
+            "semantics skew (client v%d != server v%d): %s; behavior skew surfaced"
+            client_ver server_ver action_s
+      }
+  else
+    Skew_data_warn
+      { client_ver
+      ; server_ver
+      ; notice =
+          Printf.sprintf
+            "semantics skew (client v%d != server v%d) on data-only sync: behavior skew surfaced"
+            client_ver server_ver
+      }
+
+(* ---- Transactions under sync (atomic conflict escalation) ---- *)
+
+type tx_group = {
+  tx_id : string;
+  paths : string list;
+}
+
+(** Enforce cross-sync atomicity for explicit client transaction groups
+    (borge/local-first.borg#local-first/sync-conflicts TRANSACTIONS UNDER SYNC):
+    if ANY constituent path of a [tx_group] planned as [Conflict _] or
+    [Ours_del], escalate EVERY constituent path of that group to [Conflict]
+    carrying [tx:<tx_id>] so a cross-sync transaction is never silently
+    partial-merged. Returns [(escalated_plans, escalated_tx_ids)]. Pure. *)
+let enforce_tx_atomicity ~(tx_groups : tx_group list) (plans : plan list)
+    : plan list * string list =
+  let has_conflict_or_del path =
+    List.exists
+      (fun { path = p; outcome } ->
+        p = path
+        && match outcome with Conflict _ | Ours_del -> true | _ -> false)
+      plans
+  in
+  let broken_groups =
+    List.filter
+      (fun g -> List.exists has_conflict_or_del g.paths)
+      tx_groups
+  in
+  if broken_groups = [] then (plans, [])
+  else
+    let path_to_tx = Hashtbl.create 16 in
+    List.iter
+      (fun g ->
+        List.iter
+          (fun p ->
+            if not (Hashtbl.mem path_to_tx p) then
+              Hashtbl.add path_to_tx p g.tx_id)
+          g.paths)
+      broken_groups;
+    let escalated =
+      List.map
+        (fun ({ path; outcome } as row) ->
+          match Hashtbl.find_opt path_to_tx path with
+          | None -> row
+          | Some tx_id -> (
+              match outcome with
+              | Conflict _ -> row
+              | _ ->
+                  { path
+                  ; outcome =
+                      Conflict
+                        ( path
+                        , "tx:" ^ tx_id
+                        , "atomic-tx-conflict"
+                        , "atomic-tx-conflict" )
+                  }))
+        plans
+    in
+    (escalated, List.map (fun g -> g.tx_id) broken_groups)
 
 (* ---- report rendering (for the sync/plan prim + UI) ---- *)
 

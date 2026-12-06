@@ -215,7 +215,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
               if client_wins then
                 match List.assoc_opt p cb with
                 | Some env -> (
-                    match Sync.apply_client_node t.store ~env with
+                    match Sync.apply_client_node ~asserted_author:(actor ()) t.store ~env with
                     | Ok () -> (p :: won, kept, fails)
                     | Error msg ->
                         (* the client won LWW but the apply was REJECTED — a
@@ -244,7 +244,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                           (fun (n, fails) (p, _) ->
                              match List.assoc_opt p cb with
                              | Some env ->
-                                 (match Sync.apply_client_node t.store ~env with
+                                 (match Sync.apply_client_node ~asserted_author:(actor ()) t.store ~env with
                                   | Ok () -> (n + 1, fails)
                                   | Error msg -> (n, (p, msg) :: fails))
                              | None ->
@@ -296,6 +296,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
                                           (List.rev (co_fails @ lww_fails))))
                              ; ("generation",
                                 `String (Int64.to_string gen))
+                             ; ("semantics_version",
+                                `Int Sync.current_semantics_version)
                              ]
                           @ (llm_config_field ())))
                     in
@@ -316,7 +318,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                        deletions apply; conflicts LWW-arbitrate; server
                        deletions come back as client_delete_paths. *)
                     let plans = Sync.plan_of base server c in
-                    let report = Sync.commit t.store ~client_bodies:cb plans in
+                    let report = Sync.commit ~asserted_author:(actor ()) t.store ~client_bodies:cb plans in
                     let r = Sync.classify server c in
                     let bid = Store.current_branch_id t.store in
                     let gen =
@@ -389,6 +391,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
                                        (Sync.normalize merged)))
                            ; ("generation",
                               `String (Int64.to_string gen))
+                           ; ("semantics_version",
+                              `Int Sync.current_semantics_version)
                            ]
                           @ (llm_config_field ())))
                     in
@@ -583,6 +587,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                 (`Assoc
                    [ ("mode", `String "delta")
                    ; ("generation", `String (Int64.to_string gen))
+                   ; ("semantics_version", `Int Sync.current_semantics_version)
                    ; ( "base_generation"
                      , `String (Int64.to_string base_gen) )
                    ; ("pull_paths", `List (List.map (fun p -> `String p) pull_paths))
@@ -629,7 +634,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                    | Sync.Ours_del -> false (* plan2 owns the mirror list *)
                    | _ -> true)
           in
-          let report = Sync.commit t.store ~client_bodies:cb plans in
+          let report = Sync.commit ~asserted_author:(actor ()) t.store ~client_bodies:cb plans in
           let bid = Store.current_branch_id t.store in
           let gen =
             match Store.current_generation t.store ~branch_id:bid with
@@ -652,6 +657,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                                    (fun (p, m) -> (p, `String m))
                                    (List.rev report.Sync.failed_reasons)) )
                    ; ("generation", `String (Int64.to_string gen))
+                   ; ("semantics_version", `Int Sync.current_semantics_version)
                    ])))
       | _ ->
           ((raise
@@ -701,6 +707,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
                    ; ("committed", `Bool true)
                    ; ("paths", `Int (List.length merged))
                    ; ("generation", `String (Int64.to_string gen))
+                   ; ("semantics_version", `Int Sync.current_semantics_version)
                    ])))
       | _ ->
           ((raise

@@ -223,6 +223,17 @@ type t = {
       quiet = request_flag || durable. Anonymous/public identities
       (system/main, shared) stay in-memory only — nothing durable. *)
   mutable durable_quiet : bool;
+  (** bumpers notice-budget: interactive eval counter for automatic
+      session taper — after the first [Effect.notice_taper_evals] evals
+      of a session, coaching notices auto-mute ("coach early, silent
+      once fluent") unless overridden by (quiet! #f) or per-request
+      {"quiet": false}. Skipped during bulk load/seed windows. *)
+  mutable eval_count : int;
+  (** bumpers notice-budget: tier (b) explicit session-scoped quiet
+      override set by (quiet! #t|#f). [None] defers to automatic
+      session taper + durable preference; [Some b] overrides both for
+      this session (per-request flag tier a still wins). *)
+  mutable session_quiet : bool option;
   }
 
 (** Tenant tier (spec_town_profile 2026-09-13): delegated tokens always

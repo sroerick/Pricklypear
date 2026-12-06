@@ -39,6 +39,8 @@ let tiers : (string * cost_tier) list =
     ("space-add-member", Constant);
     ("space-remove-member", Constant);
     ("space-admit", Constant);
+    ("declare-public-type", Constant);
+    ("undeclare-public-type", Constant);
     ("rows", Seq_scan);
     ("find-random", Seq_scan);
     ("tree/list", Seq_scan);

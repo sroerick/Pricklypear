@@ -606,6 +606,60 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("space-admit", "need type space", "bad-args"))))));
 
+  (* Row-type public visibility (card 806d582c): declaring a type public
+     widens the anonymous read floor (tree_is_seed_type) and re-routes
+     every identity's future rows to data.shared — the same
+     re-routing-everyone authority rule space-admit already holds, so the
+     pair rejects anonymous and restricted (delegated/tenant) sessions
+     FIRST and requires a verified kernel admin (is_verified_admin). *)
+  let check_public_type_admin prim_name =
+    let uname = actor () in
+    if uname = "anonymous" then deny_anon prim_name
+    else if Session_types.restricted t || t.delegated then
+      raise
+        (Pricklypear_lisp.Ast.Interp_error
+           (Pricklypear_lisp.Ast.Prim_error
+              ( prim_name,
+                "delegated or restricted session cannot change public row-type visibility",
+                "denied" )))
+    else if not (Prims_db_common.is_verified_admin ~t ()) then
+      raise
+        (Pricklypear_lisp.Ast.Interp_error
+           (Pricklypear_lisp.Ast.Prim_error
+              ( prim_name,
+                "declaring/undeclaring a public row type widens the read floor for every \
+                 identity; only kernel admin may run " ^ prim_name,
+                "denied" )))
+    else uname
+  in
+  let parse_public_type_arg prim_name args =
+    match args with
+    | [ (Pricklypear_lisp.Ast.VStr s | Pricklypear_lisp.Ast.VSymbol s) ] ->
+        let trimmed = String.trim s in
+        if trimmed = "" then
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  (prim_name, "type name must not be empty", "bad-args")))
+        else trimmed
+    | _ ->
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error
+                (prim_name, "need type-name", "bad-args")))
+  in
+  register_crud "declare-public-type"
+    (fun args ->
+      let uname = check_public_type_admin "declare-public-type" in
+      let type_name = parse_public_type_arg "declare-public-type" args in
+      Crud.declare_public_type t.store ~declared_by:uname ~type_name);
+
+  register_crud "undeclare-public-type"
+    (fun args ->
+      let _uname = check_public_type_admin "undeclare-public-type" in
+      let type_name = parse_public_type_arg "undeclare-public-type" args in
+      Crud.undeclare_public_type t.store ~type_name);
+
   register_crud "space-list"
     (fun _args ->
       let uname = actor () in
