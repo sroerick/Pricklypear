@@ -168,7 +168,8 @@ let pure_prims = [
   "cadr"; "caar"; "caddr"; "cddr"; "assoc"; "member";
   "string-replace"; "string-downcase"; "string-upcase";
   "string-starts-with?"; "string-ends-with?";
-   "url-encode"; "url-decode"; "sha1"; "sha256"; "html-decode";
+   "url-encode"; "url-decode"; "sha1"; "sha256"; "base64-decode";
+   "tpack-encode"; "html-decode";
   "parse-date"; "xml-parse"; "random-uuid";
   "verify-ssh-key";  (* pure crypto check on args; no store *)
   "media-url";       (* builds /media/<id> string; no store read *)
@@ -181,7 +182,7 @@ let pure_prims = [
   "budget-remaining"; "err/shape"; "extract-links"; "render-links";
   "render-tokens"; "prose-tokens"; "status-response"; "sort";
   "bytes-response";    (* tagged __bytes__ value; no store, no net *)
-  "string-split"; "string=?"; "json-part"; "multipart"; "part";
+  "string-split"; "string=?"; "json-part"; "multipart"; "multipart-stream"; "part";
   "soup/parse"; "soup/page-copy"; "soup/select"; "soup/select-one";
   "soup/serialize"; "soup/text"; "soup/attr"; "soup/has-attr";
   "soup/swap!"; "soup/create"; "soup/replace"; "soup/closest-attr";
@@ -193,6 +194,9 @@ let pure_prims = [
      help reads static Special_forms.catalog; quiet! mutates session-memory
      override only (no DB). *)
   "help"; "quiet!";
+  (* trees.borg#core-ops/#ocaml-sexp/#process: pure path grammar & static
+     rim contract table, zero DB I/O. *)
+  "tree/resolve-path"; "tree/inventory";
 ]
 
 let read_db_prims = [
@@ -357,7 +361,7 @@ let branch_prims = [
   "promote"; "promote-to-main"; "migrate-type";
 ]
 let publish_prims = [ "route"; "public-route" ]
-let html_prims = [ "render-html"; "redirect" ]
+let html_prims = [ "render-html"; "redirect"; "__multipart_emit__" ]
 (* Outbound network (HTTP fetch). Gated to admin/agent at the prim level
    (session.ml); tracked as a capability badge so public routes and AI install
    policy can deny it by default. sleep + the tcp stream prims are here too:

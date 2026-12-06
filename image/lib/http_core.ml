@@ -2030,6 +2030,25 @@ let random_hex_bytes (n : int) : string =
     b;
   Buffer.contents buf
 
+(** Strip CR/LF from a header value so MIME part/envelope headers can never
+    split across wire lines. *)
+let sanitize_mime_header (s : string) : string =
+  let buf = Buffer.create (String.length s) in
+  String.iter (fun c -> if c <> '\r' && c <> '\n' then Buffer.add_char buf c) s;
+  Buffer.contents buf
+
+let contains_substring ~(needle : string) (hay : string) : bool =
+  let nl = String.length needle and hl = String.length hay in
+  if nl = 0 then true
+  else if nl > hl then false
+  else
+    let rec scan i =
+      if i + nl > hl then false
+      else if String.sub hay i nl = needle then true
+      else scan (i + 1)
+    in
+    scan 0
+
 (** Generate a MIME boundary that does not appear in any part body. *)
 let fresh_multipart_boundary (bodies : string list) : string =
   let rec try_n n =
@@ -2040,24 +2059,47 @@ let fresh_multipart_boundary (bodies : string list) : string =
               ("multipart: could not choose a unique boundary", "bad-args")))
     else
       let b = "pp" ^ random_hex_bytes 8 in
-      if List.exists (fun body ->
-           let rec find i =
-             let bl = String.length b and n = String.length body in
-             if i + bl > n then false
-             else if String.sub body i bl = b then true
-             else find (i + 1)
-           in
-           find 0)
-         bodies
+      if List.exists (fun body -> contains_substring ~needle:b body) bodies
       then try_n (n + 1)
       else b
   in
   try_n 0
 
+(** One RFC 2046 part frame — exact wire bytes of a part (boundary, headers,
+    blank line, body, CRLF). Shared by eager [multipart_response], live
+    [stream_multipart_response], and [Http_agent.mp_write_part] so all three
+    paths emit identical wire framing. *)
+let multipart_frame ~(boundary : string) (p : Prims_pure.mime_part) : string =
+  let buf = Buffer.create 128 in
+  Buffer.add_string buf ("--" ^ boundary ^ "\r\n");
+  Buffer.add_string buf
+    ("Content-Type: " ^ sanitize_mime_header p.content_type ^ "\r\n");
+  (match p.target with
+   | Some t ->
+       Buffer.add_string buf
+         ("HX-Target: " ^ sanitize_mime_header t ^ "\r\n")
+   | None -> ());
+  (match p.swap with
+   | Some s ->
+       Buffer.add_string buf
+         ("HX-Swap: " ^ sanitize_mime_header s ^ "\r\n")
+   | None -> ());
+  (match p.id with
+   | Some i ->
+       Buffer.add_string buf
+         ("HX-Part-ID: " ^ sanitize_mime_header i ^ "\r\n")
+   | None -> ());
+  Buffer.add_string buf "\r\n";
+  Buffer.add_string buf p.body;
+  Buffer.add_string buf "\r\n";
+  Buffer.contents buf
+
+let multipart_close_frame ~(boundary : string) : string =
+  "--" ^ boundary ^ "--\r\n"
+
 (** Frame a multipart/mixed body (eager v1). Peer-gone on write is swallowed.
-    Streaming write+flush per part is available later; the reactive payoff is
-    multiple targeted parts in one response. Effect-safe: no Eio.Promise
-    await on the handler fiber (Continuation_already_resumed under Prim_call). *)
+    The live path ([stream_multipart_response]) streams parts incrementally
+    via a producer lambda. *)
 let multipart_response (reqd : Httpun.Reqd.t)
     (mp : Prims_pure.mime_multipart) : unit =
   let bodies = List.map (fun (p : Prims_pure.mime_part) -> p.body) mp.parts in
@@ -2065,22 +2107,9 @@ let multipart_response (reqd : Httpun.Reqd.t)
   let buf = Buffer.create 256 in
   List.iter
     (fun (p : Prims_pure.mime_part) ->
-      Buffer.add_string buf ("--" ^ boundary ^ "\r\n");
-      Buffer.add_string buf ("Content-Type: " ^ p.content_type ^ "\r\n");
-      (match p.target with
-       | Some t -> Buffer.add_string buf ("HX-Target: " ^ t ^ "\r\n")
-       | None -> ());
-      (match p.swap with
-       | Some s -> Buffer.add_string buf ("HX-Swap: " ^ s ^ "\r\n")
-       | None -> ());
-      (match p.id with
-       | Some i -> Buffer.add_string buf ("HX-Part-ID: " ^ i ^ "\r\n")
-       | None -> ());
-      Buffer.add_string buf "\r\n";
-      Buffer.add_string buf p.body;
-      Buffer.add_string buf "\r\n")
+      Buffer.add_string buf (multipart_frame ~boundary p))
     mp.parts;
-  Buffer.add_string buf ("--" ^ boundary ^ "--\r\n");
+  Buffer.add_string buf (multipart_close_frame ~boundary);
   let body = Buffer.contents buf in
   let headers =
     let base =
@@ -2092,18 +2121,217 @@ let multipart_response (reqd : Httpun.Reqd.t)
     in
     let base =
       match mp.envelope_target with
-      | Some t -> ("hx-target", t) :: base
+      | Some t -> ("hx-target", sanitize_mime_header t) :: base
       | None -> base
     in
     let base =
       match mp.envelope_swap with
-      | Some s -> ("hx-swap", s) :: base
+      | Some s -> ("hx-swap", sanitize_mime_header s) :: base
       | None -> base
     in
     Httpun.Headers.of_list base
   in
   let resp = Httpun.Response.create ~headers `OK in
   safe_respond_with_string reqd resp body
+
+(* ---- Live multipart/mixed streaming (multipart.live-streaming) ---- *)
+
+(** Internal abort signal raised from [emit] when the peer closes mid-stream.
+    Not an [Interp_error], so Nopales [(guard ...)] cannot swallow it and a
+    long-running producer stops immediately instead of spinning. *)
+exception Multipart_stream_peer_gone
+
+(** Response headers for a live chunked multipart/mixed stream.
+    Chunked transfer-encoding is mandatory so keep-alive connections observe
+    stream end on close; x-accel-buffering: no prevents reverse proxies from
+    buffering parts until EOF. *)
+let multipart_stream_headers ~(boundary : string)
+    (ms : Prims_pure.mime_stream) : Httpun.Headers.t =
+  let base =
+    [ ("content-type", "multipart/mixed; boundary=" ^ boundary)
+    ; ("cache-control", "no-cache")
+    ; ("x-accel-buffering", "no")
+    ; ("transfer-encoding", "chunked")
+    ]
+  in
+  let base =
+    match ms.stream_target with
+    | Some t -> ("hx-target", sanitize_mime_header t) :: base
+    | None -> base
+  in
+  let base =
+    match ms.stream_swap with
+    | Some s -> ("hx-swap", sanitize_mime_header s) :: base
+    | None -> base
+  in
+  Httpun.Headers.of_list base
+
+(** Transport-agnostic sink for live multipart streaming. Production binds
+    [httpun_multipart_sink] (write_string + flush + Eio.Promise.await);
+    tests inject an in-memory sink to assert per-part incremental flushes,
+    error parts, and peer-disconnect handling without a live socket. *)
+type multipart_sink =
+  { write_and_flush : string -> [ `Ok | `Peer_gone ]
+  ; close : [ `Finish | `Peer_gone ] -> unit
+  }
+
+let multipart_error_part ~(ms : Prims_pure.mime_stream) (msg : string)
+    : Prims_pure.mime_part =
+  { Prims_pure.body =
+      "<div class=\"repl-line repl-error\"><span class=\"repl-kind\">error</span> "
+      ^ "<pre class=\"repl-err\">"
+      ^ Prims_pure.html_escape_str msg
+      ^ "</pre></div>"
+  ; content_type = "text/html; charset=utf-8"
+  ; target = ms.stream_target
+  ; swap = ms.stream_swap
+  ; id = None
+  }
+
+let controlled_stream_error_msg (exn : exn) : string =
+  match exn with
+  | Pricklypear_lisp.Ast.Interp_error e ->
+      Pricklypear_lisp.Ast.pp_interp_error e
+  | Pricklypear_lisp.Reader.Reader_error (msg, _, _) ->
+      "read error: " ^ msg
+  | _ ->
+      ignore
+        (Ops_log.error ~component:"multipart"
+           (Printf.sprintf "stream producer failed: %s"
+              (Printexc.to_string exn)));
+      "internal error"
+
+(** Execute a Nopales [(multipart-stream (lambda (emit) ...))] producer
+    against [sink]. Each [emit] call frames one RFC 2046 part and flushes it
+    synchronously before returning to the producer, so parts arrive
+    incrementally rather than batched at EOF.
+
+    Invariants:
+    - Boundary collision in a part body raises a controlled error (never
+      silently corrupts the stream).
+    - Mid-stream producer error emits one styled HTML error part, writes the
+      terminating boundary, and closes cleanly.
+    - Peer disconnect mid-stream aborts the producer immediately via
+      [Multipart_stream_peer_gone] and closes quietly without crashing the
+      process (http-robustness invariant 1).
+    - [sink.close] is ALWAYS called exactly once via [Fun.protect]. *)
+let run_multipart_stream ~(prims : Primitives.t) ~(boundary : string)
+    ~(sink : multipart_sink) (ms : Prims_pure.mime_stream)
+    : [ `Ok | `Error of string | `Peer_gone ] =
+  let peer_gone = ref false in
+  let closed = ref false in
+  let send_frame (chunk : string) : unit =
+    if !peer_gone then raise Multipart_stream_peer_gone;
+    match sink.write_and_flush chunk with
+    | `Ok -> ()
+    | `Peer_gone ->
+        peer_gone := true;
+        raise Multipart_stream_peer_gone
+  in
+  let close_once () =
+    if not !closed then begin
+      closed := true;
+      if !peer_gone then sink.close `Peer_gone
+      else begin
+        let close_status =
+          try sink.write_and_flush (multipart_close_frame ~boundary)
+          with
+          | exn when is_closed_writer_exn exn -> `Peer_gone
+          | _ -> `Peer_gone
+        in
+        match close_status with
+        | `Ok -> sink.close `Finish
+        | `Peer_gone ->
+            peer_gone := true;
+            sink.close `Peer_gone
+      end
+    end
+  in
+  let emit_value (v : Pricklypear_lisp.Ast.value) : unit =
+    let p = Primitives.coerce_part v in
+    if contains_substring ~needle:boundary p.body then
+      raise
+        (Pricklypear_lisp.Ast.Interp_error
+           (Pricklypear_lisp.Ast.User_error
+              ("multipart-stream: part body contains boundary", "bad-args")));
+    send_frame (multipart_frame ~boundary p)
+  in
+  Fun.protect ~finally:close_once (fun () ->
+      try
+        let budget = Pricklypear_lisp.Eval.make_budget () in
+        Primitives.with_multipart_emit emit_value (fun () ->
+            Control_rim.run ~prims (fun () ->
+                Pricklypear_lisp.Eval.with_scope (Some budget) (fun () ->
+                    ignore
+                      (Pricklypear_lisp.Eval.apply ~budget
+                         ~prims:Pricklypear_lisp.Eval.empty_prims
+                         ms.producer
+                         [ Pricklypear_lisp.Ast.VPrim
+                             Primitives.multipart_emit_prim_name ]))));
+        if !peer_gone then `Peer_gone else `Ok
+      with
+      | Multipart_stream_peer_gone ->
+          peer_gone := true;
+          `Peer_gone
+      | exn when is_closed_writer_exn exn ->
+          peer_gone := true;
+          `Peer_gone
+      | exn ->
+          let msg = controlled_stream_error_msg exn in
+          if not !peer_gone then begin
+            let err_chunk =
+              multipart_frame ~boundary (multipart_error_part ~ms msg)
+            in
+            match
+              (try sink.write_and_flush err_chunk
+               with exn' when is_closed_writer_exn exn' -> `Peer_gone)
+            with
+            | `Ok -> ()
+            | `Peer_gone -> peer_gone := true
+          end;
+          if !peer_gone then `Peer_gone else `Error msg)
+
+let httpun_multipart_sink (body_w : Httpun.Body.Writer.t) : multipart_sink =
+  let write_and_flush (chunk : string) : [ `Ok | `Peer_gone ] =
+    try
+      Httpun.Body.Writer.write_string body_w chunk;
+      let promise, resolver = Eio.Promise.create () in
+      let wake () =
+        if not (Eio.Promise.is_resolved promise) then
+          Eio.Promise.resolve resolver ()
+      in
+      (try Httpun.Body.Writer.flush body_w (fun () -> wake ())
+       with exn when is_closed_writer_exn exn -> wake ());
+      Eio.Promise.await promise;
+      `Ok
+    with exn when is_closed_writer_exn exn ->
+      ignore (Ops_log.info ~component:"multipart" "peer gone (closed writer)");
+      `Peer_gone
+  in
+  let close _reason = safe_close_writer body_w in
+  { write_and_flush; close }
+
+let stream_multipart_response ~(session : Session.t) ~(reqd : Httpun.Reqd.t)
+    (ms : Prims_pure.mime_stream) : unit =
+  let boundary = "pp" ^ random_hex_bytes 8 in
+  let headers = multipart_stream_headers ~boundary ms in
+  let resp = Httpun.Response.create ~headers `OK in
+  match
+    try
+      Some
+        (Httpun.Reqd.respond_with_streaming ~flush_headers_immediately:true
+           reqd resp)
+    with exn when is_closed_writer_exn exn ->
+      ignore
+        (Ops_log.info ~component:"multipart" "peer gone before stream start");
+      None
+  with
+  | None -> ()
+  | Some body_w ->
+      let sink = httpun_multipart_sink body_w in
+      ignore
+        (run_multipart_stream ~prims:session.eval_state.prims ~boundary ~sink
+           ms)
 
 (** i-1788670909: ONE status mapping for handler-signalled codes — the
     named common cases, then any valid 3-digit HTTP code passes through
@@ -2171,6 +2399,9 @@ let respond_handler_value
       (match Primitives.is_multipart value with
        | Some mp -> multipart_response reqd mp
        | None ->
+      (match Primitives.is_multipart_stream value with
+       | Some ms -> stream_multipart_response ~session ~reqd ms
+       | None ->
            (match standalone_body ~session ~path value with
             | Some html ->
                 (* Declared-standalone route: the handler owns the whole
@@ -2207,7 +2438,7 @@ let respond_handler_value
                           HTML.pre [] [txt "%s" rendered];
                         ])
              in
-             html_response reqd ~session body)))
+             html_response reqd ~session body))))
 
 (** i-1788670767: the four per-user settings handlers shared a copy-pasted
     signed-in preamble (anonymous -> /login; user lookup -> continue or

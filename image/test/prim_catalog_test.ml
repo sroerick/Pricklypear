@@ -18,7 +18,8 @@ let test_covers_catalog () =
    browser client keeps the pure MT19937 version). *)
 let extras =
   [ "date-today"; "now"; "now-ms"; "date-weekday"; "date-format"
-  ; "date-add-days"; "date-diff-days"; "sha1"; "sha256"; "random-uuid" ]
+  ; "date-add-days"; "date-diff-days"; "sha1"; "sha256"; "base64-decode"
+  ; "tpack-encode"; "random-uuid" ]
 
 let test_extras_on_top () =
   let t = table () in

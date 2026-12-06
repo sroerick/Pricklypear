@@ -38,15 +38,15 @@ let close_writer_quiet (body : Httpun.Body.Writer.t) : unit =
 let mp_write_part (body : Httpun.Body.Writer.t) ~boundary
     ?(target : string option) ?(swap : string option) (html : string)
   : [ `Ok | `Peer_gone ] =
-  let buf = Buffer.create 128 in
-  Buffer.add_string buf ("--" ^ boundary ^ "\r\n");
-  Buffer.add_string buf "Content-Type: text/html; charset=utf-8\r\n";
-  (match target with Some t -> Buffer.add_string buf ("HX-Target: " ^ t ^ "\r\n") | None -> ());
-  (match swap with Some s -> Buffer.add_string buf ("HX-Swap: " ^ s ^ "\r\n") | None -> ());
-  Buffer.add_string buf "\r\n";
-  Buffer.add_string buf html;
-  Buffer.add_string buf "\r\n";
-  let chunk = Buffer.contents buf in
+  let part : Prims_pure.mime_part =
+    { body = html
+    ; content_type = "text/html; charset=utf-8"
+    ; target
+    ; swap
+    ; id = None
+    }
+  in
+  let chunk = multipart_frame ~boundary part in
   try
     Httpun.Body.Writer.write_string body chunk;
     let promise, resolver = Eio.Promise.create () in
@@ -63,7 +63,7 @@ let mp_write_part (body : Httpun.Body.Writer.t) ~boundary
 
 (* Close the multipart body with the terminating boundary. *)
 let mp_close (body : Httpun.Body.Writer.t) ~boundary : unit =
-  let chunk = "--" ^ boundary ^ "--\r\n" in
+  let chunk = multipart_close_frame ~boundary in
   (try Httpun.Body.Writer.write_string body chunk
    with exn when is_closed_writer_exn exn -> ());
   close_writer_quiet body

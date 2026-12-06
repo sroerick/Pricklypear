@@ -407,7 +407,7 @@
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -541,7 +541,7 @@
   (doc "Book chapter — multipart/mixed streaming responses (one
         response, many targeted htmx swaps) + the advanced REPL built
         on it. Full text inlined from borge/multipart.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
