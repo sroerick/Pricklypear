@@ -238,6 +238,11 @@ type t = {
       session taper + durable preference; [Some b] overrides both for
       this session (per-request flag tier a still wins). *)
   mutable session_quiet : bool option;
+  (** Optional run-primitive runner gate (borge/run-primitive.borg#identity):
+      when [Some gate] is installed by [Run_primitive_identity.attach_to_session],
+      both [/api/prim] and [Session.eval_under_rim] check every prim call
+      against the runner's revocable credential + allowlist + deny-list floor. *)
+  mutable runner_gate : (string -> (unit, string) result) option;
   }
 
 (** Tenant tier (spec_town_profile 2026-09-13): delegated tokens always
@@ -249,6 +254,7 @@ type t = {
     (cheap; no profile file I/O). *)
 let restricted (t : t) : bool =
   t.delegated
+  || Option.is_some t.runner_gate
   || (match Profile.name () with Some _ -> not t.is_admin | None -> false)
 
 (* Load persisted function_defs + routes into the env.

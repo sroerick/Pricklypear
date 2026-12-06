@@ -658,6 +658,10 @@ let prim_summary (name : string) : string =
   | "taint/status" -> "list taint provenance sources recorded on the active eval context"
   | "multipart-stream" -> "live multipart/mixed streaming response: (multipart-stream [:target t] [:swap s] (lambda (emit) ...))"
   | "__multipart_emit__" -> "internal live multipart/mixed part emitter"
+  | "branch/tree" -> "forest edges with per-edge ahead/ahead-new/synced/clean counts"
+  | "branch/delete" -> "delete an empty leaf branch (refuses children or own code)"
+  | "branch/rename" -> "rename a branch within its owner namespace"
+  | "branch/land" -> "admin: apply vault bodies from libs/<pkg>/lib.pp onto system/main"
   | _ -> "built-in primitive"
 
 (** All registered prim names with one-line summaries, sorted. *)

@@ -434,6 +434,9 @@ let prim_capabilities : (string * capability) list =
     ("fork", Branch_move);
     ("merge", Branch_move);
     ("checkout", Branch_move);
+    ("branch/delete", Branch_move);
+    ("branch/rename", Branch_move);
+    ("branch/land", Reseed_main);
     (* Branch push / sync / checkpoints *)
     ("branch/pull", Branch_push);
     ("branch/push", Branch_push);
@@ -445,6 +448,7 @@ let prim_capabilities : (string * capability) list =
     ("prune-synced", Branch_push);
     (* Branch read surfaces *)
     ("branch/status", Branch_read);
+    ("branch/tree", Branch_read);
     ("branch/cp-list", Branch_read);
     ("branch/cp-diff", Branch_read);
     ("branch/log", Branch_read);

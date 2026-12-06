@@ -1277,5 +1277,19 @@
 (define outline/valid?
   (lambda
     (n)
-    (if (null? n) () (if (pair? n) (= (count n) 5) ())))
-  "True when n is a proper 5-field outline node.")
+    (if
+      (null? n)
+      #f
+      (if
+        (if (pair? n) (= (count n) 5) #f)
+        (let
+          ((kids (car (cdr (cdr (cdr (cdr n)))))))
+          (if
+            (if (null? kids) #t (pair? kids))
+            (list/foldl
+              (lambda (ok k) (if ok (outline/valid? k) #f))
+              #t
+              kids)
+            #f))
+        #f)))
+  "True when n (and every child recursively) is a proper 5-field outline node.")
