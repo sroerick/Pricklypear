@@ -22,11 +22,20 @@ type t = {
      (behind relayd, the X-Forwarded-For hop that [source_ip_of_sockaddr]
      resolved at dispatch). None only for boot-time contexts (no request). *)
   source_ip : string option;
+  (* auth.branch-faces (?at=<cp-name>): true when this context is a gen-pinned
+     read lens. Pinned contexts MUST NOT heal unbound bindings from the live
+     HEAD session or store chain (would leak post-checkpoint code). *)
+  pinned : bool;
   (* store : Store.t;                       -- Phase 3 *)
 }
 
 let make ~source_ip ~is_admin ~manifest ~env ~routes : t =
-  { manifest; env; routes; is_admin; source_ip }
+  { manifest; env; routes; is_admin; source_ip; pinned = false }
+
+let make_pinned ~source_ip ~is_admin ~manifest ~env ~routes : t =
+  { manifest; env; routes; is_admin; source_ip; pinned = true }
+
+let is_pinned (t : t) : bool = t.pinned
 
 let source_ip (t : t) : string option = t.source_ip
 

@@ -37,6 +37,22 @@ BEGIN
     VALUES ('closed-space', 'alice')
     ON CONFLICT DO NOTHING;
 
+  -- Declared-public row type (migration 055, card 806d582c): routes to
+  -- data.shared.<type>.<id> and opens the anonymous read floor, while an
+  -- undeclared private type stays under data.u.<author>.*.
+  INSERT INTO data_public_types (type_name, declared_by)
+    VALUES ('rls-pub-landmark', 'admin')
+    ON CONFLICT (type_name) DO NOTHING;
+
+  INSERT INTO tree_nodes (path, kind, type_name, payload, hash, author) VALUES
+    (tree_datum_path('rls-pub-landmark', '11111111-1111-1111-1111-111111111111'::uuid, 'alice', NULL, ''),
+     'datum', 'rls-pub-landmark',
+     jsonb_build_object('body', jsonb_build_object('title','public landmark')), 'h8', 'alice'),
+    (tree_datum_path('rls-priv-secret', '22222222-2222-2222-2222-222222222222'::uuid, 'alice', NULL, ''),
+     'datum', 'rls-priv-secret',
+     jsonb_build_object('body', jsonb_build_object('title','private secret')), 'h9', 'alice')
+  ON CONFLICT (path) DO NOTHING;
+
   INSERT INTO tree_nodes (path, kind, type_name, payload, hash, author) VALUES
     (('data.u.' || alice || '.todo-item.' || tree_enc_label('a1'))::ltree, 'datum', 'todo-item',
      jsonb_build_object('body', jsonb_build_object('title','alice own')), 'h1', 'alice'),
@@ -63,7 +79,7 @@ SET LOCAL ROLE pp_rls_probe;
 
 DO $$
 DECLARE
-  users  text[] := ARRAY['alice', 'bob', 'carol'];
+  users  text[] := ARRAY['alice', 'bob', 'carol', 'anonymous'];
   u      text;
   enc    text;
   sp     text := tree_enc_label('closed-space');
@@ -87,6 +103,8 @@ BEGIN
         'data.u.' || enc || '.todo-item.' || tree_enc_label('a1'),
         'data.u.' || enc || '.todo-item.' || tree_enc_label('b1'),
         'data.shared.todo-item.' || tree_enc_label('s1'),
+        'data.shared.' || tree_enc_label('rls-pub-landmark') || '.' || tree_uuid_label('11111111-1111-1111-1111-111111111111'::uuid),
+        'data.u.' || tree_enc_label('alice') || '.' || tree_enc_label('rls-priv-secret') || '.' || tree_uuid_label('22222222-2222-2222-2222-222222222222'::uuid),
         'data.s.' || tree_enc_label('closed-space') || '.todo-item.' || tree_enc_label('p1'),
         'data.note.u.' || enc || '.note.' || tree_enc_label('n1'),
         'data.l.' || tree_enc_label('lens-one') || '.' || enc || '.todo-item.' || tree_enc_label('l1'),
@@ -249,6 +267,34 @@ BEGIN
       END LOOP;
 
   END LOOP;
+
+  -- Explicit migration-055 anonymous floor check: declared-public type
+  -- is visible to anonymous (and tree_is_seed_type is true), while
+  -- undeclared private type stays hidden from anonymous.
+  PERFORM set_config('pp.user', 'anonymous', true);
+  IF NOT tree_is_seed_type('rls-pub-landmark') THEN
+    bad := bad + 1;
+    msg := msg || E'\n  055: tree_is_seed_type(rls-pub-landmark) expected true';
+  END IF;
+  IF tree_is_seed_type('rls-priv-secret') THEN
+    bad := bad + 1;
+    msg := msg || E'\n  055: tree_is_seed_type(rls-priv-secret) expected false';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pp_node_get(
+      ('data.shared.' || tree_enc_label('rls-pub-landmark') || '.' || tree_uuid_label('11111111-1111-1111-1111-111111111111'::uuid))::ltree)
+  ) THEN
+    bad := bad + 1;
+    msg := msg || E'\n  055: anonymous pp_node_get missed declared-public row at data.shared.<type>.<id>';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pp_node_get(
+      ('data.u.' || tree_enc_label('alice') || '.' || tree_enc_label('rls-priv-secret') || '.' || tree_uuid_label('22222222-2222-2222-2222-222222222222'::uuid))::ltree)
+  ) THEN
+    bad := bad + 1;
+    msg := msg || E'\n  055: anonymous pp_node_get leaked undeclared private row at data.u.alice.<type>.<id>';
+  END IF;
+  cases := cases + 4;
 
   IF bad > 0 THEN
     RAISE EXCEPTION 'RLS EQUIVALENCE FAILED: % of % cases differ%s', bad, cases, msg;

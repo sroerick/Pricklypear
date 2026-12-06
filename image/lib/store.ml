@@ -44,6 +44,7 @@ let conn_of = Store_db.conn_of
 let current_conn = Store_db.current_conn
 let in_transaction = Store_db.in_transaction
 let connect = Store_db.connect
+let close = Store_db.close
 let health_check = Store_db.health_check
 let health_check_deep = Store_db.health_check_deep
 let exec = Store_db.exec

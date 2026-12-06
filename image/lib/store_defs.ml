@@ -417,7 +417,7 @@ let count_functions_on_branch (t : Store_db.t) ~(branch_id : string) : int =
   | Some conn ->
       (try
       let sql =
-            "SELECT COUNT(*)::text FROM function_defs WHERE branch_id = $1" in
+            "SELECT COUNT(*)::text FROM " ^ Store_common.fn_rel () ^ " WHERE branch_id = $1" in
           let rows =
             Store_db.exec conn ~params:[ Pgx.Value.of_string branch_id ] sql
           in
@@ -435,7 +435,7 @@ let count_routes_on_branch (t : Store_db.t) ~(branch_id : string) : int =
   | Some conn ->
       (try
       let sql =
-            "SELECT COUNT(*)::text FROM view_bindings WHERE branch_id = $1" in
+            "SELECT COUNT(*)::text FROM " ^ Store_common.rt_rel () ^ " WHERE branch_id = $1" in
           let rows =
             Store_db.exec conn ~params:[ Pgx.Value.of_string branch_id ] sql
           in
@@ -491,7 +491,7 @@ let list_own_functions (t : Store_db.t) ~(branch_id : string)
   | Some conn ->
       (try
       let sql =
-            "SELECT name, author, updated_at::text FROM function_defs " ^
+            "SELECT name, author, updated_at::text FROM " ^ Store_common.fn_rel () ^ " " ^
             "WHERE branch_id = $1 ORDER BY name" in
           let rows =
             Store_db.exec conn ~params:[ Pgx.Value.of_string branch_id ] sql
@@ -517,7 +517,7 @@ let list_own_routes (t : Store_db.t) ~(branch_id : string)
   | Some conn ->
       (try
       let sql =
-            "SELECT route, handler FROM view_bindings WHERE branch_id = $1 " ^
+            "SELECT route, handler FROM " ^ Store_common.rt_rel () ^ " WHERE branch_id = $1 " ^
             "ORDER BY route" in
           let rows =
             Store_db.exec conn ~params:[ Pgx.Value.of_string branch_id ] sql

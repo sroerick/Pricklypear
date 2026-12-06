@@ -54,6 +54,12 @@ BEGIN
     GRANT EXECUTE ON FUNCTION tree_path_write_granted(ltree, text)
       TO pp_rls_definer, pp_rls_probe;
   END IF;
+  -- 055: row-type public visibility (data_public_types + tree_is_seed_type).
+  IF to_regclass('public.data_public_types') IS NOT NULL THEN
+    GRANT SELECT ON data_public_types TO pp_rls_definer, pp_rls_probe;
+    GRANT EXECUTE ON FUNCTION tree_is_seed_type(text)
+      TO pp_rls_definer, pp_rls_probe;
+  END IF;
 END $$;
 
 -- The wrappers are SECURITY DEFINER with EXECUTE revoked from PUBLIC (049

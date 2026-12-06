@@ -368,6 +368,19 @@ let connect (t : t) : unit =
         Printf.eprintf "[store] PG connect failed (eio): %s\n%!"
           (Printexc.to_string exn))
 
+(** Close the store's Postgres connection and release its socket/backend
+    immediately (used by ephemeral per-connection sessions such as SSH REPL
+    so disconnect never leaks a backend or fd). Safe and idempotent when
+    already disconnected. *)
+let close (t : t) : unit =
+  match t.conn with
+  | None -> ()
+  | Some (pg, mu) ->
+      t.conn <- None;
+      t.current_tx <- None;
+      (try with_eio_conn_lock mu (fun () -> Io_eio.Pg.close pg)
+       with _ -> ())
+
 let health_check (t : t) : (unit, string) result =
   match current_conn t with
   | None -> Error "no database connection"

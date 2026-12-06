@@ -541,6 +541,68 @@ let garden_url ~(username : string) ~(path : string) : string =
       let p = if path = "" then "/" else path in
       "https://" ^ username ^ "." ^ base ^ p
 
+(** Private-path confinement for gardens and branch faces (auth.user-subdomains,
+    auth.branch-faces). Pure predicate shared by [Http.launch] and unit tests:
+    - [Host_garden g]: private path + authenticated non-owner -> mismatch;
+    - [Host_userbranch (fu, _)]: verbatim extension of garden rule — private
+      path + authenticated non-owner -> mismatch;
+    - [Host_unknown] when [PP_BASE_DOMAIN] is configured -> mismatch (404). *)
+let face_private_mismatch ~(host_mode : host_mode)
+    ~(base_domain : string option) ~(path_private : bool) ~(username : string)
+    : bool =
+  match (host_mode, base_domain) with
+  | Host_garden g, _
+    when path_private && username <> "anonymous" && username <> g ->
+      true
+  | Host_userbranch (fu, _), _
+    when path_private && username <> "anonymous" && username <> fu ->
+      true
+  | Host_unknown, Some _ -> true
+  | _ -> false
+
+(** Stub page for a face host whose branch does not exist yet
+    (auth.branch-faces: a real 200 answer, never a Host_unknown 404). *)
+let face_stub_html (ref : string) : string =
+  Pure_html.to_string
+    (HTML.html [ HTML.lang "en" ]
+       [ HTML.head []
+           [ HTML.meta [ HTML.charset "utf-8" ]
+           ; HTML.title [] "%s — pricklypear" ref ]
+       ; HTML.body
+           [ HTML.style_ "font-family:sans-serif;max-width:42rem;margin:3rem auto" ]
+           [ HTML.h1 [] [ txt "%s is not on the image yet" ref ]
+           ; HTML.p []
+               [ txt "This face has no branch to serve. The owner can create it with "
+               ; HTML.code [] [ txt "(fork \"system/main\" \"%s\")" ref ]
+               ; txt ", or the agent can land work with "
+               ; HTML.code [] [ txt "(branch/push \"%s\")" ref ]
+               ; txt "." ]
+           ; HTML.p [] [ HTML.a [ HTML.href "/" ] [ txt "apex" ] ] ] ])
+
+(** Error page for a face request with an invalid or missing ?at=<cp-name>
+    checkpoint (auth.branch-faces: never silently fall through to head). *)
+let face_checkpoint_missing_html ~(branch_ref : string) ~(cp_name : string)
+    : string =
+  Pure_html.to_string
+    (HTML.html [ HTML.lang "en" ]
+       [ HTML.head []
+           [ HTML.meta [ HTML.charset "utf-8" ]
+           ; HTML.title [] "checkpoint not found — %s" branch_ref ]
+       ; HTML.body
+           [ HTML.style_ "font-family:sans-serif;max-width:42rem;margin:3rem auto" ]
+           [ HTML.h1 [] [ txt "Checkpoint not found on %s" branch_ref ]
+           ; HTML.p []
+               [ txt "No checkpoint named "
+               ; HTML.code [] [ txt "%s" cp_name ]
+               ; txt " exists on "
+               ; HTML.code [] [ txt "%s" branch_ref ]
+               ; txt ". Use "
+               ; HTML.code [] [ txt "(branch/cp \"%s\")" cp_name ]
+               ; txt " on that branch to capture one, or omit "
+               ; HTML.code [] [ txt "?at=" ]
+               ; txt " to view head." ]
+           ; HTML.p [] [ HTML.a [ HTML.href "/" ] [ txt "view head" ] ] ] ])
+
 (** Serialize request identity attach — cotenant multi-user shares one
     Session.t; concurrent Alice/Bob would otherwise race branch/env. *)
 let request_mutex = Eio.Mutex.create ()
@@ -1161,6 +1223,15 @@ let parse_query (target : string) : (string * string) list =
 (* One implementation in Http_kit; re-exported here because the http_*
    pages open Http_core and call it unqualified. *)
 let query_param = Http_kit.query_param
+
+(** Parse the optional ?at=<cp-name> query parameter for gen-pinned face
+    rendering (auth.branch-faces). Empty/whitespace values return None. *)
+let face_at_param (target : string) : string option =
+  match List.assoc_opt "at" (parse_query target) with
+  | Some s ->
+      let s = String.trim s in
+      if s = "" then None else Some s
+  | None -> None
 
 (* ------------------------------------------------------------------
    REQUEST BODY SHAPE — one parser for the JSON-else-form POST handlers.
