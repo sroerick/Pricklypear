@@ -604,7 +604,8 @@
         cascade strip over a niri-style content strip; panes are routes
         in partial mode; the desktop is a per-user row. Full text
         inlined from borge/filmstrip.borg.")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/filmstrip.borg#filmstrip-shell (including roadmap-tiers Tier-1: shared workspace pad tree filmstrip/scene-tree lowering across HTML, pads/render-scene, and pads/render-ansi via filmstrip/ansi, plus filmstrip/twin-pane and filmstrip/twin-verify while preserving host seams) are implemented in libs/filmstrip/lib.pp and verified by image/test/filmstrip_roadmap_test.ml, image/test/pads_contract_test.ml, glochid/test/glochid_test.ml, sh scripts/verify_plugins.sh, and borge lint pp.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -614,7 +615,8 @@
  )
  (section notes
   (doc "Book chapter — outline-first notes (org/roam/obsidian-shaped); full text inlined from borge/notes.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12 EVIDENCE: outline-actions, garden-import, tree-cutover, and unified-todos implemented and verified via image/test/notes_chapter_test.ml, tests/pp_book_document_subtypes.ml, scripts/verify_plugins.sh, and borge lint pp; notes-path-migration remains in-progress until live storage migration runs on prod tree_nodes.|) *)
   (execution
    (scope m1)
    (kind code))

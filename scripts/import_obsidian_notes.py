@@ -282,6 +282,25 @@ def upsert_note(client: EvalClient, n: MdNote) -> str:
     return client.eval(expr)
 
 
+
+def reindex_links(client: EvalClient, n: MdNote) -> str:
+    """Pass 2 (garden-import LINKS): uuid note-link edges for one note.
+
+    Pass 1 (upsert_note) writes folders/notes/headings with NO edges.
+    roam/reindex (libs/roam) re-reads the stored outline for slug, parses
+    every [[slug]] body link, resolves the target note's uuid via
+    notes/doc/row, and rewrites the note-link rows for from_slug = slug.
+    Media/bible forms are not note-links. Targets imported LATER in the
+    same run resolve empty on the first pass; re-import updates in place
+    on source_path and reindexes, so one follow-up run after a fresh vault
+    completes the edge set. Per-note reindex keeps apply resumable.
+    """
+    return client.eval(
+        f"(roam/reindex {lisp_str(n.slug)} "
+        f"(notes/doc/outline (notes/doc/get {lisp_str(n.slug)})))"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--vault", type=Path, required=True)
@@ -358,15 +377,27 @@ def main() -> int:
     print(f"apply → {url} as {user}")
     ensure_libs(client)
     ok = err = 0
+    upserted: list[MdNote] = []
+    # Pass 1: create/update folders + notes + headings across the vault.
     for i, n in enumerate(notes):
         try:
             upsert_note(client, n)
+            upserted.append(n)
             ok += 1
             if (i + 1) % 20 == 0:
-                print(f"… {i + 1}/{len(notes)}", flush=True)
+                print(f"… pass1 {i + 1}/{len(notes)}", flush=True)
         except Exception as e:  # noqa: BLE001
             err += 1
-            print(f"FAIL {n.rel}: {e}", file=sys.stderr)
+            print(f"FAIL pass1 {n.rel}: {e}", file=sys.stderr)
+    # Pass 2: reindex uuid note-link edges after all target notes exist.
+    for i, n in enumerate(upserted):
+        try:
+            reindex_links(client, n)
+            if (i + 1) % 20 == 0:
+                print(f"… pass2 {i + 1}/{len(upserted)}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            err += 1
+            print(f"FAIL pass2 {n.rel}: {e}", file=sys.stderr)
     print(f"applied ok={ok} err={err}")
     return 0 if err == 0 else 1
 

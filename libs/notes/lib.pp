@@ -1168,19 +1168,11 @@
 (define notes/doc/row
   (lambda
     (slug)
-    (let
-      ((tr
-        (if
-          (notes/tree/enabled?)
-          (notes/tree/find-slug slug)
-          ())))
-      (if
-        (null? tr)
-        (let
-          ((rs (find-rows (quote note) "slug" (as-str slug) 1)))
-          (if (null? rs) () (car rs)))
-        tr)))
-  "Look up a note row by slug from the tree or data_rows.")
+    (if
+      (notes/tree/enabled?)
+      (notes/tree/find-slug slug)
+      ()))
+  "Look up a note row by slug from the tree store (tree-only; no data_rows fallback).")
 
 (define notes/doc/row-folder
   (lambda
@@ -2518,60 +2510,13 @@
         ")")))
   "HTML note that the retired tree/render-folder is gone.")
 
-(define notes/light/add-prefixes
-  (lambda
-    (parts prefix acc)
-    (if
-      (null? parts)
-      acc
-      (let*
-        ((seg (as-str (car parts)))
-          (full
-            (if
-              (string-eq prefix "")
-              seg
-              (string-append prefix "/" seg))))
-        (notes/light/add-prefixes
-          (cdr parts)
-          full
-          (notes/light/cons-unique full acc)))))
-  "Collect every ancestor folder prefix of a path into acc.")
-
-(define notes/light/all-folder-paths
-  (lambda
-    (all-notes)
-    (notes/light/dedupe
-      (notes/tree/sort-by-name
-        (list/foldl
-          (lambda
-            (acc note)
-            (let
-              ((f (as-str (notes/light/nth note 1))))
-              (if
-                (string-eq f "")
-                acc
-                (notes/light/add-prefixes (string-split f "/") "" acc))))
-          (list)
-          all-notes))))
-  "All distinct folder paths (with ancestors) across notes.")
-
-(define notes/light/children-of
-  (lambda
-    (parent paths)
-    (list/filter
-      (lambda
-        (p)
-        (string-eq (notes/light/parent-of p) parent))
-      paths))
-  "Paths whose immediate parent equals parent.")
-
-(define notes/light/cons-unique
+(define notes/ui/cons-unique
   (lambda
     (x xs)
-    (if (notes/light/contains? x xs) xs (cons x xs)))
+    (if (notes/ui/list-contains? x xs) xs (cons x xs)))
   "Prepend x to xs unless already present.")
 
-(define notes/light/contains?
+(define notes/ui/list-contains?
   (lambda
     (x xs)
     (if
@@ -2580,66 +2525,35 @@
       (if
         (string-eq x (as-str (car xs)))
         #t
-        (notes/light/contains? x (cdr xs)))))
+        (notes/ui/list-contains? x (cdr xs)))))
   "Whether a string occurs in a list.")
 
-(define notes/light/dedupe
+(define notes/ui/dedupe
   (lambda
     (xs)
     (if
       (null? xs)
       (list)
-      (notes/light/cons-unique
+      (notes/ui/cons-unique
         (car xs)
-        (notes/light/dedupe (cdr xs)))))
+        (notes/ui/dedupe (cdr xs)))))
   "Remove duplicate strings, keeping first-occurrence order.")
 
-(define notes/light/folder-section
-  (lambda
-    (folder)
-    (let*
-      ((all-notes (notes/list-light))
-        (items (notes/light/notes-in folder all-notes))
-        (label
-          (if (string-eq folder "") "(uncategorized)" folder))
-        (href (string-append "/notes?folder=" folder)))
-      (html/div
-        (html/attr "class" "notes-folder card")
-        (html/join
-          (list
-            (html/h3 (html/a href (html/text label)))
-            (if
-              (null? items)
-              (html/p*
-                (html/attr "class" "muted")
-                "No notes in this folder.")
-              (notes/light/render-notes items)))))))
-  "HTML card section for a folder's notes.")
-
-(define notes/light/last
+(define notes/ui/list-last
   (lambda
     (xs)
     (if
       (null? (cdr xs))
       (car xs)
-      (notes/light/last (cdr xs))))
+      (notes/ui/list-last (cdr xs))))
   "Last element of a non-empty list.")
 
-(define notes/light/last-segment
-  (lambda
-    (path)
-    (if
-      (string-eq path "")
-      ""
-      (notes/light/last (string-split path "/"))))
-  "Final slash-separated segment of a path.")
-
-(define notes/light/note-li
+(define notes/ui/note-li
   (lambda
     (note)
     (let*
-      ((title (as-str (notes/light/nth note 2)))
-        (slug (as-str (notes/light/nth note 3))))
+      ((title (as-str (notes/ui/list-nth note 2)))
+        (slug (as-str (notes/ui/list-nth note 3))))
       (html/li
         (html/attr "class" "note-item")
         (html/a
@@ -2647,153 +2561,26 @@
           (html/text title)))))
   "HTML list item for a light note row.")
 
-(define notes/light/notes-in
+(define notes/ui/notes-in
   (lambda
     (folder all-notes)
     (list/filter
       (lambda
         (n)
-        (string-eq (as-str (notes/light/nth n 1)) folder))
+        (string-eq (as-str (notes/ui/list-nth n 1)) folder))
       all-notes))
   "Notes whose folder equals folder.")
 
-(define notes/light/nth
+(define notes/ui/list-nth
   (lambda
     (xs i)
     (if
       (<= i 0)
       (car xs)
-      (notes/light/nth (cdr xs) (- i 1))))
+      (notes/ui/list-nth (cdr xs) (- i 1))))
   "The i-th element of a list (0-based).")
 
-(define notes/light/page
-  (lambda
-    ()
-    (let
-      ((slug (request-param "slug")))
-      (if
-        (if (null? slug) #t (string-eq (as-str slug) ""))
-        (let
-          ((folder (request-param "folder")))
-          (html/page
-            (list
-              (notes/tree/style)
-              (html/h1 "Notes")
-              (html/h2 "Folders")
-              (if
-                (if
-                  (null? folder)
-                  #f
-                  (not (string-eq (as-str folder) "")))
-                (notes/light/folder-section (as-str folder))
-                (notes/light/render)))))
-        (html/page (list (notes/ui/show (as-str slug)))))))
-  "HTML page for a slug or the flat folder index.")
-
-(define notes/light/parent-of
-  (lambda
-    (path)
-    (if
-      (string-eq path "")
-      ""
-      (let
-        ((parts (string-split path "/")))
-        (if
-          (<= (length parts) 1)
-          ""
-          (notes/tree/join-slash (notes/tree/butlast parts))))))
-  "Parent folder of a slash path (empty for a root).")
-
-(define notes/light/render
-  (lambda
-    ()
-    (let*
-      ((all-notes (notes/list-light))
-        (paths (notes/light/all-folder-paths all-notes))
-        (roots
-          (notes/tree/sort-by-name
-            (notes/light/children-of "" paths)))
-        (uncat (notes/light/notes-in "" all-notes)))
-      (html/div
-        (html/attr "class" "notes-tree")
-        (html/join
-          (list
-            (if
-              (null? uncat)
-              ""
-              (html/tag
-                "details"
-                (html/attrs
-                  (list
-                    (html/attr "class" "tree-folder tree-uncategorized")
-                    (html/attr "open" "open")))
-                (html/join
-                  (list
-                    (html/tag
-                      "summary"
-                      (html/attr "class" "tree-folder-header")
-                      (html/join
-                        (list
-                          (html/span
-                            (html/attr "class" "tree-folder-icon")
-                            "&#x1F4C2; ")
-                          (html/text "(uncategorized)")
-                          (html/span
-                            (html/attr "class" "muted")
-                            (html/text
-                              (string-append " (" (as-str (length uncat)) ")"))))))
-                    (notes/light/render-notes uncat)))))
-            (html/join
-              (list/map
-                (lambda
-                  (root)
-                  (notes/light/render-folder root paths all-notes))
-                roots)))))))
-  "HTML flat folder tree of all notes.")
-
-(define notes/light/render-folder
-  (lambda
-    (path paths all-notes)
-    (let*
-      ((label (notes/light/last-segment path))
-        (children (notes/light/children-of path paths))
-        (items (notes/light/notes-in path all-notes))
-        (item-count (length items)))
-      (html/tag
-        "details"
-        (html/attrs
-          (list
-            (html/attr "class" "tree-folder")
-            (html/attr "open" "open")))
-        (html/join
-          (list
-            (html/tag
-              "summary"
-              (html/attr "class" "tree-folder-header")
-              (html/join
-                (list
-                  (html/span
-                    (html/attr "class" "tree-folder-icon")
-                    "&#x1F4C1; ")
-                  (html/a
-                    (string-append "/notes?folder=" path)
-                    (html/text label))
-                  (html/span
-                    (html/attr "class" "muted")
-                    (html/text (string-append " (" (as-str item-count) ")"))))))
-            (notes/light/render-notes items)
-            (if
-              (null? children)
-              ""
-              (html/join
-                (list/map
-                  (lambda
-                    (child)
-                    (notes/light/render-folder child paths all-notes))
-                  (notes/tree/sort-by-name children)))))))))
-  "HTML tree <details> block for one folder and its children.")
-
-(define notes/light/render-notes
+(define notes/ui/render-notes
   (lambda
     (note-list)
     (if
@@ -2803,7 +2590,7 @@
         (html/attr "class" "tree-items")
         (html/join
           (list/map
-            (lambda (n) (notes/light/note-li n))
+            (lambda (n) (notes/ui/note-li n))
             note-list)))))
   "HTML list of note items for a folder.")
 
@@ -3823,58 +3610,6 @@
                       #t))))))))))
   "Move a node from one note into another, returning success.")
 
-(define notes/refile-form
-  (lambda
-    (src-slug nid)
-    (if
-      (string-eq (as-str nid) "root")
-      ""
-      (html/form
-        "POST"
-        "/notes"
-        (html/attr "class" "ol-refile")
-        (html/join
-          (list
-            (html/hidden "action" "refile")
-            (html/hidden "src_slug" (as-str src-slug))
-            (html/hidden "node_id" (as-str nid))
-            (html/select
-              "dst_slug"
-              (html/attr "class" "ol-refile-sel")
-              (notes/refile-options src-slug))
-            (html/button
-              (html/attrs
-                (list
-                  (html/attr "type" "submit")
-                  (html/attr "class" "ol-btn")
-                  (html/attr "title" "move node to another note")))
-              "refile"))))))
-  "HTML refile select form for a node.")
-
-(define notes/refile-options
-  (lambda
-    (src-slug)
-    (list/foldl
-      (lambda
-        (acc row)
-        (let
-          ((f (cdr row)))
-          (let
-            ((slug (as-str (dict-get f "slug")))
-              (title (as-str (dict-get f "title"))))
-            (if
-              (string-eq slug (as-str src-slug))
-              acc
-              (string-append
-                acc
-                (html/option
-                  slug
-                  (if (string-eq title "") slug title)
-                  #f))))))
-      ""
-      (notes/list)))
-  "HTML option list of destination slugs except the source.")
-
 (define notes/refile/extract
   (lambda
     (src-slug nid)
@@ -3966,34 +3701,6 @@
           (redirect (string-append "/notes?slug=" new))))))
   "Handle an extract POST, redirecting to the new note.")
 
-(define notes/refile/form
-  (lambda
-    (src-slug nid)
-    (if
-      (string-eq (as-str nid) "root")
-      ""
-      (html/form
-        "POST"
-        "/notes"
-        (html/attr "class" "ol-refile")
-        (html/join
-          (list
-            (html/hidden "action" "refile")
-            (html/hidden "src_slug" (as-str src-slug))
-            (html/hidden "node_id" (as-str nid))
-            (html/select
-              "dst_slug"
-              (html/attr "class" "ol-refile-sel")
-              (notes/refile/options src-slug))
-            (html/button
-              (html/attrs
-                (list
-                  (html/attr "type" "submit")
-                  (html/attr "class" "ol-btn")
-                  (html/attr "title" "move node to another note")))
-              "refile"))))))
-  "HTML refile select form for a node (doc variant).")
-
 (define notes/refile/handle
   (lambda
     ()
@@ -4063,30 +3770,6 @@
                             (notes/doc/day src))
                           #t))))))))))))
   "Move a node between notes, returning success.")
-
-(define notes/refile/options
-  (lambda
-    (src-slug)
-    (list/foldl
-      (lambda
-        (acc row)
-        (let
-          ((f (cdr row)))
-          (let
-            ((slug (as-str (dict-get f "slug")))
-              (title (as-str (dict-get f "title"))))
-            (if
-              (string-eq slug (as-str src-slug))
-              acc
-              (string-append
-                acc
-                (html/option
-                  slug
-                  (if (string-eq title "") slug title)
-                  #f))))))
-      ""
-      (notes/doc/list)))
-  "HTML option list of destination slugs except the source (doc variant).")
 
 (define notes/refile/slug-char-ok?
   (lambda
@@ -4938,7 +4621,7 @@
     (flat stack)
     (if
       (null? flat)
-      stack
+      (notes/tree/stack-flush stack)
       (let
         ((n (notes/tree/parse (car flat))))
         (if
@@ -5146,6 +4829,30 @@
       (string-split (as-str folder) "/")))
   "Split a folder into non-empty segments.")
 
+(define notes/tree/stack-attach
+  (lambda
+    (parent child)
+    (outline/set-kids
+      parent
+      (append (outline/kids parent) (list child))))
+  "Append child to parent's kids list.")
+
+(define notes/tree/stack-flush
+  (lambda
+    (stack)
+    (if
+      (or (null? stack) (null? (cdr stack)))
+      stack
+      (let*
+        ((done (car stack))
+         (parent (car (cdr stack)))
+         (updated
+           (cons
+             (car parent)
+             (notes/tree/stack-attach (cdr parent) (cdr done)))))
+        (notes/tree/stack-flush (cons updated (cdr (cdr stack)))))))
+  "Fold all remaining stack entries back into their parents down to the root sentinel.")
+
 (define notes/tree/stack-pop
   (lambda
     (stack d node)
@@ -5154,17 +4861,22 @@
       (list (cons d node))
       (if
         (>= (car (car stack)) d)
-        (notes/tree/stack-pop (cdr stack) d node)
-        (let
-          ((top (car stack)))
-          (cons
-            (cons
-              (car top)
-              (outline/set-kids
-                (cdr top)
-                (append (outline/kids (cdr top)) (list node))))
-            (cdr stack))))))
-  "pop completed subtrees (dot-depth >= d), append node to the new top's kids, push (depth . node). Popped entries are already linked into their parents - discarding them is correct.")
+        (if
+          (null? (cdr stack))
+          (cons (cons d node) stack)
+          (let*
+            ((done (car stack))
+             (parent (car (cdr stack)))
+             (updated
+               (cons
+                 (car parent)
+                 (notes/tree/stack-attach (cdr parent) (cdr done)))))
+            (notes/tree/stack-pop
+              (cons updated (cdr (cdr stack)))
+              d
+              node)))
+        (cons (cons d node) stack))))
+  "Pop completed subtrees (dot-depth >= d) into their parent, then push (d . node).")
 
 (define notes/tree/style
   (lambda () (html/tag "style" "" (notes/tree/style-css))))
@@ -5492,7 +5204,7 @@
   (lambda
     (folder notes)
     (let
-      ((items (notes/light/notes-in folder notes))
+      ((items (notes/ui/notes-in folder notes))
         (label
           (if (string-eq folder "") "(uncategorized)" folder)))
       (if
@@ -5526,7 +5238,7 @@
                       (html/attr "class" "muted")
                       (html/text
                         (string-append " (" (as-str (length items)) ")"))))))
-              (notes/light/render-notes items))))))))
+              (notes/ui/render-notes items))))))))
 
 (define notes/ui/folder-block-grouped
   (lambda
@@ -5562,7 +5274,7 @@
                     (html/span
                       (html/attr "class" "muted")
                       (html/text (string-append " (" (as-str n) ")"))))))
-              (notes/light/render-notes items))))))))
+              (notes/ui/render-notes items))))))))
 
 (define notes/ui/folder-details
   (lambda
@@ -5624,8 +5336,8 @@
 (define notes/ui/folder-group-keys
   (lambda
     (notes)
-    (notes/light/dedupe
-      (map (lambda (n) (as-str (notes/light/nth n 1))) notes))))
+    (notes/ui/dedupe
+      (map (lambda (n) (as-str (notes/ui/list-nth n 1))) notes))))
 
 (define notes/ui/folder-list
   (lambda
@@ -5782,7 +5494,7 @@
       (lambda
         (acc n)
         (let
-          ((k (as-str (notes/light/nth n 1))))
+          ((k (as-str (notes/ui/list-nth n 1))))
           (notes/ui/index-group-add acc k n)))
       (list)
       notes)))
@@ -6041,7 +5753,7 @@
       (if
         (null? parts)
         ""
-        (string-replace (notes/light/last parts) "_" "-")))))
+        (string-replace (notes/ui/list-last parts) "_" "-")))))
 
 (define notes/ui/recent-list
   (lambda
