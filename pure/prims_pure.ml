@@ -124,6 +124,7 @@ let catalog :
   ; ("status-response", prim_status_response)
   ; ("part", prim_part); ("json-part", prim_json_part)
   ; ("multipart", prim_multipart)
+  ; ("multipart-stream", prim_multipart_stream)
   ; ("extract-links", prim_extract_links)
   ; ("render-links", prim_render_links)
   ; ("budget-remaining", prim_budget_remaining)

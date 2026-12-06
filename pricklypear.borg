@@ -407,7 +407,7 @@
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -541,7 +541,7 @@
   (doc "Book chapter — multipart/mixed streaming responses (one
         response, many targeted htmx swaps) + the advanced REPL built
         on it. Full text inlined from borge/multipart.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -625,7 +625,8 @@
  )
  (section structural-editing
   (doc "Book chapter — structural editing as one shared tree-op protocol (outlines + code ASTs); full text inlined from borge/structural-editing.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/structural-editing.borg (including ast-structure-view) implemented in image/lib/ast_structure.ml + image/lib/http.ml + image/lib/http_pages.ml + image/lib/packages.ml and verified by image/test/ast_structure_view_test.ml, image/test/structural_editing_pin_test.ml, and sh scripts/verify_plugins.sh; borge lint pp exits 0.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -788,7 +789,9 @@
  )
  (section forge
   (doc "Book chapter — executable spec graphs: borge's discipline as habitat data. LLM drafters fill leaves bottom-up along a computed frontier; mechanical checkers flag anomalies; the human gates each level. Full text inlined from borge/forge.borg.")
-  (status in-progress)
+  (implements libs/forge/lib.pp image/lib/http.ml image/lib/prims_code.ml image/test/forge_chapter_test.ml)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: borge/forge.borg (all subsections: graph-model, frontier, mechanical-flags, loop-and-gates, existing-app-bridge, human-surface, non-goals) implemented in libs/forge/lib.pp, image/lib/http.ml (/forge/<name>), and image/lib/prims_code.ml (forge-effects), and verified offline via dune exec --root=. image/test/forge_chapter_test.exe (11/11), sh scripts/verify_plugins.sh, and borge lint pp.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -957,7 +960,7 @@
  )
  (section session-freshness
   (doc "Book chapter — session freshness: durable route binds that fall back to the branch's view_bindings rows, unconditional seed env re-bind, and session-create rehydration. Full text inlined from borge/session-freshness.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
