@@ -282,7 +282,46 @@ let test_wrap_splice_roundtrip () =
   Alcotest.(check string) "wrap with head gives (a (f b))" "(a (f b))" (show w1);
   let s1, sel1 = Ast_structure.splice_sel w1 [ 1 ] in
   Alcotest.(check string) "splice lifts children in order" "(a f b)" (show s1);
-  Alcotest.(check (list int)) "splice selects first lifted child" [ 1 ] sel1
+  Alcotest.(check (list int)) "splice selects first lifted child" [ 1 ] sel1;
+  (* invalid wrap heads are refused cleanly as no-ops *)
+  List.iter
+    (fun bad_head ->
+      Alcotest.(check string) ("invalid wrap head rejected: " ^ bad_head)
+        "(a b)"
+        (show (Ast_structure.wrap ~head:bad_head e [ 1 ])))
+    [ "f x"; "("; "123"; "\"s\""; "(a b)" ]
+
+let test_split_join_roundtrip () =
+  let e = parse "(list (a b c d) z)" in
+  let sp, sel_sp =
+    Ast_structure.apply_op_sel ~op:"split" ~target:"1" ~arg:"2" e
+  in
+  Alcotest.(check string) "split at index 2 splits list into two siblings"
+    "(list (a b) (c d) z)" (show sp);
+  Alcotest.(check (list int)) "split selects first half" [ 1 ]
+    (Option.get (Ast_structure.path_of_string sel_sp));
+  let jn, sel_jn =
+    Ast_structure.apply_op_sel ~op:"join" ~target:sel_sp sp
+  in
+  Alcotest.(check string) "join merges adjacent lists back to identity"
+    "(list (a b c d) z)" (show jn);
+  Alcotest.(check string) "join keeps selection on merged list" "1" sel_jn;
+  (* default midpoint split (empty arg) on 2-elem list *)
+  let e2 = parse "(list (a b))" in
+  Alcotest.(check string) "default split on 2-elem list" "(list (a) (b))"
+    (show (Ast_structure.apply_op ~op:"split" ~target:"1" e2));
+  (* negative cases: bad pos, 1-elem list, join with atom or at end -> identity *)
+  Alcotest.(check string) "split with out-of-range pos is identity"
+    "(list (a b c d) z)"
+    (show (Ast_structure.apply_op ~op:"split" ~target:"1" ~arg:"9" e));
+  Alcotest.(check string) "split with non-numeric pos is identity"
+    "(list (a b c d) z)"
+    (show (Ast_structure.apply_op ~op:"split" ~target:"1" ~arg:"abc" e));
+  Alcotest.(check string) "join with atom sibling is identity"
+    "(list (a b c d) z)"
+    (show (Ast_structure.apply_op ~op:"join" ~target:"1" e));
+  Alcotest.(check string) "split on root is identity" "(list (a b c d) z)"
+    (show (Ast_structure.apply_op ~op:"split" ~target:"" ~arg:"1" e))
 
 let test_transpose_and_raise () =
   let e = parse "(a b c)" in
@@ -397,10 +436,38 @@ let test_op_response_and_routes () =
     (contains resp "id=\"ast-structure\"");
   Alcotest.(check bool) "op response carries data-op-url" true
     (contains resp "data-op-url=\"/edit/inc\"");
-  Alcotest.(check bool) "op response carries OOB selection" true
-    (contains resp "hx-swap-oob=\"true\"");
+  Alcotest.(check bool) "op response carries data-hx-swap-oob" true
+    (contains resp "data-hx-swap-oob=\"true\"");
   Alcotest.(check bool) "op response carries selected path value" true
     (contains resp "value=\"1\"");
+  (* Browser script selector matches emitted OOB attribute and restores focus *)
+  Alcotest.(check bool) "structure_js matches data-hx-swap-oob" true
+    (contains Ast_structure.structure_js
+       "#ast-selected-path[hx-swap-oob], #ast-selected-path[data-hx-swap-oob]");
+  Alcotest.(check bool) "structure_js restores focus on selected node" true
+    (contains Ast_structure.structure_js ".focus(");
+  let controls =
+    String.concat "" (List.map Pure_html.to_string (Ast_structure.editor_controls ()))
+  in
+  Alcotest.(check bool) "toolbar exposes split op" true
+    (contains controls "data-ast-op=\"split\"");
+  Alcotest.(check bool) "toolbar exposes join op" true
+    (contains controls "data-ast-op=\"join\"");
+  (* Root-level flush (flush_path = "") applies before structural op *)
+  let flushed_root, root_sel =
+    Ast_structure.apply_op_with_flush ~flush_path:"" ~flush_text:"new-sym"
+      ~op:"noop" ~target:"" (Ast.Var "old-sym")
+  in
+  Alcotest.(check string) "root-level flush updates root atom" "new-sym"
+    (show flushed_root);
+  Alcotest.(check string) "root-level flush keeps root selection" "" root_sel;
+  (* Child flush before structural op preserves leaf edit across re-render *)
+  let flushed_tree, _ =
+    Ast_structure.apply_op_with_flush ~flush_path:"2" ~flush_text:"99"
+      ~op:"slurp-forward" ~target:"1" (parse "(+ (list 1) 2)")
+  in
+  Alcotest.(check string) "child flush applied before slurp" "(+ (list 1 99))"
+    (show flushed_tree);
   (* Route wiring + auth/CSRF invariants on /edit/<name> *)
   (match Http.find_route `GET "/edit/inc" with
   | Some r -> Alcotest.(check string) "GET /edit/inc routes to editor-get" "editor-get" r.Http.name
@@ -452,6 +519,8 @@ let () =
             test_slurp_backward_then_barf;
           Alcotest.test_case "wrap then splice" `Quick
             test_wrap_splice_roundtrip;
+          Alcotest.test_case "split then join" `Quick
+            test_split_join_roundtrip;
           Alcotest.test_case "transpose/raise" `Quick test_transpose_and_raise;
           Alcotest.test_case "total" `Quick test_ops_total;
           Alcotest.test_case "op wire roundtrip" `Quick

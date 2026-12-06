@@ -1815,18 +1815,11 @@ let save_edit_op (session : Session.t) ~(name : string) ~(body : string)
         | Some a -> a
         | None -> Option.value (form_field body "text") ~default:""
       in
-      let expr_flushed =
-        match (form_field body "flush_path", form_field body "flush_text") with
-        | Some fp, Some ft ->
-            let fp = String.trim fp in
-            if fp <> "" && not (String.equal op "set-atom" && String.equal fp target)
-            then
-              fst (Ast_structure.apply_op_sel ~arg:ft ~op:"set-atom" ~target:fp expr)
-            else expr
-        | _ -> expr
-      in
       let new_expr, new_sel =
-        Ast_structure.apply_op_sel ~arg ~op ~target expr_flushed
+        Ast_structure.apply_op_with_flush
+          ?flush_path:(form_field body "flush_path")
+          ?flush_text:(form_field body "flush_text")
+          ~arg ~op ~target expr
       in
       let final_expr, final_sel =
         if new_expr = expr then (expr, new_sel)

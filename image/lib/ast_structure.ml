@@ -305,6 +305,7 @@ let rec render ?(budget = default_budget) ~(depth : int) ~(path : int list)
         in
         HTML.span
           [ HTML.class_ "%s" cls
+          ; string_attr "tabindex" "%s" "-1"
           ; string_attr "data-path" "%s" (path_string path) ]
           nodes
 
@@ -399,22 +400,23 @@ let structure_js =
   ^ "function findNode(p){var r=curRoot();if(!r)return null;"
   ^ "var all=r.querySelectorAll('.ast-node[data-path]');"
   ^ "for(var i=0;i<all.length;i++){if(all[i].getAttribute('data-path')===p)return all[i];}return null;}"
-  ^ "function setSel(p){"
+  ^ "function setSel(p,shouldFocus){"
   ^ "var r=curRoot();if(!r)return;"
   ^ "var hid=document.getElementById('ast-selected-path');if(hid)hid.value=p;"
   ^ "var lab=document.getElementById('ast-selected-label');"
   ^ "if(lab)lab.textContent=(p===''?'(root)':p);"
   ^ "r.querySelectorAll('.ast-node.is-selected').forEach(function(n){n.classList.remove('is-selected');});"
-  ^ "var node=findNode(p);if(node)node.classList.add('is-selected');"
+  ^ "var node=findNode(p);if(node){node.classList.add('is-selected');"
+  ^ "if(shouldFocus&&node.focus){try{node.focus({preventScroll:true});}catch(_e){node.focus();}}}"
   ^ "}"
   ^ "function applyResponse(html){"
   ^ "var doc=new DOMParser().parseFromString(html,'text/html');"
   ^ "var neo=doc.getElementById('ast-structure');"
   ^ "var cur=curRoot();"
   ^ "if(neo&&cur){if(window.Idiomorph){Idiomorph.morph(cur,neo);}else{cur.outerHTML=neo.outerHTML;}}"
-  ^ "var oob=doc.querySelector('#ast-selected-path[hx-swap-oob]');"
+  ^ "var oob=doc.querySelector('#ast-selected-path[hx-swap-oob], #ast-selected-path[data-hx-swap-oob]');"
   ^ "var nextP=oob?oob.getAttribute('value'):selPath();"
-  ^ "if(nextP!==null&&nextP!==undefined)setSel(nextP);"
+  ^ "if(nextP!==null&&nextP!==undefined)setSel(nextP,true);"
   ^ "}"
   ^ "function sendOp(op,target,arg){"
   ^ "if(inFlight)return;inFlight=true;"
@@ -438,13 +440,14 @@ let structure_js =
   ^ "var btn=e.target.closest&&e.target.closest('[data-ast-op]');"
   ^ "if(btn){e.preventDefault();var op=btn.getAttribute('data-ast-op');"
   ^ "var arg='';if(op==='wrap'){var h=document.getElementById('ast-wrap-head');arg=h?h.value:'';}"
+  ^ "else if(op==='split'){var sp=document.getElementById('ast-split-pos');arg=sp?sp.value:'';}"
   ^ "sendOp(op,selPath(),arg);return;}"
   ^ "var n=e.target.closest&&e.target.closest('.ast-node[data-path]');"
-  ^ "if(n){e.stopPropagation();setSel(n.getAttribute('data-path'));}"
+  ^ "if(n){e.stopPropagation();setSel(n.getAttribute('data-path'),false);}"
   ^ "});"
   ^ "ed.addEventListener('focusin',function(e){"
   ^ "var n=e.target.closest&&e.target.closest('.ast-node[data-path]');"
-  ^ "if(n)setSel(n.getAttribute('data-path'));"
+  ^ "if(n)setSel(n.getAttribute('data-path'),false);"
   ^ "});"
   ^ "ed.addEventListener('input',function(e){"
   ^ "var l=e.target.closest&&e.target.closest('.ast-leaf[contenteditable=\"true\"]');"
@@ -462,7 +465,7 @@ let structure_js =
   ^ "var op=CHORDS[chord];"
   ^ "if(op){e.preventDefault();sendOp(op,selPath(),'');}"
   ^ "},true);"
-  ^ "setSel('');"
+  ^ "setSel('',false);"
   ^ "})();"
 
 let editor_controls () : node list =
@@ -489,6 +492,12 @@ let editor_controls () : node list =
       ; op_btn "splice" "Splice"
       ; op_btn "raise" "Raise"
       ; op_btn "transpose" "Transpose"
+      ; op_btn "join" "Join"
+      ; HTML.input
+          [ HTML.type_ "text"
+          ; HTML.id "ast-split-pos"
+          ; HTML.placeholder "split pos" ]
+      ; op_btn "split" "Split"
       ; HTML.input
           [ HTML.type_ "text"
           ; HTML.id "ast-wrap-head"
@@ -682,17 +691,91 @@ let transpose_sel (e : Ast.expr) (path : int list) : Ast.expr * int list =
 let transpose (e : Ast.expr) (path : int list) : Ast.expr =
   fst (transpose_sel e path)
 
+(* Validate optional wrap head: empty -> None (1-element list (x));
+   non-empty -> must read as a single Var symbol, else invalid (no-op). *)
+let valid_wrap_head (head : string) : string option option =
+  let head = String.trim head in
+  if head = "" then Some None
+  else
+    match Reader.read_all head with
+    | [ Ast.Var sym ] when sym <> "" -> Some (Some sym)
+    | _ -> None
+    | exception _ -> None
+
 (* target becomes the sole child of a fresh node; the optional head atom lets
    the expr domain wrap without needing an empty head: (wrap t "f") on x ->
    (f x); with no head it wraps in a one-element list (x). *)
 let wrap ?(head = "") (e : Ast.expr) (path : int list) : Ast.expr =
-  let head = String.trim head in
-  let make_wrap t =
-    if head = "" then Ast.App (t, []) else Ast.App (Ast.Var head, [ t ])
-  in
-  match update_at e path (fun t -> Some (make_wrap t)) with
-  | Some e' -> e'
+  match valid_wrap_head head with
   | None -> e
+  | Some head_opt ->
+      let make_wrap t =
+        match head_opt with
+        | None -> Ast.App (t, [])
+        | Some sym -> Ast.App (Ast.Var sym, [ t ])
+      in
+      (match update_at e path (fun t -> Some (make_wrap t)) with
+       | Some e' -> e'
+       | None -> e)
+
+(* Split a list container at child index [pos] (defaults to midpoint when
+   empty) into two adjacent sibling lists; returns (tree', first_half_path). *)
+let split_sel ?(pos = "") (e : Ast.expr) (path : int list) : Ast.expr * int list
+    =
+  match split_last path with
+  | None -> (e, path)
+  | Some (parent, i) ->
+      update_kids_with_sel e parent
+        (fun kids ->
+          match List.nth_opt kids i with
+          | None -> None
+          | Some target -> (
+              let t_kids = kids_of target in
+              let n = List.length t_kids in
+              if n < 2 || rebuild target t_kids = None then None
+              else
+                let k_opt =
+                  let p = String.trim pos in
+                  if p = "" then Some (n / 2) else int_of_string_opt p
+                in
+                match k_opt with
+                | Some k when k >= 1 && k < n -> (
+                    let before = List.filteri (fun j _ -> j < k) t_kids in
+                    let after = List.filteri (fun j _ -> j >= k) t_kids in
+                    match (rebuild target before, rebuild target after) with
+                    | Some left, Some right ->
+                        let out =
+                          insert_list_at (remove_at kids i) i [ left; right ]
+                        in
+                        Some (out, path)
+                    | _ -> None)
+                | _ -> None))
+        path
+
+let split ?(pos = "") (e : Ast.expr) (path : int list) : Ast.expr =
+  fst (split_sel ~pos e path)
+
+(* Join a list container with its next sibling list into one list; returns
+   (tree', path). *)
+let join_sel (e : Ast.expr) (path : int list) : Ast.expr * int list =
+  match split_last path with
+  | None -> (e, path)
+  | Some (parent, i) ->
+      update_kids_with_sel e parent
+        (fun kids ->
+          match (List.nth_opt kids i, List.nth_opt kids (i + 1)) with
+          | Some target, Some next -> (
+              let tk = kids_of target and nk = kids_of next in
+              if tk = [] || nk = [] || rebuild next nk = None then None
+              else
+                match rebuild target (tk @ nk) with
+                | None -> None
+                | Some merged ->
+                    Some (remove_at (replace_at kids i merged) (i + 1), path))
+          | _ -> None)
+        path
+
+let join (e : Ast.expr) (path : int list) : Ast.expr = fst (join_sel e path)
 
 (* target removed; its children take its place, in order *)
 let splice_sel (e : Ast.expr) (path : int list) : Ast.expr * int list =
@@ -806,6 +889,8 @@ let apply_op_sel ?(arg = "") ~(op : string) ~(target : string) (e : Ast.expr) :
         | "splice" -> splice_sel e path
         | "raise" -> raise_node_sel e path
         | "transpose" -> transpose_sel e path
+        | "split" -> split_sel ~pos:arg e path
+        | "join" -> join_sel e path
         | "set-atom" -> (
             match set_atom e path ~text:arg with
             | Some e' -> (e', path)
@@ -817,3 +902,19 @@ let apply_op_sel ?(arg = "") ~(op : string) ~(target : string) (e : Ast.expr) :
 let apply_op ?(arg = "") ~(op : string) ~(target : string) (e : Ast.expr) :
     Ast.expr =
   fst (apply_op_sel ~arg ~op ~target e)
+
+(* Flush any pending leaf edit (even at root path "") before applying [op]. *)
+let apply_op_with_flush ?(flush_path : string option)
+    ?(flush_text : string option) ?(arg = "") ~(op : string) ~(target : string)
+    (e : Ast.expr) : Ast.expr * string =
+  let expr_flushed =
+    match (flush_path, flush_text) with
+    | Some fp, Some ft ->
+        let fp = String.trim fp in
+        let op_norm = String.lowercase_ascii (String.trim op) in
+        if not (String.equal op_norm "set-atom" && String.equal fp target) then
+          fst (apply_op_sel ~arg:ft ~op:"set-atom" ~target:fp e)
+        else e
+    | _ -> e
+  in
+  apply_op_sel ~arg ~op ~target expr_flushed
