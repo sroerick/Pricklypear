@@ -1722,7 +1722,11 @@ let routes : route list =
     rt "editor-get" [ `GET ] (Prefix "/edit/")
       (fun env ->
         let name = Packages.name_decode (prefix_rest "/edit/" env.path) in
-        launch env (fun session -> editor_page session name env.reqd));
+        launch env (fun session ->
+            let view =
+              Option.value (query_param env.target "view") ~default:"text"
+            in
+            editor_page session name ~view env.reqd));
     rt "edit-save" [ `POST ] (Prefix "/edit/")
       (fun env ->
         let name = Packages.name_decode (prefix_rest "/edit/" env.path) in

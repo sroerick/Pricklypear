@@ -72,6 +72,9 @@ let name_encode (name : string) : string =
       | ')' -> Buffer.add_string buf "%29"
       | '&' -> Buffer.add_string buf "%26"
       | '=' -> Buffer.add_string buf "%3D"
+      | '?' -> Buffer.add_string buf "%3F"
+      | '#' -> Buffer.add_string buf "%23"
+      | '%' -> Buffer.add_string buf "%25"
       | c -> Buffer.add_char buf c)
     name;
   Buffer.contents buf

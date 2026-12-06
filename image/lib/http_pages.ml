@@ -1320,8 +1320,38 @@ let missing_editor_card (session : Session.t) (name : string) : Pure_html.node =
   in
   HTML.div [HTML.id "editor-root"] [route_block; create_form]
 
+(* Text | Structure toggle over the SAME function_defs row
+   (borge/structural-editing.borg#structural-editing/ast-structure-view):
+   Text is the existing textarea (parse whole body on save); Structure renders
+   the parsed AST as addressable nested HTML with data-path on every node and
+   contenteditable atom leaves. Same storage, same save path. *)
+let editor_structure_partial ~(name : string) ~(expr : Pricklypear_lisp.Ast.expr)
+    ?(msg = "") () : Pure_html.node =
+  let flash =
+    if msg = "" then HTML.div [] []
+    else
+      HTML.p
+        [ HTML.class_
+            (if String.length msg >= 5 && String.sub msg 0 5 = "error" then "err"
+             else "ok") ]
+        [ txt "%s" msg ]
+  in
+  HTML.div [ HTML.id "editor-root" ] [
+    flash;
+    Ast_structure.toggle ~name ~view:"structure";
+    HTML.div [ HTML.class_ "card bb-structure-form" ]
+      (Ast_structure.editor_controls ()
+       @ [ Ast_structure.node_of_expr ~name expr;
+           HTML.p [ HTML.class_ "muted" ] [
+             txt
+               "Atoms are editable leaves; structure changes only via named \
+                ops (POST op + data-path target).";
+           ];
+           Ast_structure.editor_script () ]);
+  ]
+
 let editor_page (session : Session.t) (name : string) ?(msg = "")
-    ?(body_src = "") (reqd : Httpun.Reqd.t) : unit =
+    ?(body_src = "") ?(view = "text") (reqd : Httpun.Reqd.t) : unit =
   let found = Store.lookup_function (Session.store session) name in
   (* Opaque-body contract (i-1788671083-c): parse at the eval boundary;
      a malformed body is treated like an absent function, as before. *)
@@ -1331,13 +1361,29 @@ let editor_page (session : Session.t) (name : string) ?(msg = "")
   in
   let body =
     match found, body_src with
+    | Some (expr, _, _), _ when view = "structure" && body_src = "" ->
+        chrome ~session ~title:("Edit " ^ name)
+          [ editor_structure_partial ~name ~expr ~msg () ]
+    | Some (expr, _, _), _ when view = "structure" -> (
+        (* structure view of the in-flight text: parse it, or fall back to the
+           stored AST when the pending text does not read. *)
+        let parsed =
+          match Pricklypear_lisp.Reader.read_all body_src with
+          | [ e ] -> e
+          | _ -> expr
+          | exception _ -> expr
+        in
+        chrome ~session ~title:("Edit " ^ name)
+          [ editor_structure_partial ~name ~expr:parsed ~msg () ])
     | _, src when src <> "" ->
         chrome ~session ~title:("Edit " ^ name)
-          [ editor_form_partial ~name ~body_src:src ~msg () ]
+          [ Ast_structure.toggle ~name ~view:"text";
+            editor_form_partial ~name ~body_src:src ~msg () ]
     | Some (expr, _, _), _ ->
         let initial = Pricklypear_lisp.Reader.pp_expr expr in
         chrome ~session ~title:("Edit " ^ name)
-          [ editor_form_partial ~name ~body_src:initial ~msg () ]
+          [ Ast_structure.toggle ~name ~view:"text";
+            editor_form_partial ~name ~body_src:initial ~msg () ]
     | None, _ ->
         chrome ~session ~title:("Edit " ^ name)
           [ missing_editor_card session name ]
@@ -1747,6 +1793,57 @@ let api_prim (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
          | _ -> json_error reqd ~status:200 (Prims_pure.error_to_json exn));
     ()
 
+let save_edit_op (session : Session.t) ~(name : string) ~(body : string)
+    ~(op : string) (reqd : Httpun.Reqd.t) : unit =
+  let found =
+    Option.bind (Store.lookup_function (Session.store session) name)
+      (fun (b, _a, _d) -> Pricklypear_lisp.Ast.expr_of_body_json b)
+  in
+  match found with
+  | None ->
+      fragment_response reqd ~status:`Not_found
+        (Pure_html.to_string (missing_editor_card session name))
+  | Some expr ->
+      let target =
+        match form_field body "target" with
+        | Some t -> String.trim t
+        | None ->
+            Option.value (form_field body "path") ~default:"" |> String.trim
+      in
+      let arg =
+        match form_field body "arg" with
+        | Some a -> a
+        | None -> Option.value (form_field body "text") ~default:""
+      in
+      let expr_flushed =
+        match (form_field body "flush_path", form_field body "flush_text") with
+        | Some fp, Some ft ->
+            let fp = String.trim fp in
+            if fp <> "" && not (String.equal op "set-atom" && String.equal fp target)
+            then
+              fst (Ast_structure.apply_op_sel ~arg:ft ~op:"set-atom" ~target:fp expr)
+            else expr
+        | _ -> expr
+      in
+      let new_expr, new_sel =
+        Ast_structure.apply_op_sel ~arg ~op ~target expr_flushed
+      in
+      let final_expr, final_sel =
+        if new_expr = expr then (expr, new_sel)
+        else
+          let body_src = Pricklypear_lisp.Reader.pp_expr new_expr in
+          match
+            Session.define_binding session ~name ~body_src
+              ~author:(Session.username session)
+          with
+          | Ok _ ->
+              Call_graph.record_define_side_effects session ~name;
+              (new_expr, new_sel)
+          | Error _ -> (expr, target)
+      in
+      fragment_response reqd
+        (Ast_structure.op_response_html ~name final_expr ~selected:final_sel)
+
 let save_edit (session : Session.t) (path_name : string)
     (reqd : Httpun.Reqd.t) : unit =
   let body = read_body reqd in
@@ -1755,34 +1852,38 @@ let save_edit (session : Session.t) (path_name : string)
     | Some n when String.trim n <> "" -> String.trim n
     | _ -> path_name
   in
-  let body_src = Option.value (form_field body "body") ~default:"" in
-  let return_to =
-    match form_field body "return_to" with
-    | Some s when String.trim s <> "" -> String.trim s
-    | _ -> ""
-  in
-  let res =
-    Session.define_binding session ~name ~body_src
-      ~author:(Session.username session)
-  in
-  match res with
-  | Ok v ->
-      let () = Call_graph.record_define_side_effects session ~name in
-      let impact = Call_graph.impact_summary_text session name in
-      let msg =
-        Printf.sprintf "saved %s => %s\n%s" name
-          (Pricklypear_lisp.Reader.pp_value v) impact
+  match form_field body "op" with
+  | Some op when String.trim op <> "" ->
+      save_edit_op session ~name ~body ~op:(String.trim op) reqd
+  | _ ->
+      let body_src = Option.value (form_field body "body") ~default:"" in
+      let return_to =
+        match form_field body "return_to" with
+        | Some s when String.trim s <> "" -> String.trim s
+        | _ -> ""
       in
-      if return_to <> "" then begin
-        let sep = if String.contains return_to '?' then "&" else "?" in
-        redirect_response reqd
-          (return_to ^ sep ^ "msg=" ^ url_encode msg)
-      end else editor_page session name ~msg ~body_src reqd
-  | Error e ->
-      let msg = "error: " ^ e in
-      if return_to <> "" then begin
-        let sep = if String.contains return_to '?' then "&" else "?" in
-        redirect_response reqd
-          (return_to ^ sep ^ "msg=" ^ url_encode msg)
-      end else editor_page session name ~msg ~body_src reqd
+      let res =
+        Session.define_binding session ~name ~body_src
+          ~author:(Session.username session)
+      in
+      match res with
+      | Ok v ->
+          let () = Call_graph.record_define_side_effects session ~name in
+          let impact = Call_graph.impact_summary_text session name in
+          let msg =
+            Printf.sprintf "saved %s => %s\n%s" name
+              (Pricklypear_lisp.Reader.pp_value v) impact
+          in
+          if return_to <> "" then begin
+            let sep = if String.contains return_to '?' then "&" else "?" in
+            redirect_response reqd
+              (return_to ^ sep ^ "msg=" ^ url_encode msg)
+          end else editor_page session name ~msg ~body_src reqd
+      | Error e ->
+          let msg = "error: " ^ e in
+          if return_to <> "" then begin
+            let sep = if String.contains return_to '?' then "&" else "?" in
+            redirect_response reqd
+              (return_to ^ sep ^ "msg=" ^ url_encode msg)
+          end else editor_page session name ~msg ~body_src reqd
 

@@ -1,11 +1,11 @@
 (project pricklypear-structural-editing
  (doc "Pricklypear book chapter: structural editing — paredit-shaped tree surgery as one shared protocol over outlines and code ASTs")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: structed-algebra+op-protocol+keymap+non-goals implemented; only ast-structure-view remains planned — keeps project/section partial.|) *)
+ (status implemented)
+ (* agent note (|2026-12-06 EVIDENCE: ast-structure-view implemented in image/lib/ast_structure.ml + image/lib/http.ml + image/lib/http_pages.ml + image/lib/packages.ml and verified by image/test/ast_structure_view_test.ml, image/test/structural_editing_pin_test.ml, image/test/http_router_test.ml, image/test/authz_matrix_test.ml, and sh scripts/verify_plugins.sh; borge lint pp exits 0.|) *)
  (convention ocaml-dune)
  (section structural-editing
   (doc "Structural editing: named tree ops over one shared protocol — outlines and code ASTs are edited as trees, never as paren text")
-  (status partial)
+  (status implemented)
   (details
    (doc (|
         =========================================================
@@ -253,12 +253,12 @@
     (smoke "structure op in flight: second chord ignored; selection restored after swap")))
   (subsection ast-structure-view
    (doc "Function editor gains a Text | Structure toggle over the same function_defs row")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-08-02 confirm still planned: no Text|Structure toggle on /edit/<name>; function editor remains textarea. structed algebra + outline op-protocol ready as substrate.|) *)
-   (implements image/lib/http_pages.ml image/lib/session.ml)
+   (* agent note (|2026-12-06 EVIDENCE: Text | Structure toggle on /edit/<name>, layout-independent data-path addressing, width-budgeted form-aware pretty-printer, contenteditable atom leaves with type-aware set-atom, total structural ops with OOB selection return, and POST /edit/<name> op handling preserving auth + same-origin CSRF implemented in image/lib/ast_structure.ml, image/lib/http.ml, image/lib/http_pages.ml, and image/lib/packages.ml; verified by image/test/ast_structure_view_test.ml.|) *)
+   (implements image/lib/ast_structure.ml image/lib/http.ml image/lib/http_pages.ml image/lib/packages.ml image/lib/session.ml)
    (details
     (doc (|
          /edit/<name> gains a view toggle: Text (existing textarea,
