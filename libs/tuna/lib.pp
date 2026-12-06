@@ -20,7 +20,17 @@
 ;; Any digest mismatch, broken op_hash link, unknown kind, or unverified flag
 ;; raises loudly and is never absorbed.
 
-;; -- config + transport -------------------------------------------------
+;; -- schema + config + transport ----------------------------------------
+
+(define tuna/credential-declared
+  (if
+    (null? (type-fields (quote tuna-credential)))
+    (deftype
+      (quote tuna-credential)
+      (quote identity)
+      (quote base)
+      (quote bearer))
+    "tuna-credential ok"))
 
 (define tuna/cfg
   (lambda (base bearer)
@@ -159,41 +169,57 @@ back to another identity's bearer."
                              "bearer" (as-str tok)
                              "identity" id)))))))
 
+(define tuna/find-caller-cred
+  (lambda (id)
+    "Return the caller's own (id author fields) triple for 'tuna-credential
+matching identity=id, filtering strictly by verified DB author == (whoami).
+Returns nil if none. Never trusts a row written by another author."
+    (let ((owner (as-str (whoami)))
+          (rows (find-rows-author (quote tuna-credential) "identity" id)))
+      (let ((own (list/filter
+                   (lambda (r) (string-eq (as-str (nth r 1)) owner))
+                   rows)))
+        (if (null? own) () (car own))))))
+
 (define tuna/cfg-bind!
   (lambda (base bearer)
     "Bind the calling identity's 1:1 tuna bearer in its own PP data
-compartment (row type 'tuna-credential, keyed by (tuna/caller-identity)).
-Refuses anonymous callers or empty base/bearer."
-    (let ((id (tuna/caller-identity)))
-      (let ((b (as-str base)) (t (as-str bearer)))
-        (if (or (string-eq b "") (string-eq t ""))
-            (error "tuna cfg-bind!: base and bearer must be non-empty")
-            (let ((body (dict-set* "{}"
-                                   (list "identity" id "base" b "bearer" t))))
-              (let ((existing (find-row 'tuna-credential "identity" id)))
-                (if (null? existing)
-                    (create 'tuna-credential body)
-                    (update 'tuna-credential (dict-get existing "id") body)))))))))
+compartment (row type 'tuna-credential, keyed by (tuna/caller-identity)
+and verified DB author == (whoami)). Refuses anonymous callers or empty
+base/bearer."
+    (let ((id (tuna/caller-identity))
+          (b (as-str base))
+          (t (as-str bearer)))
+      (if (or (string-eq b "") (string-eq t ""))
+          (error "tuna cfg-bind!: base and bearer must be non-empty")
+          (let ((body (dict-set* "{}"
+                                 (list "identity" id "base" b "bearer" t)))
+                (existing (tuna/find-caller-cred id)))
+            (if (null? existing)
+                (create (quote tuna-credential) body)
+                (update (quote tuna-credential) (car existing) body)))))))
 
 (define tuna/cfg-for-caller
   (lambda ()
     "Resolve the calling identity's provisioned {base, bearer, identity}
-from PP's store ('tuna-credential row where identity == caller). Raises if
-unprovisioned; never borrows another identity's bearer."
+from PP's store ('tuna-credential row where identity == caller AND
+verified DB author == (whoami)). Raises if unprovisioned; never borrows
+another identity's bearer or trusts a spoofed-author row."
     (let ((id (tuna/caller-identity)))
-      (let ((row (find-row 'tuna-credential "identity" id)))
+      (let ((row (tuna/find-caller-cred id)))
         (if (null? row)
             (error (string-append "tuna bearer parity: no stored credential for identity " id))
-            (let ((base (dict-get row "base"))
-                  (bearer (dict-get row "bearer")))
-              (if (or (null? base) (null? bearer)
-                      (string-eq (as-str base) "")
-                      (string-eq (as-str bearer) ""))
-                  (error (string-append "tuna bearer parity: incomplete credential for identity " id))
-                  (dict-set* "{}"
-                             (list "base" (as-str base)
-                                   "bearer" (as-str bearer)
-                                   "identity" id)))))))))
+            (let ((fields (nth row 2)))
+              (let ((base (dict-get fields "base"))
+                    (bearer (dict-get fields "bearer")))
+                (if (or (null? base) (null? bearer)
+                        (string-eq (as-str base) "")
+                        (string-eq (as-str bearer) ""))
+                    (error (string-append "tuna bearer parity: incomplete credential for identity " id))
+                    (dict-set* "{}"
+                               (list "base" (as-str base)
+                                     "bearer" (as-str bearer)
+                                     "identity" id))))))))))
 
 (define tuna/cite-ref
   (lambda (path value-hash op-hash)
@@ -349,24 +375,54 @@ or verified:false response."
 
 ;; -- v1 federation surface (/api/fed/*) ----------------------------------
 
+(define tuna/hex-char?
+  (lambda (c)
+    "True when single-byte string c is lowercase hex [0-9a-f]."
+    (string-contains? "0123456789abcdef" c)))
+
+(define tuna/all-hex?
+  (lambda (s i n)
+    (if (>= i n)
+        #t
+        (if (tuna/hex-char? (substring s i 1))
+            (tuna/all-hex? s (+ i 1) n)
+            #f))))
+
+(define tuna/valid-hash?
+  (lambda (h)
+    "True when h is a 64-character lowercase hex SHA-256 digest."
+    (and (= (string-length h) 64)
+         (tuna/all-hex? h 0 64))))
+
+(define tuna/nonneg-int-str
+  (lambda (name v)
+    "Validate that v is a non-negative integer and return its string form."
+    (if (and (integer? v) (>= v 0))
+        (as-str v)
+        (error (string-append "tuna: " name " must be a non-negative integer")))))
+
 (define tuna/fed-value
   (lambda (cfg hash)
     "FED1: GET /api/fed/value/:hash and rehash-verify the payload locally.
-Raises on 404, transport failure, unknown kind, invalid encoding, or digest
-mismatch; returns verified {hash, kind, payload}."
+Raises on invalid hash, 404, transport failure, unknown kind, invalid
+encoding, or digest mismatch; returns verified {hash, kind, payload}."
     (let ((h (string-downcase (as-str hash))))
-      (tuna/verify-value h
-                         (tuna/get cfg (string-append "/api/fed/value/" h))))))
+      (if (not (tuna/valid-hash? h))
+          (error (string-append "tuna fed-value: hash must be 64 hex chars, got " h))
+          (tuna/verify-value h
+                             (tuna/get cfg (string-append "/api/fed/value/" (url-encode h))))))))
 
 (define tuna/fed-ops
   (lambda (cfg prefix after-seq limit)
     "FED2 pull: GET /api/fed/ops?prefix=&after_seq=&limit= and independently
 verify verified==true plus every row's prev_hash -> op_hash chain link.
-Raises loudly on any broken chain or tamper."
-    (let ((url (string-append "/api/fed/ops?prefix=" (url-encode (as-str prefix))
-                              "&after_seq=" (as-str after-seq)
-                              "&limit=" (as-str limit))))
-      (tuna/verify-ops-window (tuna/get cfg url)))))
+Raises loudly on invalid args or any broken chain or tamper."
+    (let ((aseq (tuna/nonneg-int-str "after-seq" after-seq))
+          (lim (tuna/nonneg-int-str "limit" limit)))
+      (let ((url (string-append "/api/fed/ops?prefix=" (url-encode (as-str prefix))
+                                "&after_seq=" (url-encode aseq)
+                                "&limit=" (url-encode lim))))
+        (tuna/verify-ops-window (tuna/get cfg url))))))
 
 (define tuna/fed-apply
   (lambda (cfg src-prefix dst-prefix ops values)
