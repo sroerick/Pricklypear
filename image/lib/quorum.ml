@@ -102,3 +102,91 @@ let describe (o : outcome) : string =
   Printf.sprintf "%d independent of %d distinct (threshold %d, %d copies)%s"
     (List.length o.agreeing) o.distinct o.threshold o.copies
     (if o.corroborated then ", corroborated" else ", not corroborated")
+
+(* ---- Ed25519-authenticated sentinel votes (security.borg §cactus) ---- *)
+
+type signed_vote = {
+  vote : vote;
+  pub_b64 : string;
+  sig_b64 : string;
+  incident_id : string;
+  observed_at : float;
+}
+
+let b64_encode (s : string) : string = Base64.encode_string ~pad:false s
+
+let b64_decode (s : string) : string option =
+  match Base64.decode ~pad:false s with
+  | Ok raw -> Some raw
+  | Error _ -> (
+      match Base64.decode ~pad:true s with
+      | Ok raw -> Some raw
+      | Error _ -> None)
+
+let vote_signing_msg ~(incident_id : string) ~(actor : string) ~(model : string)
+    ~(verdict : string) ~(observed_at : float) ~(pub_b64 : string) : string =
+  let frame s = Printf.sprintf "%d:%s;" (String.length s) s in
+  "pp-quorum-vote-v1:"
+  ^ frame incident_id
+  ^ frame actor
+  ^ frame model
+  ^ frame (normalize verdict)
+  ^ frame (Printf.sprintf "%.6f" observed_at)
+  ^ frame pub_b64
+
+(** Sign a sentinel vote with an Ed25519 private key. The vote's independence
+    [key] is bound directly to the base64-encoded Ed25519 public key. *)
+let sign_vote ~(priv : Mirage_crypto_ec.Ed25519.priv) ~(actor : string)
+    ~(model : string) ~(verdict : string) ~(incident_id : string)
+    ~(observed_at : float) () : signed_vote =
+  let pub = Mirage_crypto_ec.Ed25519.pub_of_priv priv in
+  let pub_b64 = b64_encode (Mirage_crypto_ec.Ed25519.pub_to_octets pub) in
+  let msg =
+    vote_signing_msg ~incident_id ~actor ~model ~verdict ~observed_at ~pub_b64
+  in
+  let sig_b64 = b64_encode (Mirage_crypto_ec.Ed25519.sign ~key:priv msg) in
+  { vote = { actor; key = pub_b64; model; verdict };
+    pub_b64;
+    sig_b64;
+    incident_id;
+    observed_at }
+
+(** Verify a signed sentinel vote offline using ONLY the embedded public key.
+    Drops forged signatures, malformed public keys, or key-field mismatches. *)
+let verify_signed_vote (sv : signed_vote) : vote option =
+  if String.trim sv.pub_b64 = "" || String.trim sv.sig_b64 = "" then None
+  else if normalize sv.vote.key <> normalize sv.pub_b64 then None
+  else
+    match b64_decode sv.pub_b64, b64_decode sv.sig_b64 with
+    | Some pub_octets, Some sig_octets -> (
+        match Mirage_crypto_ec.Ed25519.pub_of_octets pub_octets with
+        | Error _ -> None
+        | Ok pub ->
+            let canonical_pub_b64 =
+              b64_encode (Mirage_crypto_ec.Ed25519.pub_to_octets pub)
+            in
+            let msg =
+              vote_signing_msg ~incident_id:sv.incident_id ~actor:sv.vote.actor
+                ~model:sv.vote.model ~verdict:sv.vote.verdict
+                ~observed_at:sv.observed_at ~pub_b64:canonical_pub_b64
+            in
+            if Mirage_crypto_ec.Ed25519.verify ~key:pub sig_octets ~msg then
+              Some { sv.vote with key = canonical_pub_b64 }
+            else None)
+    | _ -> None
+
+(** Verify all signed sentinel votes, drop forged or cross-incident votes,
+    and run [tally] on the verified votes. Returns [(outcome, dropped_count)]. *)
+let tally_signed ~(compromised : int) ~(verdict : string)
+    ~(incident_id : string) (svs : signed_vote list) : outcome * int =
+  let verified, dropped =
+    List.fold_left
+      (fun (acc, drop) (sv : signed_vote) ->
+        if sv.incident_id <> incident_id then (acc, drop + 1)
+        else
+          match verify_signed_vote sv with
+          | Some v -> (v :: acc, drop)
+          | None -> (acc, drop + 1))
+      ([], 0) svs
+  in
+  (tally ~compromised ~verdict (List.rev verified), dropped)

@@ -199,6 +199,9 @@ let pure_prims = [
   "tree/resolve-path"; "tree/inventory";
   (* security.borg#laws/mid-level/taint: eval-scoped taint provenance *)
   "taint/mark"; "taint/status";
+  (* security.borg#laws/high-level/{signing,exit}: pure offline Ed25519
+     manifest/exit verification and migration-027 manifest hashing *)
+  "sync/manifest-hash"; "sync/verify-manifest"; "exit/verify";
 ]
 
 let read_db_prims = [

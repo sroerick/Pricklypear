@@ -1027,11 +1027,42 @@ let list_delegated_tokens (store : Store.t) ~(user_id : string)
             rows
     with exn -> Store_db.reraise ~op:"list_delegated_tokens" exn)
 
+let residence_revocations : Security_high.Residences.revocation_list =
+  Security_high.Residences.create_revocations ~max_entries:8192 ()
+
+let residence_registry : Security_high.Residences.residence_registry =
+  Security_high.Residences.create_registry ~max_entries:4096 ()
+
+let mint_residence_token = Security_high.Residences.mint_residence_token
+let acquire_residence_lease = Security_high.Residences.acquire_lease
+let release_residence_lease = Security_high.Residences.release_lease
+
+let revoke_residence_token ~(token_id : string) : unit =
+  Security_high.Residences.revoke_token residence_revocations ~token_id
+
+let verify_residence_token ~(owner_pub : Mirage_crypto_ec.Ed25519.pub)
+    ?(revocations = residence_revocations)
+    ?(now : float = Unix.gettimeofday ())
+    (tok : Security_high.Residences.residence_token) =
+  Security_high.Residences.verify_residence_token ~owner_pub ~revocations ~now
+    tok
+
+let admit_residence_write ~(owner_pub : Mirage_crypto_ec.Ed25519.pub)
+    ?(revocations = residence_revocations)
+    ?(registry = residence_registry)
+    ~(tok : Security_high.Residences.residence_token) ~(branch_id : string)
+    ~(write_gen : int64) ~(current_def_gen : int64) ~(is_code_write : bool)
+    ?(now : float = Unix.gettimeofday ()) () =
+  Security_high.Residences.admit_write ~owner_pub ~revocations ~registry ~tok
+    ~branch_id ~write_gen ~current_def_gen ~is_code_write ~now ()
+
 (** Revoke (delete) a delegated credential row. Owner may revoke own
     rows; the is-admin check lives at the prim layer. Returns true when
     a row was deleted. *)
 let revoke_delegated_token (store : Store.t) ~(user_id : string)
     ~(admin : bool) ~(credential_id : string) : bool =
+  Security_high.Residences.revoke_token residence_revocations
+    ~token_id:credential_id;
   match pg_conn store with
   | None -> false
   | Some conn ->
@@ -1111,6 +1142,8 @@ let list_tokens (store : Store.t) ~(user_id : string) : token_meta list =
 
 let revoke_token (store : Store.t) ~(credential_id : string)
   : (unit, string) result =
+  Security_high.Residences.revoke_token residence_revocations
+    ~token_id:credential_id;
   match pg_conn store with
   | None -> (Error "no database")
   | Some conn ->

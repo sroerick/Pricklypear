@@ -517,3 +517,57 @@ let apply_countermeasure_or_deny ~(store : Store.t) ?(automated = false)
           Ok ("ok: reported " ^ target)
       | Security_mid.Outbound_strike _ ->
           Error "retaliation denied")
+
+(** Cactus immune-system response
+    (pp/borge/security.borg#laws/high-level/cactus):
+    Ed25519-signed sentinel reports -> [Quorum.tally_signed] (drops forged
+    votes; 50 copies of one key = 1 opinion) -> reversible countermeasure via
+    [apply_countermeasure_or_deny ~automated:true] when corroborated, while
+    irreversible/retaliation actions queue for human review (LAW 2). *)
+let apply_cactus_response ~(store : Store.t) ~(compromised : int)
+    ~(verdict : string) ~(incident_id : string) ~(actor : string)
+    ~(caller_class : Authz.identity_class)
+    ~(reports : Security_mid.defensive_action Security_high.Cactus.sentinel_report list)
+    ~(proposed_action : Security_mid.defensive_action) () :
+    ( [ `Dormant of Quorum.outcome * int
+      | `Countermeasure_applied of Quorum.outcome * int * string
+      | `Queued_for_human of Quorum.outcome * int * string ],
+      string )
+    result =
+  let classify a =
+    match Security_mid.classify_defensive_action a with
+    | Security_mid.Countermeasure -> `Reversible
+    | Security_mid.Retaliation -> `Irreversible
+  in
+  match
+    Security_high.Cactus.evaluate_immune_response ~compromised ~verdict
+      ~incident_id ~proposed_action ~classify reports
+  with
+  | Security_high.Cactus.Dormant_no_quorum { outcome; dropped_forged } ->
+      Ok (`Dormant (outcome, dropped_forged))
+  | Security_high.Cactus.Reversible_countermeasure
+      { outcome; dropped_forged; action } -> (
+      match
+        apply_countermeasure_or_deny ~store ~automated:true ~caller_class ~actor
+          action
+      with
+      | Ok receipt ->
+          Ok (`Countermeasure_applied (outcome, dropped_forged, receipt))
+      | Error msg -> Error msg)
+  | Security_high.Cactus.Queued_for_human
+      { outcome; dropped_forged; action; reason } ->
+      let deny_msg =
+        match
+          apply_countermeasure_or_deny ~store ~automated:true ~caller_class
+            ~actor action
+        with
+        | Error m -> m
+        | Ok m -> m
+      in
+      ignore
+        (Activity_ledger.push ~actor ~cls:"admin.knock"
+           ~target:(Activity_ledger.path_target ("cactus-human-queue:" ^ incident_id))
+           ~outcome:"queued" ());
+      Ok
+        (`Queued_for_human
+          (outcome, dropped_forged, reason ^ " (" ^ deny_msg ^ ")"))
