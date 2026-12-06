@@ -575,27 +575,40 @@ let base_manifest ~(lens : lens) : (string * string) list =
    to offer as the base manifest coordinate. One file under the lens
    root; atomic (rename(2)) like every substrate write. *)
 
+let current_semantics_version : int = 1
+
 let snapshot_file (root : string) : string =
   Filename.concat root "__snapshot.json"
 
-(** Record the (branch, generation) snapshot the lens was materialized
-    at. [generation] is the migration-017 / gen-now coordinate; [branch]
-    is the checked-out branch name. Both come from the server at pull
-    time (proxied read prims), so a later sync can offer this snapshot
-    as the three-way merge base. *)
-let record_snapshot ~(lens : lens) ~branch ~(generation : int64) : unit =
+(** Record the (branch, generation, semantics_version) snapshot the lens was
+    materialized at (borge/local-first.borg#local-first/sync-conflicts
+    SEMANTICS VERSION SKEW + #local-first/phasing Phase 1). *)
+let record_snapshot_full ~(lens : lens) ~branch ~(generation : int64)
+    ~(semantics_version : int) : unit =
   let json =
     Yojson.Safe.to_string
       (`Assoc
          [ ("branch", `String branch)
          ; ("generation", `String (Int64.to_string generation))
+         ; ("semantics_version", `Int semantics_version)
          ; ("pulled_at", `String (string_of_float (Unix.gettimeofday ())))
          ])
   in
   atomic_write (snapshot_file lens.root) json
 
-(** Read back the recorded (branch, generation) snapshot, or None. *)
-let snapshot ~(lens : lens) : (string * int64) option =
+(** Record the (branch, generation) snapshot the lens was materialized
+    at, pinning [current_semantics_version]. [generation] is the
+    migration-017 / gen-now coordinate; [branch] is the checked-out branch
+    name. Both come from the server at pull time (proxied read prims), so
+    a later sync can offer this snapshot as the three-way merge base. *)
+let record_snapshot ~(lens : lens) ~branch ~(generation : int64) : unit =
+  record_snapshot_full ~lens ~branch ~generation
+    ~semantics_version:current_semantics_version
+
+(** Read back the recorded (branch, generation, semantics_version) snapshot,
+    defaulting semantics_version to [current_semantics_version] for legacy
+    snapshot files. *)
+let snapshot_full ~(lens : lens) : (string * int64 * int) option =
   let f = snapshot_file lens.root in
   if not (Sys.file_exists f) then None
   else
@@ -610,10 +623,45 @@ let snapshot ~(lens : lens) : (string * int64) option =
                   | `Int i -> Int64.of_int i
                   | _ -> 0L
                 in
-                Some (b, gen)
+                let sem =
+                  match List.assoc_opt "semantics_version" kv with
+                  | Some (`Int v) -> v
+                  | Some (`String s) ->
+                      (try int_of_string s with _ -> current_semantics_version)
+                  | _ -> current_semantics_version
+                in
+                Some (b, gen, sem)
             | _ -> None)
        | _ -> None
      with _ -> None)
+
+(** Read back the recorded (branch, generation) snapshot, or None. *)
+let snapshot ~(lens : lens) : (string * int64) option =
+  match snapshot_full ~lens with
+  | Some (b, g, _) -> Some (b, g)
+  | None -> None
+
+(** Materialize a keep-both conflict copy at <path>.ppconflict-<stamp> under
+    the lens root (borge/local-first.borg FILE-LENS / sync-conflicts: never
+    silent loss on pull collision). Returns the conflict copy tree path. *)
+let materialize_conflict_copy ~(lens : lens) ~(path : string) ~(stamp : string)
+    ~(envelope_json : string) : string =
+  let copy_path = Printf.sprintf "%s.ppconflict-%s" path stamp in
+  let rewritten =
+    try
+      match Yojson.Safe.from_string envelope_json with
+      | `Assoc kv ->
+          let kv' =
+            ("path", `String copy_path)
+            :: List.filter (fun (k, _) -> k <> "path") kv
+          in
+          Yojson.Safe.to_string (`Assoc kv')
+      | _ -> envelope_json
+    with _ -> envelope_json
+  in
+  let file = path_to_file ~root:lens.root copy_path in
+  atomic_write file rewritten;
+  copy_path
 
 (* ====================================================================
    CLIENT LLM CONFIG (sync round metadata, auth.user-llm-keys 5b)

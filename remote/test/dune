@@ -31,7 +31,7 @@
 (test
  (name sync_client_test)
  (modules sync_client_test)
- (libraries pricklypear-remote.lib pricklypear-lisp alcotest unix))
+ (libraries pricklypear-remote.lib pricklypear-lisp pricklypear-lens yojson alcotest unix))
 
 (test
  (name agent_context_test)

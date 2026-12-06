@@ -233,6 +233,290 @@ let merge_delta_roundtrip_plan () =
       | p, _ -> failwith ("unexpected plan row " ^ p))
     outcomes
 
+(* ---- sync-conflicts: resolution policies, offline identity, skew, txns ---- *)
+
+let contains ~needle hay =
+  let n = String.length needle and h = String.length hay in
+  let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
+  n = 0 || go 0
+
+let conflict_lww_resolution () =
+  let base = `Assoc [ ("title", `String "v0") ] in
+  let ours = `Assoc [ ("title", `String "server") ] in
+  let theirs = `Assoc [ ("title", `String "client") ] in
+  (* Client strictly newer wins, obituary surfaced *)
+  let r1 =
+    S.resolve_conflict ~policy:S.default_lww_policy ~path:"data.u.a.todo.1"
+      ~base_body:base ~ours_body:ours ~theirs_body:theirs
+      ~ours_updated:100.0 ~theirs_updated:(Some 105.0) ()
+  in
+  check bool "client wins when newer" true (r1.winner = `Client);
+  check string "merged body is client" (Yojson.Safe.to_string theirs)
+    (Yojson.Safe.to_string r1.merged_body);
+  check bool "obituary non-empty" true (contains ~needle:"CONFLICT" r1.obituary);
+  (* Tie keeps server deterministically *)
+  let r2 =
+    S.resolve_conflict ~policy:S.default_lww_policy ~path:"data.u.a.todo.1"
+      ~base_body:base ~ours_body:ours ~theirs_body:theirs
+      ~ours_updated:100.0 ~theirs_updated:(Some 100.0) ()
+  in
+  check bool "tie keeps server" true (r2.winner = `Server);
+  check string "merged body is server" (Yojson.Safe.to_string ours)
+    (Yojson.Safe.to_string r2.merged_body);
+  check bool "obituary names loss" true (contains ~needle:"lost" r2.obituary)
+
+let conflict_semantic_and_crdt_merge () =
+  let policy =
+    S.parse_merge_policy
+      (`Assoc
+         [ ("strategy", `String "semantic")
+         ; ( "fields"
+           , `Assoc
+               [ ("body", `String "three-way-text")
+               ; ("views", `String "counter-sum")
+               ; ("tags", `String "set-union")
+               ; ("status", `String "lww")
+               ] )
+         ])
+  in
+  let base =
+    `Assoc
+      [ ("body", `String "line1\nline2\nline3")
+      ; ("views", `Int 10)
+      ; ("tags", `List [ `String "a"; `String "b" ])
+      ; ("status", `String "open")
+      ]
+  in
+  let ours =
+    `Assoc
+      [ ("body", `String "line1-server\nline2\nline3")
+      ; ("views", `Int 13) (* +3 *)
+      ; ("tags", `List [ `String "a"; `String "c" ]) (* removed b, added c *)
+      ; ("status", `String "in-progress")
+      ]
+  in
+  let theirs =
+    `Assoc
+      [ ("body", `String "line1\nline2\nline3-client")
+      ; ("views", `Int 15) (* +5 *)
+      ; ("tags", `List [ `String "a"; `String "b"; `String "d" ]) (* added d *)
+      ; ("status", `String "done")
+      ]
+  in
+  let r =
+    S.resolve_conflict ~policy ~path:"data.u.a.note.1" ~base_body:base
+      ~ours_body:ours ~theirs_body:theirs ~ours_updated:200.0
+      ~theirs_updated:(Some 210.0) ()
+  in
+  check bool "winner is Merged" true (r.winner = `Merged);
+  (match r.merged_body with
+   | `Assoc kvs ->
+       check string "disjoint 3-way text merge"
+         "line1-server\nline2\nline3-client"
+         (match List.assoc_opt "body" kvs with Some (`String s) -> s | _ -> "");
+       check int "PN-counter sum 10 + 3 + 5 = 18" 18
+         (match List.assoc_opt "views" kvs with Some (`Int n) -> n | _ -> -1);
+       check (list string) "add-wins set union"
+         [ "a"; "c"; "d" ]
+         (match List.assoc_opt "tags" kvs with
+          | Some (`List xs) ->
+              List.filter_map (function `String s -> Some s | _ -> None) xs
+          | _ -> []);
+       check string "LWW status picks newer client" "done"
+         (match List.assoc_opt "status" kvs with Some (`String s) -> s | _ -> "")
+   | _ -> failwith "expected Assoc merged body");
+  (* Overlapping same-line edit emits explicit conflict markers *)
+  match
+    S.three_way_text_merge ~base:"same" ~ours:"server-edit" ~theirs:"client-edit"
+  with
+  | `Conflict marked ->
+      check bool "has server marker" true (contains ~needle:"<<<<<<< server" marked);
+      check bool "has client marker" true (contains ~needle:">>>>>>> client" marked)
+  | `Clean _ -> failwith "overlapping edit must emit conflict markers"
+
+let conflict_file_policies () =
+  (* Keep-both pull collision *)
+  let policy = S.parse_merge_policy (`Assoc [ ("strategy", `String "keep-both") ]) in
+  let r =
+    S.resolve_conflict ~policy ~path:"data.u.a.file.doc" ~stamp:"20261205"
+      ~base_body:(`Assoc []) ~ours_body:(`Assoc [ ("v", `Int 1) ])
+      ~theirs_body:(`Assoc [ ("v", `Int 2) ]) ~ours_updated:10.0
+      ~theirs_updated:(Some 20.0) ()
+  in
+  let expected_copy = "data.u.a.file.doc.ppconflict-20261205" in
+  check bool "keep-both winner carries copy path" true
+    (r.winner = `Keep_both expected_copy);
+  check bool "conflict_copy present" true (Option.is_some r.conflict_copy);
+  (* Per-path file push LWW by (mtime, sha256) *)
+  check bool "higher mtime wins" true
+    (S.resolve_file_push_lww ~ours_mtime:100.0 ~ours_sha256:"aaa"
+       ~theirs_mtime:101.0 ~theirs_sha256:"000" = `Client);
+  check bool "mtime tie breaks by sha256" true
+    (S.resolve_file_push_lww ~ours_mtime:100.0 ~ours_sha256:"aaa"
+       ~theirs_mtime:100.0 ~theirs_sha256:"bbb" = `Client);
+  check bool "mtime tie keeps server when server sha256 higher" true
+    (S.resolve_file_push_lww ~ours_mtime:100.0 ~ours_sha256:"fff"
+       ~theirs_mtime:100.0 ~theirs_sha256:"bbb" = `Server)
+
+let offline_identity_asserts_server_author () =
+  let secret = "device-key-secret-001" in
+  let path = "data.u.alice.todo.1" in
+  let updated_at = "1733360000.0" in
+  let body_json = "{\"title\":\"offline\"}" in
+  let sig_hex =
+    S.sign_sync_envelope ~secret ~device_id:"laptop-1" ~user:"alice"
+      ~path ~updated_at ~body_json
+  in
+  let cred : S.device_credential =
+    { device_id = "laptop-1"; user = "alice"; key_id = "k1"; sig_hex }
+  in
+  (* Valid credential returns server-asserted session_user even if envelope claimed bob *)
+  (match
+     S.verify_and_assert_author ~session_user:"alice" ~secret ~cred
+       ~path ~updated_at ~body_json ~claimed_author:"bob"
+   with
+   | Ok author -> check string "server asserts alice" "alice" author
+   | Error e -> failwith ("expected Ok, got: " ^ e));
+  (* Cross-user credential rejected *)
+  (match
+     S.verify_and_assert_author ~session_user:"bob" ~secret ~cred
+       ~path ~updated_at ~body_json ~claimed_author:"alice"
+   with
+   | Error msg -> check bool "rejects cross-user" true (contains ~needle:"does not match" msg)
+   | Ok _ -> failwith "cross-user credential must fail");
+  (* Forged signature rejected *)
+  let bad_cred = { cred with sig_hex = String.make 64 '0' } in
+  (match
+     S.verify_and_assert_author ~session_user:"alice" ~secret ~cred:bad_cred
+       ~path ~updated_at ~body_json ~claimed_author:"alice"
+   with
+   | Error msg -> check bool "rejects bad sig" true (contains ~needle:"signature" msg)
+   | Ok _ -> failwith "forged signature must fail");
+  (* Anonymous rejected *)
+  (match
+     S.verify_and_assert_author ~session_user:"anonymous" ~secret ~cred
+       ~path ~updated_at ~body_json ~claimed_author:"anonymous"
+   with
+   | Error _ -> ()
+   | Ok _ -> failwith "anonymous must fail")
+
+let semantics_version_skew_gate () =
+  check bool "matching versions pass" true
+    (S.check_semantics_skew ~server_ver:1 ~client_ver:1 ~has_code_edits:true
+     = S.Skew_match);
+  (match S.check_semantics_skew ~server_ver:2 ~client_ver:1 ~has_code_edits:true with
+   | S.Skew_code_gate { action = `Reeval_source; notice; _ } ->
+       check bool "mentions re-eval" true (contains ~needle:"re-eval" notice)
+   | _ -> failwith "expected Reeval_source gate");
+  (match S.check_semantics_skew ~server_ver:1 ~client_ver:2 ~has_code_edits:true with
+   | S.Skew_code_gate { action = `Rebase_required; notice; _ } ->
+       check bool "mentions rebase" true (contains ~needle:"rebase" notice)
+   | _ -> failwith "expected Rebase_required gate");
+  (match S.check_semantics_skew ~server_ver:2 ~client_ver:1 ~has_code_edits:false with
+   | S.Skew_data_warn { notice; _ } ->
+       check bool "surfaces data skew" true (contains ~needle:"data-only" notice)
+   | _ -> failwith "expected Skew_data_warn")
+
+let transactions_under_sync_atomicity () =
+  (* 3-node atomic tx group where only node "b" conflicts; "d" is outside the tx *)
+  let plans =
+    S.plan_of
+      [ ("a", h 1); ("b", h 1); ("c", h 1); ("d", h 1) ]
+      [ ("a", h 1); ("b", h 8); ("c", h 1); ("d", h 1) ]
+      [ ("a", h 2); ("b", h 9); ("c", h 3); ("d", h 4) ]
+  in
+  let tx_groups : S.tx_group list =
+    [ { tx_id = "tx-42"; paths = [ "a"; "b"; "c" ] } ]
+  in
+  let escalated, broken = S.enforce_tx_atomicity ~tx_groups plans in
+  check (list string) "broken tx id surfaced" [ "tx-42" ] broken;
+  (* a, b, c must ALL be Conflict; d must remain Theirs_mod *)
+  List.iter
+    (fun p ->
+      match plan_one escalated p with
+      | S.Conflict _ -> ()
+      | _ -> failwith ("expected tx member " ^ p ^ " escalated to Conflict"))
+    [ "a"; "b"; "c" ];
+  (match plan_one escalated "d" with
+   | S.Theirs_mod -> ()
+   | _ -> failwith "unrelated path d must remain Theirs_mod");
+  (* Clean tx group (no conflicts) stays untouched *)
+  let clean_plans =
+    S.plan_of [ ("a", h 1); ("b", h 1) ] [ ("a", h 1); ("b", h 1) ]
+      [ ("a", h 2); ("b", h 3) ]
+  in
+  let escalated2, broken2 =
+    S.enforce_tx_atomicity ~tx_groups:[ { tx_id = "tx-clean"; paths = [ "a"; "b" ] } ]
+      clean_plans
+  in
+  check (list string) "clean tx has no broken ids" [] broken2;
+  check bool "a stays Theirs_mod" true (plan_one escalated2 "a" = S.Theirs_mod)
+
+(* ---- client-packages: evaluate libs/sync/lib.pp & libs/replication/lib.pp offline ---- *)
+
+let read_file path =
+  let ic = open_in_bin path in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic)
+    (fun () -> really_input_string ic (in_channel_length ic))
+
+let client_packages_eval_offline () =
+  let open Pricklypear_lisp in
+  let prims = Eval.make_prim_table () in
+  Prims_pure.install prims;
+  let last_call = ref "" in
+  let mock name =
+    Hashtbl.replace prims name (fun _args ->
+      last_call := name;
+      Ast.VStr ("mock:" ^ name))
+  in
+  List.iter mock
+    [ "sync/plan"; "sync/push"; "sync/plan2"; "sync/push2"; "sync/commit2"
+    ; "replication/unit"; "lens/fork" ];
+  let env = Env.create () in
+  Hashtbl.iter (fun name _ -> Env.define env name (Ast.VPrim name)) prims;
+  let eval src =
+    Control.run_with_rim ~prims (fun () -> Eval.read_eval_all_direct ~prims env src)
+  in
+  ignore (eval (read_file "../../libs/sync/lib.pp"));
+  ignore (eval (read_file "../../libs/replication/lib.pp"));
+  (* libs/sync pure surface *)
+  check string "lww client newer" "\"client\""
+    (Reader.pp_value (eval "(sync/lww-winner 200 100)"));
+  check string "lww tie keeps server" "\"server\""
+    (Reader.pp_value (eval "(sync/lww-winner 100 100)"));
+  check string "conflict obituary"
+    "\"CONFLICT data.u.a.t.1 winner=server server=h1 client=h2\""
+    (Reader.pp_value (eval "(sync/conflict-obituary \"data.u.a.t.1\" \"server\" \"h1\" \"h2\")"));
+  check string "quiet report is #t" "#t"
+    (Reader.pp_value (eval "(sync/quiet? \"{\\\"applied\\\":0,\\\"server_only\\\":0,\\\"diverge\\\":0,\\\"generation\\\":\\\"7\\\"}\")"));
+  check string "busy report is #f" "#f"
+    (Reader.pp_value (eval "(sync/quiet? \"{\\\"applied\\\":2,\\\"server_only\\\":0,\\\"diverge\\\":0,\\\"generation\\\":\\\"7\\\"}\")"));
+  check string "summarize quiet" "\"sync quiet (gen=7)\""
+    (Reader.pp_value (eval "(sync/summarize-report \"{\\\"applied\\\":0,\\\"server_only\\\":0,\\\"diverge\\\":0,\\\"generation\\\":\\\"7\\\"}\")"));
+  (* libs/sync prim wrapper *)
+  check string "sync/plan-three-way calls sync/plan" "\"mock:sync/plan\""
+    (Reader.pp_value (eval "(sync/plan-three-way (list) (list))"));
+  check string "recorded prim call" "sync/plan" !last_call;
+  (* libs/replication pure surface *)
+  check string "lens name without date" "\"admin/lens-laptop\""
+    (Reader.pp_value (eval "(replication/lens-name \"admin\" \"laptop\" \"\")"));
+  check string "lens name with date" "\"admin/lens-laptop-2026-12-05\""
+    (Reader.pp_value (eval "(replication/lens-name \"admin\" \"laptop\" \"2026-12-05\")"));
+  check string "user path pushable" "#t"
+    (Reader.pp_value (eval "(replication/pushable-path? \"data.u.admin.todo.1\")"));
+  check string "space path not pushable" "#f"
+    (Reader.pp_value (eval "(replication/pushable-path? \"data.s.board.card.1\")"));
+  check string "shared path not pushable" "#f"
+    (Reader.pp_value (eval "(replication/pushable-path? \"data.shared.bible.1\")"));
+  check string "filter-pushable drops spaces and shared"
+    "((\"data.u.a.t.1\" \"h1\"))"
+    (Reader.pp_value
+       (eval
+          "(replication/filter-pushable (list (list \"data.u.a.t.1\" \"h1\") (list \"data.s.board.c.2\" \"h2\") (list \"data.shared.b.3\" \"h3\")))"));
+  check string "replication/fork-lens calls lens/fork" "\"mock:lens/fork\""
+    (Reader.pp_value (eval "(replication/fork-lens \"laptop\")"));
+  check string "recorded lens/fork" "lens/fork" !last_call
+
 let () =
   Alcotest.run "sync" [
     ("classify", [
@@ -263,5 +547,16 @@ let () =
         test_case "add" `Quick merge_delta_add;
         test_case "delete" `Quick merge_delta_delete;
         test_case "roundtrip-plan" `Quick merge_delta_roundtrip_plan;
+      ]);
+    ("sync-conflicts", [
+        test_case "lww-resolution" `Quick conflict_lww_resolution;
+        test_case "semantic-and-crdt-merge" `Quick conflict_semantic_and_crdt_merge;
+        test_case "file-conflict-policies" `Quick conflict_file_policies;
+        test_case "offline-identity-server-asserted" `Quick offline_identity_asserts_server_author;
+        test_case "semantics-version-skew" `Quick semantics_version_skew_gate;
+        test_case "transactions-under-sync" `Quick transactions_under_sync_atomicity;
+      ]);
+    ("client-packages", [
+        test_case "libs-sync-and-replication-eval-offline" `Quick client_packages_eval_offline;
       ]);
   ]

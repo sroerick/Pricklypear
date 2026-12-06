@@ -422,6 +422,17 @@ let start_eio ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t) : unit =
         Printf.eprintf "[boot] REPL fiber exited: %s\n%!"
           (Printexc.to_string exn));
 
+  (* auth.user-ssh-repl: opt-in per-user SSH public-key REPL door when
+     PP_SSH_PORT is set (unset = no SSH listener). *)
+  (match Ssh_repl.ssh_port_opt () with
+   | None -> ()
+   | Some ssh_port ->
+       Eio.Fiber.fork ~sw (fun () ->
+           try Ssh_repl.serve ~boot:session ~port:ssh_port ()
+           with exn ->
+             Printf.eprintf "[boot] SSH REPL fiber exited: %s\n%!"
+               (Printexc.to_string exn)));
+
   (** Fork the jobs runner fiber — a background loop that claims due
       jobs and evals them. It gets its own store+session so it doesn't
       race HTTP on the shared session's branch. Spec: borge/jobs.borg. *)

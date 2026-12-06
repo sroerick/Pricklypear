@@ -103,17 +103,24 @@ if [ -f "$PLUGINS/pp-borge/drift_card.py" ]; then
 fi
 
 # borge/local-first.borg#local-first/client-packages: libs/sync and
-# libs/replication are seeded stubs of the client-sync surface. Each must
-# keep declaring an importable name on system/main; neither carries
-# behavior until the client-sync make lands (the subsection flips
-# implemented then).
+# libs/replication are the Nopales-side product surface of the lens sync.
+# Each must declare its real importable functions on system/main.
 for seed in sync replication; do
   lib="$PP_ROOT/libs/$seed/lib.pp"
-  [ -f "$lib" ] || fail "missing client-packages seed $PP_ROOT/libs/$seed/lib.pp"
+  [ -f "$lib" ] || fail "missing client-packages $PP_ROOT/libs/$seed/lib.pp"
   grep -Eq "^\(define[[:space:]]+$seed/[A-Za-z0-9_/?!<>=*+-]+" "$lib" \
     || fail "libs/$seed/lib.pp declares no importable ($seed/...) name"
-  ok "client-packages seed $seed"
+  ok "client-packages $seed"
 done
+grep -q '^(define sync/plan-three-way' "$PP_ROOT/libs/sync/lib.pp" \
+  || fail "libs/sync/lib.pp missing sync/plan-three-way"
+grep -q '^(define sync/conflict-obituary' "$PP_ROOT/libs/sync/lib.pp" \
+  || fail "libs/sync/lib.pp missing sync/conflict-obituary"
+grep -q '^(define replication/filter-pushable' "$PP_ROOT/libs/replication/lib.pp" \
+  || fail "libs/replication/lib.pp missing replication/filter-pushable"
+grep -q '^(define replication/lens-name' "$PP_ROOT/libs/replication/lib.pp" \
+  || fail "libs/replication/lib.pp missing replication/lens-name"
+ok "client-packages surface functions"
 
 # borge/work-triage.borg#work-triage: the triage convention is a pinned
 # chapter, and the pass consumes live surfaces that must stay addressable.

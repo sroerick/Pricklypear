@@ -1515,25 +1515,48 @@ type ssh_key_meta = {
   openssh : string;
 }
 
-let ssh_fingerprint (openssh : string) : string =
-  let open Digestif.SHA256 in
-  let dig = digest_string (String.trim openssh) |> to_raw_string in
-  let b64 = Base64.encode_string dig in
-  "SHA256:" ^ b64
-
-let parse_openssh_pubkey (s : string) : (string, string) result =
+(** Canonical OpenSSH public key parser (auth.user-ssh-repl): strips any
+    trailing comment so key matching and fingerprinting are invariant across
+    comment changes and wire-format pubkeys (which carry no comment). Validates
+    the key type and base64-encoded key blob. *)
+let canonical_openssh_key (s : string) : (string * string, string) result =
   let s = String.trim s in
   if s = "" then Error "empty key"
   else
     let parts =
-      String.split_on_char ' ' s |> List.filter (fun p -> p <> "")
+      String.split_on_char ' ' s
+      |> List.concat_map (String.split_on_char '\t')
+      |> List.filter (fun p -> p <> "")
     in
     match parts with
-    | typ :: _blob :: _ when String.starts_with ~prefix:"ssh-" typ ->
+    | typ :: blob :: _ ->
         if typ = "ssh-ed25519" || typ = "ssh-rsa" || typ = "ecdsa-sha2-nistp256"
-        then Ok s
+        then
+          match Base64.decode ~pad:true blob with
+          | Ok raw when String.length raw > 0 -> Ok (typ, blob)
+          | _ -> (
+              match Base64.decode ~pad:false blob with
+              | Ok raw when String.length raw > 0 -> Ok (typ, blob)
+              | _ -> Error "invalid base64 key blob")
         else Error ("unsupported key type: " ^ typ)
     | _ -> Error "expected OpenSSH public key (ssh-ed25519 AAAA… [comment])"
+
+let ssh_canonical (openssh : string) : string =
+  match canonical_openssh_key openssh with
+  | Ok (typ, blob) -> typ ^ " " ^ blob
+  | Error _ -> String.trim openssh
+
+let ssh_fingerprint (openssh : string) : string =
+  let open Digestif.SHA256 in
+  let target = ssh_canonical openssh in
+  let dig = digest_string target |> to_raw_string in
+  let b64 = Base64.encode_string dig in
+  "SHA256:" ^ b64
+
+let parse_openssh_pubkey (s : string) : (string, string) result =
+  match canonical_openssh_key s with
+  | Ok (typ, blob) -> Ok (typ ^ " " ^ blob)
+  | Error e -> Error e
 
 let add_ssh_key (store : Store.t) ~(user_id : string) ~(openssh : string)
     ?(label : string option = None) () : (ssh_key_meta, string) result =
@@ -1664,6 +1687,7 @@ let verify_ssh_key (store : Store.t) ~(openssh_or_blob : string)
   | Some conn ->
       (try
       let presented = String.trim openssh_or_blob in
+          let canonical = ssh_canonical presented in
           let fp = ssh_fingerprint presented in
           let sql =
             "SELECT u.id::text, u.username, u.is_admin::text, u.user_type, " ^
@@ -1671,14 +1695,18 @@ let verify_ssh_key (store : Store.t) ~(openssh_or_blob : string)
             "FROM credentials c JOIN users u ON u.id = c.user_id " ^
             "WHERE c.kind = 'ssh_key' " ^
             "AND (c.public_data->>'openssh' = $1 " ^
-            "     OR c.public_data->>'fingerprint' = $2) " ^
+            "     OR c.public_data->>'fingerprint' = $2 " ^
+            "     OR c.public_data->>'openssh' = $3 " ^
+            "     OR (split_part(c.public_data->>'openssh', ' ', 1) || ' ' || " ^
+            "         split_part(c.public_data->>'openssh', ' ', 2)) = $3) " ^
             "LIMIT 1"
           in
           let rows =
             Store_db.exec conn
               ~params:
                 [ Pgx.Value.of_string presented;
-                  Pgx.Value.of_string fp ]
+                  Pgx.Value.of_string fp;
+                  Pgx.Value.of_string canonical ]
               sql
           in
           match rows with
@@ -1710,6 +1738,101 @@ let verify_ssh_key (store : Store.t) ~(openssh_or_blob : string)
               in
               None
     with exn -> Store_db.reraise ~op:"verify_ssh_key" exn)
+
+(** Verify an SSH public key for a SPECIFIC claimed SSH username
+    (auth.user-ssh-repl): the credential must exist under [users.username =
+    claimed] (case-insensitive) — a valid key belonging to Alice MUST NOT
+    authenticate a connection claiming username Bob. Never admits anonymous.
+    Logs auth_log kind='ssh_key' success=true|false. *)
+let verify_ssh_key_for_user (store : Store.t) ~(username : string)
+    ~(openssh_or_blob : string) ?source_ip () : user option =
+  let claimed = String.lowercase_ascii (String.trim username) in
+  if claimed = "" || claimed = "anonymous" then begin
+    log_auth store ~kind:"ssh_key" ~success:false ?source_ip ();
+    None
+  end
+  else
+    match pg_conn store with
+    | None -> None
+    | Some conn ->
+        (try
+           let presented = String.trim openssh_or_blob in
+           let canonical = ssh_canonical presented in
+           let fp = ssh_fingerprint presented in
+           let sql =
+             "SELECT u.id::text, u.username, u.is_admin::text, u.user_type, " ^
+             "       u.parent_user_id::text, c.id::text " ^
+             "FROM credentials c JOIN users u ON u.id = c.user_id " ^
+             "WHERE c.kind = 'ssh_key' AND lower(u.username) = $4 " ^
+             "AND (c.public_data->>'openssh' = $1 " ^
+             "     OR c.public_data->>'fingerprint' = $2 " ^
+             "     OR c.public_data->>'openssh' = $3 " ^
+             "     OR (split_part(c.public_data->>'openssh', ' ', 1) || ' ' || " ^
+             "         split_part(c.public_data->>'openssh', ' ', 2)) = $3) " ^
+             "LIMIT 1"
+           in
+           let rows =
+             Store_db.exec conn
+               ~params:
+                 [ Pgx.Value.of_string presented;
+                   Pgx.Value.of_string fp;
+                   Pgx.Value.of_string canonical;
+                   Pgx.Value.of_string claimed ]
+               sql
+           in
+           match rows with
+           | row :: _ -> (
+               match user_of_row row with
+               | Some user ->
+                   log_auth store ~user_id:user.id ~kind:"ssh_key"
+                     ~success:true ?source_ip ();
+                   (match Row.cell_string row 5 with
+                    | Some cid ->
+                        ignore
+                          (Store_db.exec conn
+                             ~params:[ Pgx.Value.of_string cid ]
+                             "UPDATE credentials SET last_used_at = now() \
+                              WHERE id = $1::uuid")
+                    | None -> ());
+                   Some user
+               | None ->
+                   log_auth store ~kind:"ssh_key" ~success:false ?source_ip ();
+                   None)
+           | [] ->
+               log_auth store ~kind:"ssh_key" ~success:false ?source_ip ();
+               None
+         with exn -> Store_db.reraise ~op:"verify_ssh_key_for_user" exn)
+
+(** Load or generate the persistent SSH hostkey seed stored in
+    [system_keys(id = 'image_ssh_hostkey_seed')] (auth.user-ssh-repl).
+    Falls back to a fresh 32-byte random seed when no DB is attached. *)
+let get_or_create_ssh_hostkey_seed (store : Store.t) : string =
+  let fresh_seed () = Mirage_crypto_rng.generate 32 in
+  match pg_conn store with
+  | None -> fresh_seed ()
+  | Some conn ->
+      (try
+         let key_id = "image_ssh_hostkey_seed" in
+         let candidate = fresh_seed () in
+         ignore
+           (Store_db.exec conn
+              ~params:
+                [ Pgx.Value.of_string key_id;
+                  Pgx.Value.of_binary candidate ]
+              "INSERT INTO system_keys (id, key_data) VALUES ($1, $2) \
+               ON CONFLICT (id) DO NOTHING");
+         let rows =
+           Store_db.exec conn
+             ~params:[ Pgx.Value.of_string key_id ]
+             "SELECT key_data FROM system_keys WHERE id = $1 LIMIT 1"
+         in
+         match rows with
+         | [ [ cell ] ] -> (
+             match Pgx.Value.to_binary cell with
+             | Some s when String.length s >= 16 -> s
+             | _ -> candidate)
+         | _ -> candidate
+       with exn -> Store_db.reraise ~op:"get_or_create_ssh_hostkey_seed" exn)
 
 let list_users (store : Store.t) : user list =
   match pg_conn store with

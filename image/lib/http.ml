@@ -152,16 +152,7 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                    | Host_userbranch (u, f) -> u ^ "/" ^ f
                    | _ -> "unknown" in
                  text_response reqd ~status:`OK ~content_type:"text/html"
-                   (Printf.sprintf
-                      "<!doctype html><html><head><meta charset=\"utf-8\">\
-                       <title>%s — pricklypear</title></head>\
-                       <body style=\"font-family:sans-serif;max-width:42rem;margin:3rem auto\">\
-                       <h1>%s is not on the image yet</h1>\
-                       <p>This face has no branch to serve. The owner can create it \
-                       with <code>(fork \"system/main\" \"%s\")</code>, or the agent \
-                       can land work with <code>(branch/push \"%s\")</code>.</p>\
-                       <p><a href=\"/\">apex</a></p></body></html>"
-                      ref ref ref ref)
+                   (face_stub_html ref)
                in
              let attach_and_select () =
                let t0 = Unix.gettimeofday () in
@@ -223,7 +214,51 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                    face_stub_page ();
                    None
                  end
-                 else Some (session, user_opt)
+                 else
+                   (* auth.branch-faces (?at=<cp-name>): gen-pinned face
+                      rendering. Pure read — mutating methods are refused
+                      (405), unknown/invalid checkpoint names return 404
+                      (never silently serving head), and a valid checkpoint
+                      builds an immutable Request_context.t over
+                      pins_at_gen without mutating head or the live session. *)
+                   match (face_park, face_at_param target) with
+                   | Some (bid, branch_ref), Some cp_name ->
+                       let is_mutating =
+                         match env.meth with
+                         | `POST | `PUT | `DELETE -> true
+                         | _ -> false
+                       in
+                       if is_mutating then begin
+                         text_response reqd ~status:`Method_not_allowed
+                           ~content_type:"text/plain"
+                           "?at= checkpoint face lens is read-only";
+                         None
+                       end
+                       else if not (Store_checkpoints.cp_name_ok cp_name) then begin
+                         text_response reqd ~status:`Not_found
+                           ~content_type:"text/html"
+                           (face_checkpoint_missing_html ~branch_ref ~cp_name);
+                         None
+                       end
+                       else
+                         (match
+                            Store.lookup_checkpoint (Session.store session)
+                              ~branch_id:bid ~name:cp_name
+                          with
+                          | None ->
+                              text_response reqd ~status:`Not_found
+                                ~content_type:"text/html"
+                                (face_checkpoint_missing_html ~branch_ref
+                                   ~cp_name);
+                              None
+                          | Some cp ->
+                              let ctx =
+                                Session.build_checkpoint_context session
+                                  ~branch_id:bid ~cp_gen:cp.cp_gen
+                                  ~source_ip:(Some env.source_ip) ()
+                              in
+                              Some (session, user_opt, ctx))
+                   | _ -> Some (session, user_opt, snapshot_ctx session)
              in
              let proceed_ctx =
                Eio.Mutex.use_ro request_mutex (fun () ->
@@ -231,17 +266,22 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                      (* Dev escape: still try attach so whoami is real if cookie. *)
                        (match attach_and_select () with
                         | None -> None
-                        | Some (session, _) ->
-                            Some (session, snapshot_ctx session))
+                        | Some (session, _, ctx) ->
+                            Some (session, ctx))
                    end
                     else begin
                       (* Attach identity BEFORE classify: route table is
-                         branch-scoped (inheritance CTE). Anonymous uses
-                         system/main so package public routes resolve. *)
+                         branch-scoped (inheritance CTE), or gen-pinned when
+                         ?at=<cp-name> is active on a face host. Anonymous
+                         uses system/main (or the face branch) so public
+                         routes resolve. *)
                       match attach_and_select () with
                       | None -> None
-                      | Some (session, user_opt) ->
-                      let classif = classify_path session path in
+                      | Some (session, user_opt, ctx) ->
+                      let classif =
+                        classify_path_with_routes
+                          (Request_context.routes ctx) path
+                      in
                       let needs_auth =
                         match classif with
                         | `Hard_public -> false
@@ -249,8 +289,8 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                         | `User (_, vis) -> vis <> "public"
                       in
                       match (user_opt, needs_auth) with
-                      | Some _, _ -> Some (session, snapshot_ctx session)
-                      | None, false -> Some (session, snapshot_ctx session)
+                      | Some _, _ -> Some (session, ctx)
+                      | None, false -> Some (session, ctx)
                       | None, true ->
                           let apiish =
                             String.length path >= 4
@@ -296,17 +336,9 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                     | `Hard_private | `Unknown -> true
                   in
                     let mismatch =
-                      match (host_mode, base_domain ()) with
-                      | Host_garden g, _
-                        when path_private && uname_now <> "anonymous"
-                             && uname_now <> g
-                        -> true
-                      | Host_userbranch (fu, _), _
-                        when path_private && uname_now <> "anonymous"
-                             && uname_now <> fu
-                        -> true
-                      | Host_unknown, Some _ -> true
-                      | _ -> false
+                      face_private_mismatch ~host_mode
+                        ~base_domain:(base_domain ()) ~path_private
+                        ~username:uname_now
                     in
                   if mismatch then begin
                     (match (host_mode, base_domain ()) with
