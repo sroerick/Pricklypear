@@ -800,6 +800,38 @@ let io_prim_tests = [
       Alcotest.(check string) "sha256 empty"
         (q "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         (eval_str "(sha256 \"\")"));
+    ("base64-decode roundtrip", `Quick, fun () ->
+      Alcotest.(check string) "base64-decode abc"
+        (q "abc")
+        (eval_str "(base64-decode \"YWJj\")");
+      Alcotest.(check string) "sha256 of base64-decoded bytes"
+        (q "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        (eval_str "(sha256 (base64-decode \"YWJj\"))"));
+    ("base64-decode invalid raises", `Quick, fun () ->
+      let raised =
+        try ignore (eval "(base64-decode \"!!!not-base64!!!\")"); false
+        with Pricklypear_lisp.Ast.Interp_error _ -> true
+      in
+      Alcotest.(check bool) "invalid base64 raises" true raised);
+    ("tpack-encode matches Base-243", `Quick, fun () ->
+      (* "10" -> trits 1,0,0,0,0 -> 1*81 = 81 = 0x51 = "Q" *)
+      Alcotest.(check string) "tpack(10) = Q" (q "Q")
+        (eval_str "(tpack-encode \"10\")");
+      (* "0" -> trits 0,0,0,0,0 -> 0x00 *)
+      let leaf_sha =
+        Digestif.SHA256.(digest_string "\x00" |> to_hex)
+      in
+      Alcotest.(check string) "sha256(tpack(0))" (q leaf_sha)
+        (eval_str "(sha256 (tpack-encode \"0\"))");
+      (* invalid/incomplete/trailing trees must raise *)
+      List.iter
+        (fun bad ->
+          let raised =
+            try ignore (eval (Printf.sprintf "(tpack-encode %S)" bad)); false
+            with Pricklypear_lisp.Ast.Interp_error _ -> true
+          in
+          Alcotest.(check bool) ("bad trits rejected: " ^ bad) true raised)
+        [ ""; "20"; "00"; "1"; "2000"; "012a" ]);
   ("html-decode named", `Quick, fun () ->
     Alcotest.(check string) "decode named" (q "Hi & bye")
       (eval_str "(html-decode \"Hi &amp; bye\")"));
