@@ -374,7 +374,7 @@
          v1 execution mode (human is the executor until upsets.
          execution clears its gate).
          |)))
-   (implements libs/upsets/lib.pp libs/upsets/ui/lib.pp)
+   (implements libs/upsets/lib.pp libs/upsets-ui/lib.pp)
   )
 
   (subsection execution

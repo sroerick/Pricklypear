@@ -100,6 +100,19 @@ let emit_content_read ~(caller : string) ~(target : string) : unit =
       (Activity_ledger.push ~actor:caller ~cls:"admin.content-read"
          ~target:(Activity_ledger.path_target target) ~outcome:"ok" ())
 
+(** security.borg#laws/mid-level/taint: mark the active eval tainted
+    when a read surfaces a row or node authored by another non-system
+    identity. *)
+let note_read_author ~(caller : string) ~(author : string) () : unit =
+  Security_mid.note_foreign_author ~caller ~author ()
+
+let nodes_to_json_list (nodes : Tree_store.node list) : value =
+  let caller = session_user () in
+  List.iter
+    (fun n -> note_read_author ~caller ~author:n.Tree_store.author ())
+    nodes;
+  VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)
+
 (** RLS floor for the datum prims (i-1788670872-3).
 
     The CRUD tree/edge/data-lens prims read or write tree_nodes rows —
@@ -503,6 +516,9 @@ let get (store : Store.t) ~(type_name : string) ~(id : string) : value =
                      already guarantees this caller could see it; emit
                      only when the admin disjunct was actually the
                      rescuer. No DB work — push is a queue op. *)
+                  (match Pgx.Value.to_string author_cell with
+                   | Some a -> note_read_author ~caller:user ~author:a ()
+                   | None -> ());
                   (if
                      (match Request_context.get () with
                       | Some c -> Request_context.is_admin c
@@ -1385,7 +1401,7 @@ let list
           | None -> " ORDER BY created_at ASC"
         in
         let sql =
-          "SELECT id::text, fields::text FROM " ^ data_rel () ^ " " ^
+          "SELECT id::text, fields::text, author FROM " ^ data_rel () ^ " " ^
           "WHERE type_name = $1 AND " ^ visible_read_sql ~user_param:3 ^
           order_by ^ " LIMIT $2" in
         let rows =
@@ -1399,7 +1415,10 @@ let list
           List.map
             (fun row ->
               match row with
-              | [ id_cell; fields_cell ] ->
+              | [ id_cell; fields_cell; author_cell ] ->
+                  (match Pgx.Value.to_string author_cell with
+                   | Some a -> note_read_author ~caller:user ~author:a ()
+                   | None -> ());
                   VPair (value_of_id id_cell, value_of_id fields_cell)
               | _ -> VNil)
             rows
@@ -1417,7 +1436,7 @@ let find_row
     | Some conn ->
         let user = session_user () in
         let sql =
-          "SELECT fields::text FROM " ^ data_rel () ^ " " ^
+          "SELECT fields::text, author FROM " ^ data_rel () ^ " " ^
           "WHERE type_name = $1 AND fields->>$2 = $3 AND " ^
           visible_read_sql ~user_param:4 ^ " " ^
           (* latest: newest row wins (function_stat "last run" widget).
@@ -1438,7 +1457,11 @@ let find_row
          | [] -> VNil
          | row :: _ ->
              (match row with
-              | [ fields_cell ] -> (value_of_id fields_cell)
+              | [ fields_cell; author_cell ] ->
+                  (match Pgx.Value.to_string author_cell with
+                   | Some a -> note_read_author ~caller:user ~author:a ()
+                   | None -> ());
+                  (value_of_id fields_cell)
               | _ -> VNil)))
 
 (** (find-rows 'type "f1" "v1" "f2" "v2" ... [limit] [sort])
@@ -1462,7 +1485,7 @@ let find_rows
           let user = session_user () in
           let buf = Buffer.create 128 in
           Buffer.add_string buf
-            ("SELECT id::text, fields::text FROM " ^ data_rel () ^ " WHERE type_name = $1");
+            ("SELECT id::text, fields::text, author FROM " ^ data_rel () ^ " WHERE type_name = $1");
           let params = ref [ Pgx.Value.of_string type_name ] in
           let i = ref 2 in
           List.iter
@@ -1489,7 +1512,10 @@ let find_rows
             List.map
               (fun row ->
                 match row with
-                | [ id_cell; fields_cell ] ->
+                | [ id_cell; fields_cell; author_cell ] ->
+                    (match Pgx.Value.to_string author_cell with
+                     | Some a -> note_read_author ~caller:user ~author:a ()
+                     | None -> ());
                     VPair (value_of_id id_cell, value_of_id fields_cell)
                 | _ -> VNil)
               rows
@@ -1534,6 +1560,9 @@ let list_with_author
             (fun row ->
               match row with
               | [ id_cell; author_cell; fields_cell ] ->
+                  (match Pgx.Value.to_string author_cell with
+                   | Some a -> note_read_author ~caller:user ~author:a ()
+                   | None -> ());
                   VList [ value_of_id id_cell;
                           value_of_id author_cell;
                           value_of_id fields_cell ]
@@ -2069,9 +2098,12 @@ let tree_get (store : Store.t) ~(path : string) ?(at_gen : int64 option)
              | Some v -> Tree_store.version_of_leaf v)
       in
       gate_note_vis ~conn ~node:n ~path ~viewer;
+      let caller = match viewer with Some v -> v | None -> session_user () in
       (match n with
        | None -> VNil
-       | Some node -> (VStr (Tree_store.node_to_json node))))
+       | Some node ->
+           note_read_author ~caller ~author:node.Tree_store.author ();
+           (VStr (Tree_store.node_to_json node))))
 
 let tree_get_many (store : Store.t) ~(paths : string list)
     ?(viewer : string option = None) () : value =
@@ -2081,6 +2113,7 @@ let tree_get_many (store : Store.t) ~(paths : string list)
      the per-node pull's Ok VNil skip). note-vis-p1: each fetched node
      clears the same vis gate as tree/get — no batch bypass. *)
   with_tree_tx store ~none:(fun () -> VList []) (fun conn ->
+      let caller = match viewer with Some v -> v | None -> session_user () in
       let envs =
         List.filter_map
           (fun p ->
@@ -2088,7 +2121,9 @@ let tree_get_many (store : Store.t) ~(paths : string list)
             gate_note_vis ~conn ~node:n ~path:p ~viewer;
             match n with
             | None -> None
-            | Some node -> Some (VStr (Tree_store.node_to_json node)))
+            | Some node ->
+                note_read_author ~caller ~author:node.Tree_store.author ();
+                Some (VStr (Tree_store.node_to_json node)))
           paths
       in
       VList envs)
@@ -2146,7 +2181,7 @@ let tree_list (store : Store.t) ~(prefix : string) ?(depth : int option)
                    | None -> false)
                  nodes)
       in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 (* (tree/children-of path [limit]) -> VList of direct-child node JSON.
    Level-predicate read (nlevel(path)+1, + outline covering at +2 under
@@ -2156,7 +2191,7 @@ let tree_children_of (store : Store.t) ~(path : string)
     ?(limit : int = 50000) () : value =
   with_tree_tx store ~none:(fun () -> VList []) (fun conn ->
       let nodes = Tree_store.list_children conn ~prefix:path ~limit () in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 (* (tree/subtree path [limit]) -> VList of all-descendant node JSON under
    path, capped at limit. Backed by list_subtree; same surface as
@@ -2165,7 +2200,7 @@ let tree_subtree (store : Store.t) ~(path : string)
     ?(limit : int = 50000) () : value =
   with_tree_tx store ~none:(fun () -> VList []) (fun conn ->
         let nodes = Tree_store.cached_list_subtree conn ~prefix:path ~limit () in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 (* ---- lens-aware read prims (one-tree.tree-read-prims, BORGE-1785516993) ----
    Resolve a RELATIVE logical path (e.g. "fn.notes/doc/get",
@@ -2191,7 +2226,7 @@ let tree_lens_children (store : Store.t) ~(suffix : string)
         Tree_store.lens_children_in_chain conn ~suffix ~limit
           (lens_chain store)
       in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 let tree_lens_subtree (store : Store.t) ~(suffix : string)
     ?(limit : int = 50000) () : value =
@@ -2200,7 +2235,7 @@ let tree_lens_subtree (store : Store.t) ~(suffix : string)
         Tree_store.lens_subtree_in_chain conn ~suffix ~limit
           (lens_chain store)
       in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 (* ---- local-first prims (borge/local-first.borg lens-model +
    replication-units, campaign 8.1). A lens is a NAMED CHILD BRANCH of the
@@ -3423,7 +3458,7 @@ let tree_find_by (store : Store.t) ~(kind : string option) ~(field : string)
         Tree_store.find_by_body_field conn ~kind ~field ~value ~prefix ~viewer
           ~limit ()
       in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 let tree_list_kind (store : Store.t) ~(prefix : string) ~(kind : string)
     ?(limit : int = 2000) () : value =
@@ -3431,7 +3466,7 @@ let tree_list_kind (store : Store.t) ~(prefix : string) ~(kind : string)
       let nodes =
         Tree_store.list_by_kind conn ~prefix ~kind ~limit ()
       in
-      (VList (List.map (fun n -> VStr (Tree_store.node_to_json n)) nodes)))
+      nodes_to_json_list nodes)
 
 let tree_note_index (store : Store.t) ~(prefix : string) ?(limit : int = 2000)
     ?(with_outline : bool = false)

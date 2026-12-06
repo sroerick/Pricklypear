@@ -196,9 +196,40 @@ let register (t : t) (tbl : Primitives.t) : unit =
                     Store.set_package_enabled t.store ~name:target
                       ~enabled:false ~author:caller;
                     "ok: disabled " ^ target
+                | "canary" -> (
+                    match
+                      Ops_incidents.apply_countermeasure_or_deny ~store:t.store
+                        ~caller_class:(Authz.identity_class_of_session t)
+                        ~actor:caller
+                        (Security_mid.Canary_marker
+                           { target; visitor = caller })
+                    with
+                    | Ok tok -> "ok: " ^ tok
+                    | Error e -> "error: " ^ e)
+                | "tarpit" -> (
+                    match
+                      Ops_incidents.apply_countermeasure_or_deny ~store:t.store
+                        ~caller_class:(Authz.identity_class_of_session t)
+                        ~actor:caller
+                        (Security_mid.Tarpit_delay
+                           { delay_s = 1.0; payload_bytes = 256 })
+                    with
+                    | Ok msg -> "ok: " ^ msg
+                    | Error e -> "error: " ^ e)
+                | "strike" | "retaliate" | "outbound-strike" -> (
+                    match
+                      Ops_incidents.apply_countermeasure_or_deny ~store:t.store
+                        ~automated:true
+                        ~caller_class:(Authz.identity_class_of_session t)
+                        ~actor:caller
+                        (Security_mid.Outbound_strike
+                           { inferred_target = target; reason = "ops/hold" })
+                    with
+                    | Ok msg -> msg
+                    | Error e -> "error: " ^ e)
                 | _ ->
                     "error: unknown hold kind " ^ kind
-                    ^ " (revoke-token|revoke-sessions|cancel-job|disable-package)"
+                    ^ " (revoke-token|revoke-sessions|cancel-job|disable-package|canary|tarpit)"
               in
               let ok =
                 String.length outcome >= 2 && String.sub outcome 0 2 = "ok"
@@ -240,10 +271,13 @@ let register (t : t) (tbl : Primitives.t) : unit =
                   ~fingerprint:k.fingerprint ~kind:k.kind ~actor:k.actor
                   ~title:k.title ~count0:k.count
               in
+              let cm = Knock_policy.recommend_countermeasure k in
               `Assoc
                 [ ("id", `String id); ("kind", `String k.kind);
                   ("actor", `String k.actor); ("count", `Int k.count);
-                  ("title", `String k.title) ])
+                  ("title", `String k.title);
+                  ("countermeasure",
+                   `String (Knock_policy.countermeasure_label cm)) ])
             knocks
         in
         let tri =

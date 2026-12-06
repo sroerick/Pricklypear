@@ -7,7 +7,7 @@
           egress
           row http_kit
           prims_time prims_crypto
-            session_types authz call_graph branch_push branch_pick agent_tools
+            session_types authz security_mid call_graph branch_push branch_pick agent_tools
           run_primitive_identity
           prims_request prims_net prims_media prims_graph prims_db
           prims_db_common prims_data prims_debug prims_sync prims_jobs prims_auth

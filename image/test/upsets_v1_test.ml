@@ -1,5 +1,5 @@
 (** Real Nopales Alcotest suite for borge/upsets.borg v1:
-    - Package_manifest.parse_source for libs/upsets/lib.pp and libs/upsets/ui/lib.pp
+    - Package_manifest.parse_source for libs/upsets/lib.pp and libs/upsets-ui/lib.pp
     - data-model: idempotent deftype + find-rows/get roundtrip + pure projections
     - premise: 24-72h velocity, buy-side concentration, and correlated ladder-sweep
       detectors + ignoring resolved / late at-declaration / near-1.0 markets
@@ -22,9 +22,11 @@ let contains_sub ~needle hay =
 let find_up rel =
   let rec up n dir =
     if n > 10 then Alcotest.failf "upsets_v1_test: not found: %s" rel
+    else if Sys.file_exists (Filename.concat dir rel) then dir
     else
-      let p = Filename.concat dir rel in
-      if Sys.file_exists p then dir else up (n + 1) (Filename.dirname dir)
+      let pp_dir = Filename.concat dir "pp" in
+      if Sys.file_exists (Filename.concat pp_dir rel) then pp_dir
+      else up (n + 1) (Filename.dirname dir)
   in
   up 0 (Sys.getcwd ())
 
@@ -322,7 +324,7 @@ let make_harness () : harness =
   load_rel "libs/std/lib.pp";
   load_rel "libs/html/lib.pp";
   load_rel "libs/upsets/lib.pp";
-  load_rel "libs/upsets/ui/lib.pp";
+  load_rel "libs/upsets-ui/lib.pp";
   {
     prims;
     env;
@@ -346,12 +348,13 @@ let test_manifest_and_routes () =
     read_file (Filename.concat h.root "libs/upsets/lib.pp")
   in
   let ui_src =
-    read_file (Filename.concat h.root "libs/upsets/ui/lib.pp")
+    read_file (Filename.concat h.root "libs/upsets-ui/lib.pp")
   in
   (match Manifest.parse_source core_src with
    | Ok (Some m) ->
        Alcotest.(check string) "core package name" "upsets" m.name;
        Alcotest.(check bool) "core requires std" true (List.mem "std" m.requires);
+       Alcotest.(check bool) "core exports sort-by" true (List.mem "upsets/sort-by" m.exports);
        Alcotest.(check bool) "core exports non-empty" true (List.length m.exports > 20)
    | Ok None -> Alcotest.fail "libs/upsets/lib.pp missing (package upsets ...)"
    | Error e -> Alcotest.fail ("libs/upsets/lib.pp manifest error: " ^ e));
@@ -362,8 +365,8 @@ let test_manifest_and_routes () =
        Alcotest.(check bool) "ui requires html" true (List.mem "html" m.requires);
        Alcotest.(check bool) "ui requires upsets" true (List.mem "upsets" m.requires);
        Alcotest.(check bool) "ui exports non-empty" true (List.length m.exports >= 6)
-   | Ok None -> Alcotest.fail "libs/upsets/ui/lib.pp missing (package upsets-ui ...)"
-   | Error e -> Alcotest.fail ("libs/upsets/ui/lib.pp manifest error: " ^ e));
+   | Ok None -> Alcotest.fail "libs/upsets-ui/lib.pp missing (package upsets-ui ...)"
+   | Error e -> Alcotest.fail ("libs/upsets-ui/lib.pp manifest error: " ^ e));
   Alcotest.(check int) "no public-route calls" 0 (List.length !(h.public_routes));
   Alcotest.(check bool) "routes registered" true (List.length !(h.routes) >= 6);
   List.iter
@@ -484,11 +487,11 @@ let test_premise_detectors () =
              (markets
                (list
                  (json-parse (string-append "{\"id\":\"m-vel\",\"condition-id\":\"m-vel\",\"status\":\"open\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"\"}"))
-                 (json-parse (string-append "{\"id\":\"m-conc\",\"condition-id\":\"m-conc\",\"status\":\"open\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"\"}"))
+                 (json-parse (string-append "{\"id\":\"m-conc\",\"condition-id\":\"m-conc\",\"status\":\"open\",\"resolved_ts\":" (as-str end48) ",\"cluster\":\"\"}"))
                  (json-parse (string-append "{\"id\":\"m-lad-1\",\"condition-id\":\"m-lad-1\",\"status\":\"open\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"clacton\"}"))
                  (json-parse (string-append "{\"id\":\"m-lad-2\",\"condition-id\":\"m-lad-2\",\"status\":\"open\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"clacton\"}"))
                  (json-parse (string-append "{\"id\":\"m-lad-3\",\"condition-id\":\"m-lad-3\",\"status\":\"open\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"clacton\"}"))
-                 (json-parse (string-append "{\"id\":\"m-late\",\"condition-id\":\"m-late\",\"status\":\"open\",\"resolved-ts\":" (as-str end1) ",\"cluster\":\"\"}"))
+                 (json-parse (string-append "{\"id\":\"m-late\",\"condition-id\":\"m-late\",\"status\":\"open\",\"resolved_ts\":" (as-str end1) ",\"cluster\":\"\"}"))
                  (json-parse (string-append "{\"id\":\"m-near1\",\"condition-id\":\"m-near1\",\"status\":\"open\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"\"}"))
                  (json-parse (string-append "{\"id\":\"m-closed\",\"condition-id\":\"m-closed\",\"status\":\"closed\",\"resolved-ts\":" (as-str end48) ",\"cluster\":\"\"}"))))
              (odds

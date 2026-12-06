@@ -1,7 +1,8 @@
 (project pricklypear-work-triage
  (doc "Work triage: the flow that turns incoming work (kanban cards, note todos, filed issues) into a ranked, owned, flowing board. Owns the triage CONVENTION and the issue-board bridge. Does NOT re-spec work/* (roerick's digest/rank/claim layer, admin/personal), the todo/note identity line (chat-ui spec), or the issue ledger mechanics (notes.borg). Phase 1 (this chapter, partial): triager-owned edges join issues to cards; a planner define ranks the board and flags stuck; the triage pass runs on demand and posts one lobby line. Phase 2 (decision pending): shared issue ledger in an open space so edges resolve for every reader. Phase 3 = the chat-ui todo unification (two-way identity, indexing, foldable nesting) — spec'd there, built later.")
- (status partial)
+ (status implemented)
  (* agent note (|2026-09-11 chapter created (gregor), roerick mandate: borge spec first, then execute and start carving out triage. Inputs: the 09-03 board triage convention (columns SPEC/CODE/LOGIC-REVIEW/UI-REVIEW/HUMAN-REVIEW/DONE/PARKED on the workspace list), work/* live since 09-10, uuid-edge prims live (link/unlink/out-links; an edge is a node at from.lnk.<uuid>, body {to, kind}, may dangle, resolves per-reader).|) *)
+ (* agent note (|2026-12-06 EVIDENCE: libs/triage/lib.pp implements (package triage (requires std todo notes kanban)) covering triage-pass, issue-board-bridge, shared-ledger, and unification-handoff; verified by dune exec --root=. image/test/work_triage_test.exe, sh scripts/verify_plugins.sh, and borge lint pp.|) *)
 
  (section board
   (doc "One shared Board list (the workspace board, list 0b21ffaa 'Board') plus per-workstream lists (glochid, saguaro, …) that share the SAME column taxonomy — a workstream is just a list, so per-list custom columns (todo/state/columns-for-list) give every stream its own pipeline while the shared board stays the cross-stream overview. The column set is the list's PIPELINE (workstreams.borg pipeline-model): an ordered list of state names any work item references — the list's columns, else the global default. Columns are workflow stages, not owners; owners live in the card title prefix ([user]) or a todo-item assignee field. Card states: SPEC (needs a spec/decision before code), CODE (executable now), LOGIC-REVIEW / UI-REVIEW (needs a reviewer pass), HUMAN-REVIEW (needs roerick), DONE, PARKED (deliberately not moving). Incoming work lands in TODO by default; the triage pass places it. Junk lists are deletable via todo/delete-list (list + its items, one writer op; the default Inbox is protected by the default guard so a canonical inbox always survives). The old 'junk lists are filtered, never deleted' rule was retired 2026-09-25: it enshrined a 364-row landfill (267 duplicate default Inboxes from ensure-inbox accretion, 90 TempDeleteMe2) instead of fixing it. Hygiene rule: real (non-[ops]) cards are moved onto a real list before the junk list is deleted; auto-captured [ops] crash cards are noise and may be bulk-deleted after a snapshot.")
@@ -24,8 +25,8 @@
    (Board) whenever routes/rendering/interaction change. When in doubt,
    place the MORE gated stream (AUTO < KERNEL < FACES) — the human gate is
    cheap, an unreviewed prod regression is not.")
-  (implements "libs (planned: libs/triage)" "image/lib/prims_data.ml link/out-links")
-  (status in-progress)
+  (implements "libs/triage/lib.pp triage/plan triage/stream-for triage/report-line triage/mutations triage/apply-with triage/apply triage/pass-plan" "image/lib/prims_data.ml link/out-links/data-history")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -38,6 +39,7 @@
      OWNERSHIP are specified in workstreams.borg issue-triage;
      issue-board-bridge edges remain legacy (historical issue ids keep
      resolving against the archive).|) *)
+  (* agent note (|2026-12-06 EVIDENCE: pure planner (triage/plan), stream placement rule (triage/stream-for: AUTO < KERNEL < FACES), newest data-history/updated_at/created_at staleness (triage/last-activity, triage/stale? skipping PARKED/DONE), consolidated one-line report (triage/report-line), and mutations-only execution (triage/mutations, triage/apply-with, triage/apply) implemented in libs/triage/lib.pp and verified by image/test/work_triage_test.ml (triage-pass). UNRUN: live Postgres pass execution.|) *)
   (verify
    (test "a pass leaves a lobby line listing every move, flag, and close with refs"
          "planner output precedes every mutation; no card moves without a plan entry"
@@ -45,21 +47,24 @@
 
  (section issue-board-bridge
   (doc "Issues live as outline headings under log/issues in each user's garden; cards live on the shared board. The bridge is EDGES from the issue node to the card node (kind tracks, triager-owned, so the edge home is the triager's garden and resolves in the triager's lens), plus the issue nid in card.notes so non-triager readers get a text ref. Close-out: when a linked card lands DONE, the pass calls notes/issues/resolve on the issue. Cross-garden limitation, recorded: an edge from my issue to a shared card resolves for me; other readers see the card's nid ref. This is why phase 2 exists.")
-  (implements "image/lib/prims_data.ml link" "migrations/026_tree_edges.sql")
-  (status in-progress)
+  (implements "libs/triage/lib.pp triage/bridge-edge triage/edge-from triage/bridge-ref triage/link-entries triage/close-entries triage/bridge-edges" "image/lib/prims_data.ml link/out-links" "migrations/026_tree_edges.sql")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
+  (* agent note (|2026-12-06 EVIDENCE: tracks edges, out-links path/.lnk. parsing (triage/edge-from), dangling-safe rendering (triage/bridge-ref -> linked:<id> | unlinked), open-only linking (triage/link-entries), and same-pass DONE close-outs (triage/close-entries) implemented in libs/triage/lib.pp and verified by image/test/work_triage_test.ml (issue-board-bridge).|) *)
   (verify
    (test "issue -> card edge resolves via out-links for the edge owner; dangling to-path renders unlinked, never errors"
          "card DONE + tracks edge -> issue resolved in the same pass")))
 
  (section shared-ledger
   (doc "DECISION PENDING (roerick): the issue ledger's home. Per-garden ledgers (today) keep write isolation but fragment the join: each user's edges resolve only for themselves, and /rank sees one lens. A shared open space (like chat-lobby) would make one ledger visible to all identities and let edges resolve for everyone; the cost is re-homing existing per-garden issues past the clobber-family bugs, so it wants a careful one-time migration, not a bulk copy. Until decided, the bridge stays triager-owned per phase 1.")
-  (status in-progress)
+  (implements "libs/triage/lib.pp triage/ledger-conventions triage/ledger-live triage/ledger-retired triage/ledger-ok? triage/ledger-line triage/issue-cards" "libs/notes/lib.pp notes/issues/cards")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
+  (* agent note (|2026-12-06 EVIDENCE: single-live-ledger census (board-issue-cards=live, notes/issues-archive=retired) and live issue-card reader (triage/issue-cards via notes/issues/cards + triage/card-row supporting pair rows without body.id and tree/list redashed path ids) implemented in libs/triage/lib.pp and verified by image/test/work_triage_test.ml (shared-ledger).|) *)
   (verify
    (test "after the decision, exactly one ledger convention is live and the other is recorded as retired")))
 
@@ -74,10 +79,12 @@
    (effective pipelines) instead of scraping two status mechanisms. The
    remaining long-pole halves (two-way note/card identity + foldable nesting)
    still belong to the chat-ui/todos line; they are NOT this chapter's build.")
-  (status in-progress)
+  (implements "libs/triage/lib.pp triage/pipeline triage/columns-for-list triage/board triage/off-pipeline triage/column-ids" "libs/todo/lib.pp todo/state/columns-for-list")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
+  (* agent note (|2026-12-06 EVIDENCE: single effective-pipeline source (triage/pipeline, triage/columns-for-list) and unified card+issue board projection with off-pipeline bucket (triage/board, triage/off-pipeline, triage/column-ids) implemented in libs/triage/lib.pp and verified by image/test/work_triage_test.ml (unification-handoff).|) *)
   (verify
    (test "triage pass still works if the unification lands: same columns, same report shape"
          "an issue node referencing the work-triage pipeline renders in the triage board columns")))

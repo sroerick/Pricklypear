@@ -35,6 +35,7 @@
     upsets/num-or
     upsets/str-or
     upsets/bool-or
+    upsets/sort-by
     upsets/odds-chunk
     upsets/odds-loop
     upsets/odds-row-json
@@ -1135,9 +1136,9 @@
 
 (define upsets/market-eligible?
   (lambda (m as-of-ts p-yes)
-    (let ((status (string-downcase (upsets/str-or (dict-get m "status") "open")))
-          (res-ts (upsets/num-or (dict-get m "resolved-ts") 0))
-          (end-ts (upsets/num-or (dict-get m "end-ts") (upsets/num-or (dict-get m "resolved-ts") 0))))
+    (let* ((status (string-downcase (upsets/str-or (dict-get m "status") "open")))
+           (res-ts (upsets/num-or (dict-get m "resolved-ts") (upsets/num-or (dict-get m "resolved_ts") 0)))
+           (end-ts (upsets/num-or (dict-get m "end-ts") (upsets/num-or (dict-get m "end_ts") res-ts))))
       (and (string-eq status "open")
            (or (<= res-ts 0) (> res-ts as-of-ts))
            (if (> end-ts 0) (upsets/in-buyable-window? as-of-ts end-ts) #t)
