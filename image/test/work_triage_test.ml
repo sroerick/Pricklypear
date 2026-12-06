@@ -288,6 +288,9 @@ let test_issue_board_bridge t =
        "(let ((e (dict-set* \"{}\" (list \"path\" \"data.u.alice.todo-item.i1.lnk.1\" \"to\" \"c2\" \"kind\" \"tracks\" \"status\" \"resolved\")))) (string-append (triage/edge-from e) \"|\" (triage/bridge-ref e fx-cards)))");
   Alcotest.(check string) "existing tracks edge is detected" "1"
     (eval_str t "(if (triage/linked? fx-edges \"i1\") \"1\" \"0\")");
+  Alcotest.(check string) "existing out-links tracks edge matches issue path and id" "1"
+    (eval_str t
+       "(if (triage/linked? (list (dict-set* \"{}\" (list \"path\" \"data.u.alice.todo-item.i4.lnk.1\" \"to\" \"c2\" \"kind\" \"tracks\"))) (dict-set* \"{}\" (list \"id\" \"i4\" \"path\" \"data.u.alice.todo-item.i4\"))) \"1\" \"0\")");
   Alcotest.(check string) "missing tracks edge is detected" "0"
     (eval_str t "(if (triage/linked? fx-edges \"i4\") \"1\" \"0\")");
   (* card DONE + tracks edge -> issue resolved in the same pass *)
@@ -334,9 +337,11 @@ let test_shared_ledger t =
 (* ---- 4. unification-handoff ------------------------------------------- *)
 
 let test_unification_handoff t =
-  (* one source: the effective pipeline is the list's columns (ignoring ""), else global default *)
-  Alcotest.(check string) "list columns win (and strip empty slot)" "SPEC,CODE,DONE"
-    (eval_str t "(triage/join \",\" (triage/pipeline (list \"\" \"SPEC\" \"CODE\" \"DONE\")))");
+  (* one source: the effective pipeline is the list's columns (ignoring "" and "TODO"), else global default *)
+  Alcotest.(check string) "list columns win (and strip empty and TODO intake slots)" "SPEC,CODE,DONE"
+    (eval_str t "(triage/join \",\" (triage/pipeline (list \"\" \"TODO\" \"SPEC\" \"CODE\" \"DONE\")))");
+  Alcotest.(check string) "TODO-only list falls back to global default pipeline" "SPEC"
+    (eval_str t "(car (triage/pipeline (list \"\" \"TODO\")))");
   Alcotest.(check string) "global default when the list has no columns" "7"
     (eval_str t "(count (triage/pipeline (list)))");
   Alcotest.(check string) "default pipeline head is SPEC" "SPEC"
@@ -351,6 +356,80 @@ let test_unification_handoff t =
        "(triage/join \",\" (triage/off-pipeline fx-cols (append fx-issues fx-cards)))");
   Alcotest.(check string) "board has one row per non-empty column" "2"
     (eval_str t "(count (triage/board fx-cols (append fx-issues fx-cards)))")
+
+(* ---- 5. end-to-end live pass-plan ------------------------------------- *)
+
+let test_live_pass_plan () =
+      let t = make_session ~username:"alice" in
+      t.S.ui_shell.suppress_refresh_on_define <- true;
+      load_pp t "libs/std/lib.pp";
+      load_pp t "libs/triage/lib.pp";
+      (match
+         S.load_string t
+           {|
+             (define todo/state/columns-for-list
+               (lambda (lid)
+                 (if (string-eq lid "list-1")
+                   (list "" "TODO" "SPEC" "CODE" "DONE" "PARKED")
+                   (list "" "TODO" "SPEC" "DONE"))))
+             (define todo/item/all
+               (lambda ()
+                 (list
+                   (cons "c-todo"
+                     (dict-set* "{}" (list "list_id" "list-1" "title" "New intake"
+                                           "state" "TODO" "kind" ""
+                                           "created_at" "2026-09-04T00:00:00Z")))
+                   (cons "c-done"
+                     (dict-set* "{}" (list "list_id" "list-1" "title" "Shipped work"
+                                           "state" "DONE" "kind" ""
+                                           "created_at" "2026-09-01T00:00:00Z")))
+                   (cons "c-other"
+                     (dict-set* "{}" (list "list_id" "list-other" "title" "Other list card"
+                                           "state" "TODO" "kind" ""
+                                           "created_at" "2026-09-04T00:00:00Z"))))))
+             (define notes/issues/cards
+               (lambda ()
+                 (list
+                   (cons "i-linked-done"
+                     (dict-set* "{}" (list "list_id" "list-1" "title" "Fix shipped"
+                                           "state" "CODE" "kind" "BUG"
+                                           "created_at" "2026-09-03T00:00:00Z")))
+                   (cons "i-unlinked"
+                     (dict-set* "{}" (list "list_id" "list-1" "title" "Track intake"
+                                           "state" "CODE" "kind" "SMELL"
+                                           "card_id" "c-todo"
+                                           "created_at" "2026-09-03T00:00:00Z"))))))
+             (define triage/out-links
+               (lambda (path)
+                 (if (string-eq path (node-path (quote todo-item) "i-linked-done"))
+                   (list
+                     (dict-set* "{}"
+                       (list "path" (string-append path ".lnk.1")
+                             "to" "data.u.alice.todo-item.c-done"
+                             "kind" "tracks"
+                             "status" "resolved")))
+                   (list))))
+           |}
+       with
+      | Ok _ -> ()
+      | Error e -> Alcotest.fail ("load live pass-plan mocks failed: " ^ e));
+      let plan_report =
+        eval_str t "(triage/report-line (triage/pass-plan \"list-1\" \"2026-09-01\"))"
+      in
+      Alcotest.(check bool) "pass-plan places TODO card c-todo into SPEC" true
+        (contains ~needle:"move c-todo (TODO->SPEC)" plan_report);
+      Alcotest.(check bool) "pass-plan scopes out card c-other from another list" false
+        (contains ~needle:"c-other" plan_report);
+      Alcotest.(check bool) "pass-plan does not place or flag DONE card c-done" false
+        (contains ~needle:"move c-done" plan_report || contains ~needle:"flag c-done" plan_report);
+      Alcotest.(check bool) "pass-plan closes issue linked to DONE card in same pass" true
+        (contains ~needle:"close i-linked-done (card c-done DONE)" plan_report);
+      Alcotest.(check bool) "pass-plan links open unbridged issue to c-todo" true
+        (contains ~needle:"link i-unlinked (to c-todo)" plan_report);
+      Alcotest.(check string) "live pass-plan mutations are move + link + close"
+        "move:c-todo->SPEC,link:i-unlinked->c-todo,close:i-linked-done"
+        (eval_str t
+           "(triage/join \",\" (triage/apply-with (triage/pass-plan \"list-1\" \"2026-09-01\") (lambda (id col _e) (string-append \"move:\" id \"->\" col)) (lambda (f to _e) (string-append \"link:\" f \"->\" to)) (lambda (id _e) (string-append \"close:\" id))))")
 
 let () =
   with_triage (fun t ->
@@ -371,4 +450,7 @@ let () =
           ( "unification-handoff",
             [ Alcotest.test_case "effective pipeline + issue nodes on the board"
                 `Quick (fun () -> test_unification_handoff t) ] );
+          ( "live-pass-plan",
+            [ Alcotest.test_case "end-to-end pass-plan places TODO->SPEC and closes DONE-linked issue"
+                `Quick test_live_pass_plan ] );
         ])

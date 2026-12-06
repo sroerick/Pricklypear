@@ -52,6 +52,7 @@
     triage/bridge-edge
     triage/edge?
     triage/edge-from
+    triage/edge-matches-issue?
     triage/edge-target
     triage/card-by-id
     triage/bridge-ref
@@ -78,10 +79,13 @@
     triage/ledger-ok?
     triage/ledger-line
     triage/path-id
+    triage/normalize-row
     triage/card-row
     triage/with-history
+    triage/all-cards
     triage/cards
     triage/issue-cards
+    triage/out-links
     triage/bridge-edges
     triage/edges-of
     triage/pass-plan))
@@ -334,6 +338,29 @@
             (let ((parts (string-split p ".lnk.")))
               (if (> (count parts) 1) (car parts) ""))))))))
 
+(define triage/edge-matches-issue?
+  (lambda (e issue-or-id)
+    "True when edge e is a tracks edge originating at issue-or-id (matching
+     explicit from, path prefix before .lnk., or normalized path tail)."
+    (if (not (triage/edge? e))
+      #f
+      (let ((ef (triage/edge-from e)))
+        (if (string-eq ef "")
+          #f
+          (let ((did (triage/get-str issue-or-id "id"))
+                (dpath (triage/get-str issue-or-id "path")))
+            (let ((id (if (not (string-eq did ""))
+                        did
+                        (if (not (string-eq dpath ""))
+                          (triage/path-id dpath)
+                          (as-str issue-or-id))))
+                  (ipath dpath))
+              (or (and (not (string-eq id "")) (string-eq ef id))
+                  (and (not (string-eq ipath "")) (string-eq ef ipath))
+                  (and (not (string-eq id ""))
+                       (string-contains? ef ".")
+                       (string-eq (triage/path-id ef) (triage/path-id id)))))))))))
+
 (define triage/edge-target
   (lambda (e)
     "The to-path/id of an edge (empty when the body carries none)."
@@ -341,18 +368,21 @@
 
 (define triage/card-by-id
   (lambda (cards id)
-    "The row matching id or path, or () -- a miss is a value, not an error."
+    "The row matching id, path, or path-tail id, or () -- a miss is a value, not an error."
     (let ((needle (as-str id)))
       (if (string-eq needle "")
         ()
-        (let ((hit
-                (list/filter
-                  (lambda (c)
-                    (or (string-eq (triage/get-str c "id") needle)
-                        (let ((p (triage/get-str c "path")))
-                          (and (not (string-eq p "")) (string-eq p needle)))))
-                  cards)))
-          (if (null? hit) () (car hit)))))))
+        (let ((tail (if (string-contains? needle ".") (triage/path-id needle) needle)))
+          (let ((hit
+                  (list/filter
+                    (lambda (c)
+                      (or (string-eq (triage/get-str c "id") needle)
+                          (and (not (string-eq tail ""))
+                               (string-eq (triage/get-str c "id") tail))
+                          (let ((p (triage/get-str c "path")))
+                            (and (not (string-eq p "")) (string-eq p needle)))))
+                    cards)))
+            (if (null? hit) () (car hit))))))))
 
 (define triage/bridge-ref
   (lambda (e cards)
@@ -373,14 +403,13 @@
                 "unlinked"))))))))
 
 (define triage/linked?
-  (lambda (edges issue-id)
-    "Does a tracks edge already join this issue?"
+  (lambda (edges issue-or-id)
+    "Does a tracks edge already join this issue (by id or path)?"
     (if (null? edges)
       #f
-      (if (and (triage/edge? (car edges))
-               (string-eq (triage/edge-from (car edges)) (as-str issue-id)))
+      (if (triage/edge-matches-issue? (car edges) issue-or-id)
         #t
-        (triage/linked? (cdr edges) issue-id)))))
+        (triage/linked? (cdr edges) issue-or-id)))))
 
 (define triage/link-entries
   (lambda (edges cards issues)
@@ -394,7 +423,7 @@
             (if (or (string-eq id "")
                     (string-eq cid "")
                     (null? (triage/card-by-id cards cid))
-                    (triage/linked? edges id))
+                    (triage/linked? edges i))
               ()
               (dict-set*
                 (triage/entry "link" id (string-append "to " cid))
@@ -408,17 +437,11 @@
      a DONE card plus a tracks edge resolves the issue in the SAME pass."
     (triage/collect
       (lambda (i)
-        (let ((id (triage/get-str i "id"))
-              (ipath (triage/get-str i "path")))
+        (let ((id (triage/get-str i "id")))
           (if (triage/open? i)
             (let ((from
                     (list/filter
-                      (lambda (e)
-                        (and (triage/edge? e)
-                             (let ((ef (triage/edge-from e)))
-                               (or (string-eq ef id)
-                                   (and (not (string-eq ipath ""))
-                                        (string-eq ef ipath))))))
+                      (lambda (e) (triage/edge-matches-issue? e i))
                       edges)))
               (let ((done
                       (list/filter
@@ -537,10 +560,14 @@
 
 (define triage/pipeline
   (lambda (cols)
-    "The EFFECTIVE pipeline for a work item: the list's own non-empty columns,
-     else the global default. One source for cards and issue nodes alike."
+    "The EFFECTIVE pipeline for a work item: the list's own placed columns
+     (excluding blank and unplaced intake 'TODO' slots), else the global
+     default. One source for cards and issue nodes alike."
     (let ((clean (list/filter
-                   (lambda (c) (not (string-eq (as-str c) "")))
+                   (lambda (c)
+                     (let ((s (string-trim (as-str c))))
+                       (and (not (string-eq s ""))
+                            (not (string-eq (string-upcase s) "TODO")))))
                    cols)))
       (if (null? clean) (triage/pipeline-default) clean))))
 
@@ -647,32 +674,40 @@
                 (substring tail 20 12))
               tail)))))))
 
+(define triage/normalize-row
+  (lambda (id b path ca ua)
+    "Build normalized planner row dict from id, body fields b, path, created_at, updated_at."
+    (dict-set*
+      "{}"
+      (list
+        "id" id
+        "state" (triage/get-str b "state")
+        "kind" (triage/get-str b "kind")
+        "list_id" (triage/get-str b "list_id")
+        "card_id" (triage/get-str b "card_id")
+        "path" path
+        "created_at" ca
+        "updated_at" ua
+        "history_at" (triage/get-str b "history_at")
+        "ui" (triage/get-str b "ui")
+        "surface" (triage/get-str b "surface")
+        "migration" (triage/get-str b "migration")
+        "blast" (triage/get-str b "blast")
+        "area" (triage/get-str b "area")
+        "machine_checkable" (triage/get-str b "machine_checkable")))))
+
 (define triage/card-row
   (lambda (n)
     "Normalize a todo-item row ((id . fields) pair, tree/list node JSON, or
-     flat dict) into the planner row (id, state, kind, list_id, path,
-     created_at, updated_at, history_at, ui, surface, migration, blast,
-     area, machine_checkable). Never assumes find-rows fields carry id."
+     flat dict) into the planner row. Never assumes find-rows fields carry id."
     (if (and (pair? n) (not (pair? (car n))))
       (let ((id (as-str (car n)))
             (b (cdr n)))
-        (dict-set*
-          "{}"
-          (list
-            "id" id
-            "state" (triage/get-str b "state")
-            "kind" (triage/get-str b "kind")
-            "list_id" (triage/get-str b "list_id")
-            "path" (triage/get-str b "path")
-            "created_at" (triage/get-str b "created_at")
-            "updated_at" (triage/get-str b "updated_at")
-            "history_at" (triage/get-str b "history_at")
-            "ui" (triage/get-str b "ui")
-            "surface" (triage/get-str b "surface")
-            "migration" (triage/get-str b "migration")
-            "blast" (triage/get-str b "blast")
-            "area" (triage/get-str b "area")
-            "machine_checkable" (triage/get-str b "machine_checkable"))))
+        (triage/normalize-row
+          id b
+          (triage/get-str b "path")
+          (triage/get-str b "created_at")
+          (triage/get-str b "updated_at")))
       (let ((has-body (not (null? (triage/get n "body")))))
         (let ((b (if has-body (triage/get n "body") n))
               (path (triage/get-str n "path")))
@@ -686,23 +721,7 @@
                       (if (not (string-eq nc "")) nc (triage/get-str b "created_at"))))
                 (ua (let ((nu (triage/get-str n "updated_at")))
                       (if (not (string-eq nu "")) nu (triage/get-str b "updated_at")))))
-            (dict-set*
-              "{}"
-              (list
-                "id" id
-                "state" (triage/get-str b "state")
-                "kind" (triage/get-str b "kind")
-                "list_id" (triage/get-str b "list_id")
-                "path" path
-                "created_at" ca
-                "updated_at" ua
-                "history_at" (triage/get-str b "history_at")
-                "ui" (triage/get-str b "ui")
-                "surface" (triage/get-str b "surface")
-                "migration" (triage/get-str b "migration")
-                "blast" (triage/get-str b "blast")
-                "area" (triage/get-str b "area")
-                "machine_checkable" (triage/get-str b "machine_checkable")))))))))
+            (triage/normalize-row id b path ca ua)))))))
 
 (define triage/with-history
   (lambda (card)
@@ -721,14 +740,18 @@
                   (dict-set card "history_at" ts)))
               card)))))))
 
+(define triage/all-cards
+  (lambda ()
+    "All card rows across own garden and shared Board (via todo/item/all),
+     including DONE cards so bridge closes can resolve them."
+    (list/map
+      (lambda (r) (triage/with-history (triage/card-row r)))
+      (todo/item/all))))
+
 (define triage/cards
   (lambda ()
     "Open card rows across own garden and shared Board (via todo/item/all)."
-    (list/filter
-      triage/open?
-      (list/map
-        (lambda (r) (triage/with-history (triage/card-row r)))
-        (todo/item/all)))))
+    (list/filter triage/open? (triage/all-cards))))
 
 (define triage/issue-cards
   (lambda ()
@@ -740,40 +763,63 @@
         (lambda (r) (triage/with-history (triage/card-row r)))
         (notes/issues/cards)))))
 
+(define triage/out-links
+  (lambda (path)
+    "Read outgoing edges of path via the kernel out-links primitive."
+    (out-links (as-str path))))
+
 (define triage/bridge-edges
-  (lambda (issue-id)
+  (lambda (issue-or-id)
     "The tracks edges out of one issue node, read through out-links for the
      edge owner (an edge resolves per-reader; a dangling to-path is fine)."
-    (let ((id (as-str issue-id)))
-      (let ((path (if (string-contains? id ".")
-                    id
-                    (node-path (quote todo-item) id))))
+    (let ((did (triage/get-str issue-or-id "id"))
+          (dp (triage/get-str issue-or-id "path")))
+      (let ((id (if (not (string-eq did ""))
+                  did
+                  (if (not (string-eq dp "")) (triage/path-id dp) (as-str issue-or-id))))
+            (path (if (not (string-eq dp ""))
+                    dp
+                    (if (string-contains? (if (not (string-eq did "")) did (as-str issue-or-id)) ".")
+                      (if (not (string-eq did "")) did (as-str issue-or-id))
+                      (node-path (quote todo-item) (if (not (string-eq did "")) did (as-str issue-or-id)))))))
         (list/map
           (lambda (e) (dict-set e "from" id))
-          (list/filter triage/edge? (out-links path)))))))
+          (list/filter triage/edge? (triage/out-links path)))))))
 
 (define triage/edges-of
   (lambda (issues)
     "Every tracks edge out of every issue, concatenated."
     (list/foldl
       (lambda (acc i)
-        (append acc (triage/bridge-edges (triage/get-str i "id"))))
+        (append acc (triage/bridge-edges i)))
       (list)
       issues)))
 
 (define triage/pass-plan
   (lambda (list-or-cols threshold)
     "The live planner in one call: list-id or column list + threshold in,
-     one four-slot plan out. Reads only -- act after eyeballing the plan."
-    (let ((cols (if (string? list-or-cols)
-                  (if (string-eq list-or-cols "")
-                    (triage/pipeline-default)
-                    (triage/columns-for-list list-or-cols))
-                  (triage/pipeline list-or-cols)))
+     one four-slot plan out. Keeps DONE cards so tracks-linked issues close
+     in the same pass; when given a list-id, filters cards carrying list_id
+     to that list. Reads only -- act after eyeballing the plan."
+    (let ((is-list (string? list-or-cols))
+          (all (triage/all-cards))
           (issues (triage/issue-cards)))
-      (triage/plan
-        (triage/cards)
-        cols
-        issues
-        (triage/edges-of issues)
-        threshold))))
+      (let ((cols (if is-list
+                    (if (string-eq list-or-cols "")
+                      (triage/pipeline-default)
+                      (triage/columns-for-list list-or-cols))
+                    (triage/pipeline list-or-cols)))
+            (cards (if (and is-list (not (string-eq list-or-cols "")))
+                     (list/filter
+                       (lambda (c)
+                         (let ((lid (triage/get-str c "list_id")))
+                           (or (string-eq lid "")
+                               (string-eq lid list-or-cols))))
+                       all)
+                     all)))
+        (triage/plan
+          cards
+          cols
+          issues
+          (triage/edges-of issues)
+          threshold)))))
