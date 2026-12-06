@@ -840,7 +840,7 @@
         live /workstreams face, and standup v2. The habitat is the
         record + queue; the laptop is the executor. Full text inlined
         from borge/workstreams.borg.")
-  (status in-progress)
+  (status implemented)  ;; EVIDENCE: all 24 sections of borge/workstreams.borg verified via workstreams_test.exe, glochid_test.exe, verify_plugins.sh, and borge lint pp
   (execution
    (scope m1)
    (kind code))

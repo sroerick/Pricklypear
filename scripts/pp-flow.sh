@@ -92,6 +92,14 @@ fi
 URL="${PP_URL:-$DEFAULT_HOST}"
 AUSER="${PP_USER:-}"
 APASS="${PP_PASS:-}"
+RUNNER="${PP_FLOW_RUNNER:-}"
+GLOCHID_URL="${GLOCHID_URL:-http://127.0.0.1:18090}"
+FEED_STALE_MINS="${PP_FLOW_FEED_STALE_MINS:-30}"
+GLOCHID_TIMEOUT="${PP_FLOW_GLOCHID_TIMEOUT:-3600}"
+case "$GLOCHID_TIMEOUT" in ''|*[!0-9]*) GLOCHID_TIMEOUT=3600 ;; esac
+GLOCHID_POLL_SLEEP="${PP_FLOW_GLOCHID_POLL_SLEEP:-1}"
+GLOCHID_POLL_MAX_ERRS="${PP_FLOW_GLOCHID_POLL_MAX_ERRS:-10}"
+case "$GLOCHID_POLL_MAX_ERRS" in ''|*[!0-9]*) GLOCHID_POLL_MAX_ERRS=10 ;; esac
 MODE="run"
 FORCE=0
 CARD=""
@@ -128,6 +136,7 @@ while [ "$#" -gt 0 ]; do
     --exclude-kinds) DRAIN_EXCLUDE="${2:-}"; shift 2 ;;
     --walk) MODE="walk"; shift ;;
     --walk-max) WALK_MAX="${2:-}"; shift 2 ;;
+    --runner) RUNNER="${2:-}"; shift 2 ;;
     --force) FORCE=1; shift ;;
     --supervised) SUPERVISED=1; shift ;;
     --brief-file) BRIEF_SRC="${2:-}"; shift 2 ;;
@@ -289,26 +298,74 @@ card_state()    { pp_todo_val "(todo/item/state (todo/item/get $1))"; }
 claim() {
   cur="$(card_assignee "$(json_str "$CARD")")"
   case "$cur" in
+    glochid:*@*)
+      sid="${cur%%@*}"; sid="${sid#glochid:}"
+      ts="${cur#*@}"
+      now="$(date +%s)"
+      case "$ts" in
+        ''|*[!0-9]*)
+          echo "pp-flow: malformed glochid lease timestamp on $CARD; reclaiming" >&2
+          ;;
+        *)
+          ago=$(( now - ts ))
+          if [ "$FORCE" -eq 0 ]; then
+            term_hit=0
+            case "$sid" in
+              ''|*[!A-Za-z0-9._-]*) : ;;
+              *)
+                if command -v curl >/dev/null 2>&1; then
+                  st_json="$(curl -fsS --max-time 2 "$GLOCHID_URL/runs/status?id=$sid" 2>/dev/null || true)"
+                  case "$st_json" in
+                    *'"terminal":true'*) term_hit=1 ;;
+                  esac
+                fi
+                ;;
+            esac
+            if [ "$term_hit" -eq 1 ]; then
+              echo "pp-flow: reclaiming completed glochid lease (session $sid)" >&2
+            else
+              stale="$(pp_todo_val "(workstreams/feed-stale-mins? $(json_str "$CARD") $FEED_STALE_MINS)")"
+              if [ "$stale" != "#t" ] && [ "$stale" != "true" ]; then
+                echo "pp-flow: card $CARD already claimed by glochid session $sid (${ago}s old, feed active); use --force or wait" >&2
+                return 3
+              fi
+              echo "pp-flow: reclaiming inactive glochid lease (session $sid, feed inactive >${FEED_STALE_MINS}m)" >&2
+            fi
+          fi
+          ;;
+      esac
+      ;;
     executor:*@*)
       pid="${cur%%@*}"; pid="${pid#executor:}"
       ts="${cur#*@}"
       now="$(date +%s)"
-      ago=$(( now - ts ))
-      if [ "$FORCE" -eq 0 ] && kill -0 "$pid" 2>/dev/null && [ "$ago" -le "$STALE_SECS" ]; then
-        echo "pp-flow: card $CARD already claimed by live run pid $pid (${ago}s old); use --force or wait" >&2
-        return 3
-      fi
-      echo "pp-flow: reclaiming lease (pid $pid, ${ago}s old)" >&2
+      case "$pid:$ts" in
+        ''|*:|*[!0-9:]*)
+          echo "pp-flow: malformed executor lease on $CARD; reclaiming" >&2
+          ;;
+        *)
+          ago=$(( now - ts ))
+          if [ "$FORCE" -eq 0 ] && kill -0 "$pid" 2>/dev/null && [ "$ago" -le "$STALE_SECS" ]; then
+            echo "pp-flow: card $CARD already claimed by live run pid $pid (${ago}s old); use --force or wait" >&2
+            return 3
+          fi
+          echo "pp-flow: reclaiming lease (pid $pid, ${ago}s old)" >&2
+          ;;
+      esac
       ;;
     "") : ;;
     *)  echo "pp-flow: card $CARD has non-flow assignee \"$cur\"; claiming anyway" >&2 ;;
   esac
-  lease="executor:$$@$(date +%s)"
-    assigned="$(pp_todo_val "(todo/item/assign $(json_str "$CARD") $(json_str "$lease"))")"
-    if [ -z "$assigned" ]; then
-      echo "pp-flow: claim write failed (card missing or write denied)" >&2
-      return 4
-    fi
+  if [ "$RUNNER" = "glochid" ]; then
+    lease="glochid:pending@$(date +%s)"
+  else
+    lease="executor:$$@$(date +%s)"
+  fi
+  assigned="$(pp_todo_val "(todo/item/assign $(json_str "$CARD") $(json_str "$lease"))")"
+  if [ -z "$assigned" ]; then
+    echo "pp-flow: claim write failed (card missing or write denied)" >&2
+    return 4
+  fi
   echo "$lease"
 }
 
@@ -829,11 +886,72 @@ case "$MODE" in
     esac
     echo "pp-flow: brief -> $BRIEF_FILE"
     PI_RUNNER="${PP_FLOW_PI:-pi -p}"
+    if [ "$RUNNER" = "glochid" ] && [ -z "${PP_FLOW_PI:-}" ]; then
+      PI_RUNNER="$SCRIPT_DIR/pp-flow-glochid.sh"
+    fi
     LOG_FILE="$LOG_DIR/flow-$SHORT.log"
     echo "pp-flow: running agent ($PI_RUNNER) on $CARD ..." >&2
     A0=$(date +%s)
       stub=0
-      if [ "$PI_RUNNER" = "true" ]; then
+      if [ "$RUNNER" = "glochid" ] && command -v curl >/dev/null 2>&1 \
+         && curl -fsS --max-time 2 "$GLOCHID_URL/sessions" >/dev/null 2>&1; then
+        # Resident glochid submission (borge/workstreams.borg glochid-runner):
+        # submit brief -> update lease to glochid:<session-id>@<ts> -> poll
+        # /runs/status until terminal -> extract summary for write-back.
+        payload="{\"card\":$(json_str "$CARD"),\"brief\":$(json_str "$(cat "$BRIEF_FILE")")}"
+        sub_resp="$(curl -fsS -X POST -H 'Content-Type: application/json' -d "$payload" "$GLOCHID_URL/runs" 2>"$LOG_FILE")"
+        sub_rc=$?
+        if [ "$sub_rc" -ne 0 ] || [ -z "$sub_resp" ]; then
+          rc=1
+        else
+          gsid="$(printf '%s' "$sub_resp" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')"
+          glease="$(printf '%s' "$sub_resp" | sed -n 's/.*"lease":"\([^"]*\)".*/\1/p')"
+          case "$gsid" in
+            ''|*[!A-Za-z0-9._-]*)
+              echo "$sub_resp" > "$LOG_FILE"
+              rc=1
+              ;;
+            *)
+              if [ -n "$glease" ] && [ "$SUPERVISED" != "1" ]; then
+                pp_todo_val "(todo/item/assign $(json_str "$CARD") $(json_str "$glease"))" >/dev/null || true
+                echo "pp-flow: updated claim lease=$glease" >&2
+              fi
+              rc=1
+              poll_errs=0
+              poll_deadline=$(( $(date +%s) + GLOCHID_TIMEOUT ))
+              while :; do
+                st_resp="$(curl -fsS --max-time 5 "$GLOCHID_URL/runs/status?id=$gsid" 2>/dev/null)"
+                st_rc=$?
+                if [ "$st_rc" -ne 0 ] || [ -z "$st_resp" ]; then
+                  poll_errs=$(( poll_errs + 1 ))
+                  if [ "$poll_errs" -ge "$GLOCHID_POLL_MAX_ERRS" ]; then
+                    echo "pp-flow: resident glochid unreachable after $poll_errs consecutive poll failures (session $gsid)" >> "$LOG_FILE"
+                    rc=1
+                    break
+                  fi
+                else
+                  poll_errs=0
+                  case "$st_resp" in
+                    *'"terminal":true'*)
+                      gst="$(printf '%s' "$st_resp" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')"
+                      gsummary="$(printf '%s' "$st_resp" | awk 'BEGIN{Q=sprintf("%c",34); k=Q "summary" Q} {s=s $0} END{i=index(s,k); if(i>0){t=substr(s,i+length(k)); sub(/^:[ \t]*"/,"",t); out=""; n=length(t); for(j=1;j<=n;j++){c=substr(t,j,1); if(c==Q) break; if(c=="\\"){d=substr(t,j+1,1); if(d=="n") out=out "\n"; else if(d=="t") out=out "\t"; else out=out d; j++; continue} out=out c}; print out}}')"
+                      printf '%s\n' "$gsummary" > "$LOG_FILE"
+                      if [ "$gst" = "succeeded" ]; then rc=0; else rc=1; fi
+                      break
+                      ;;
+                  esac
+                fi
+                if [ "$(date +%s)" -ge "$poll_deadline" ]; then
+                  echo "pp-flow: resident glochid timed out after ${GLOCHID_TIMEOUT}s (session $gsid)" >> "$LOG_FILE"
+                  rc=1
+                  break
+                fi
+                sleep "$GLOCHID_POLL_SLEEP"
+              done
+              ;;
+          esac
+        fi
+      elif [ "$PI_RUNNER" = "true" ]; then
         # explicit test stub: record the brief as the 'transcript', succeed.
         # STUB ISOLATION (verify-stage, 2026-10-27): the stub transcript IS
         # the brief file — it is never scraped into a card comment or a
@@ -847,7 +965,7 @@ case "$MODE" in
       rc=127
     else
       # shellcheck disable=SC2086
-      strip_creds $PI_RUNNER "$(cat "$BRIEF_FILE")" > "$LOG_FILE" 2>&1
+      ( export GLOCHID_CARD="$CARD"; strip_creds $PI_RUNNER "$(cat "$BRIEF_FILE")" ) > "$LOG_FILE" 2>&1
       rc=$?
     fi
     A1=$(date +%s); AGENT_S=$(( A1 - A0 ))

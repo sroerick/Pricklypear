@@ -138,19 +138,20 @@
               (html/h3 (html/text "Factory"))
               (html/p*
                 (html/attr "class" "muted pulse-summary")
-                (string-append
-                  (as-str open-n)
-                  " run"
-                  (if (string-eq (as-str open-n) "1") "" "s")
-                  " open · "
-                  (as-str running-n)
-                  " running · "
-                  (as-str reclaim-n)
-                  " reclaimable · "
-                  (as-str failed-n)
-                  " failed · "
-                  (as-str total-n)
-                  " total"))
+                (html/text
+                  (string-append
+                    (as-str open-n)
+                    " run"
+                    (if (string-eq (as-str open-n) "1") "" "s")
+                    " open · "
+                    (as-str running-n)
+                    " running · "
+                    (as-str reclaim-n)
+                    " reclaimable · "
+                    (as-str failed-n)
+                    " failed · "
+                    (as-str total-n)
+                    " total")))
               (if (string-eq (as-str reclaim-n) "0")
                   (html/p*
                     (html/attr "class" "muted")
@@ -209,6 +210,84 @@
         (list
           (html/h2 (html/text "intake"))
           (workstreams/pulse-table (list/map cdr mine)))))))
+
+(define workstreams/iso->epoch
+  (lambda (s)
+    "Convert an ISO 8601 UTC string (YYYY-MM-DDTHH:MM:SS...) to UTC epoch
+     seconds, or 0 when empty/unparseable."
+    (let ((t (as-str s)))
+      (if (< (string-length t) 19)
+        0
+        (let ((y (parse-int (substring t 0 4)))
+              (m (parse-int (substring t 5 2)))
+              (d (parse-int (substring t 8 2)))
+              (hh (parse-int (substring t 11 2)))
+              (mm (parse-int (substring t 14 2)))
+              (ss (parse-int (substring t 17 2))))
+          (let ((yr (if (<= m 2) (- y 1) y)))
+            (let ((era (div (if (>= yr 0) yr (- yr 399)) 400)))
+              (let ((yoe (- yr (* era 400)))
+                    (madj (+ m (if (> m 2) -3 9))))
+                (let ((doy (+ (div (+ (* 153 madj) 2) 5) (- d 1))))
+                  (let ((doe (+ (* yoe 365) (div yoe 4) (- (div yoe 100)) doy)))
+                    (let ((days (+ (* era 146097) doe -719468)))
+                      (+ (* days 86400) (* hh 3600) (* mm 60) ss))))))))))))
+
+(define workstreams/lease-ts
+  (lambda (lease)
+    "Epoch seconds from a claim lease (<kind>:<id>@<epoch>), else 0."
+    (let ((s (as-str lease)))
+      (let ((n (string-length s)))
+        (letrec
+          ((find-at
+             (lambda (i)
+               (if (>= i n)
+                 -1
+                 (if (string-eq (substring s i 1) "@") i (find-at (+ i 1)))))))
+          (let ((at (find-at 0)))
+            (if (or (< at 0) (>= (+ at 1) n))
+              0
+              (parse-int (substring s (+ at 1) (- n (+ at 1)))))))))))
+
+(define workstreams/feed-last-ts
+  (lambda (card-id)
+    "Latest ISO timestamp across todo/feed entries for card-id, or \"\"."
+    (list/foldl
+      (lambda (best entry)
+        (let ((ts (as-str (dict-get entry "ts"))))
+          (if (string-eq ts "")
+            best
+            (if (or (string-eq best "") (string>? ts best)) ts best))))
+      ""
+      (todo/feed (as-str card-id)))))
+
+(define workstreams/feed-stale?
+  (lambda (card-id threshold-iso)
+    "True when card-id's feed has no activity at or after threshold-iso."
+    (let ((last (workstreams/feed-last-ts card-id)))
+      (if (string-eq last "")
+        #t
+        (string<? last (as-str threshold-iso))))))
+
+(define workstreams/feed-stale-mins?
+  (lambda (card-id mins)
+    "Reclaimable by feed inactivity: true when card-id has had no comment or
+     event (and no newer lease timestamp) within MINS minutes."
+    (let ((card (todo/item/get (as-str card-id))))
+      (if (null? card)
+        #f
+        (let ((feed-ep (workstreams/iso->epoch (workstreams/feed-last-ts card-id)))
+              (lease-ep (workstreams/lease-ts (todo/item/assignee card))))
+          (let ((act-ep
+                 (if (> feed-ep lease-ep)
+                   feed-ep
+                   (if (> lease-ep 0)
+                     lease-ep
+                     (workstreams/iso->epoch (dict-get card "created_at")))))
+                (limit (* (parse-int (as-str mins)) 60)))
+            (if (<= act-ep 0)
+              #t
+              (>= (- (now) act-ep) limit))))))))
 
 (define workstreams/item-nodes
   (lambda (list-id)
@@ -331,20 +410,118 @@
        (workstreams/pulse-nodes) feeds the rollup AND every stream section —
        the /workstreams side of the rescan fix (card 8972cdfe; was ~4
        todo-item subtree rescans per stream per render)."
-    (let ((nodes (workstreams/pulse-nodes)))
-      (html/page
-        (list
-          (html/h1 (html/text "Workstreams"))
-          (html/p*
-            (html/attr "class" "muted")
-            "Live counts from the todo-tree; open = not DONE/CANCELLED/ARCHIVED,
-             stale = open >3 days. The shared Board list is the overview.")
-          (workstreams/rollup-html-from nodes)
-          (html/h2 (html/text "Per stream"))
-          (html/join
-            (list/map
-              (lambda (s) (workstreams/stream-section-from nodes s))
-              (workstreams/stream-rows))))))))
+    (seq
+      (todo/ensure-space)
+      (let ((nodes (workstreams/pulse-nodes)))
+        (html/page
+          (list
+            (html/h1 (html/text "Workstreams"))
+            (html/p*
+              (html/attr "class" "muted")
+              "Live counts from the todo-tree; open = not DONE/CANCELLED/ARCHIVED,
+               stale = open >3 days. The shared Board list is the overview.")
+            (workstreams/rollup-html-from nodes)
+            (html/h2 (html/text "Per stream"))
+            (html/join
+              (list/map
+                (lambda (s) (workstreams/stream-section-from nodes s))
+                (workstreams/stream-rows)))))))))
+
+(define workstreams/list-set-project
+  (lambda (list-id project-id)
+    "Assign stream/list LIST-ID to PROJECT-ID (one field write on todo-list).
+     Empty project-id unassigns the list back to intake. Returns list-id or
+     \"no such list\"."
+    (let ((lid (as-str list-id))
+          (lf (todo/tree/get "todo-list" (as-str list-id))))
+      (if (null? lf)
+        "no such list"
+        (seq
+          (todo/tree/save
+            "todo-list"
+            lid
+            (dict-set* lf (list "project_id" (as-str project-id))))
+          lid)))))
+
+(define workstreams/project-archive
+  (lambda (project-id archived)
+    "Archive or unarchive project datum PROJECT-ID. Returns project-id or
+     \"no such project\"."
+    (let ((pid (as-str project-id))
+          (pf (todo/tree/get "project" (as-str project-id))))
+      (if (null? pf)
+        "no such project"
+        (let ((val
+               (if (or (string-eq (as-str archived) "true")
+                       (string-eq (as-str archived) "#t"))
+                 "true"
+                 "false")))
+          (seq
+            (todo/tree/save
+              "project"
+              pid
+              (dict-set* pf (list "archived" val)))
+            pid))))))
+
+(define workstreams/project-archived?
+  (lambda (fields)
+    "True when a project datum's archived field is true/#t."
+    (let ((a (as-str (dict-get fields "archived"))))
+      (or (string-eq a "true") (string-eq a "#t")))))
+
+(define workstreams/project-create
+  (lambda (title slug owner order color notes space)
+    "Create a first-class project datum (type: project). Non-empty space
+     (e.g. \"todo\") routes the row into data.s.<space>.*; empty space
+     stores privately in the caller's garden. Returns the project uuid."
+    (seq
+      (workstreams/projects-init!)
+      (let ((base
+             (dict-set*
+               "{}"
+               (list
+                 "title" (as-str title)
+                 "slug" (as-str slug)
+                 "owner" (as-str owner)
+                 "order" (as-str order)
+                 "color" (as-str color)
+                 "archived" "false"
+                 "notes" (as-str notes)))))
+        (let ((fields
+               (if (string-eq (as-str space) "")
+                 base
+                 (dict-set* base (list "space" (as-str space))))))
+          (todo/tree/create "project" fields))))))
+
+(define workstreams/project-get
+  (lambda (project-id)
+    "Project datum body dict by id, or () when missing."
+    (todo/tree/get "project" (as-str project-id))))
+
+(define workstreams/project-insert-ordered
+  (lambda (p sorted)
+    (if (null? sorted)
+      (list p)
+      (let ((po (workstreams/project-order (cdr p)))
+            (ho (workstreams/project-order (cdr (car sorted)))))
+        (if (< po ho)
+          (cons p sorted)
+          (cons (car sorted) (workstreams/project-insert-ordered p (cdr sorted))))))))
+
+(define workstreams/project-key
+  (lambda (projects pid)
+    "Canonical grouping key for stream.project_id: the matching active
+     project id, or () when ungrouped/archived/missing (lands in intake)."
+    (if (or (null? pid) (string-eq (as-str pid) ""))
+      ()
+      (let ((hit
+             (list/filter
+               (lambda (p)
+                 (and
+                   (string-eq (as-str (car p)) (as-str pid))
+                   (not (workstreams/project-archived? (cdr p)))))
+               projects)))
+        (if (null? hit) () (as-str (car (car hit))))))))
 
 (define workstreams/project-name
   (lambda
@@ -360,22 +537,34 @@
             projects)))
         (if (null? hit) () (as-str (dict-get (cdr (car hit)) "title")))))))
 
+(define workstreams/project-order
+  (lambda (fields)
+    (let ((o (as-str (dict-get fields "order"))))
+      (if (string-eq o "") 999999 (parse-int o)))))
+
 (define workstreams/project-section
   (lambda
     (name rows)
     "One project block: heading + the pulse stream table for its rows.
      Returns () when the project has no visible streams, so sections
      compose with append and empty ones vanish."
+    (workstreams/project-section-for name name rows)))
+
+(define workstreams/project-section-for
+  (lambda
+    (key title rows)
+    "One project block matched by grouping key (project_id or title) and
+     rendered with escaped display title."
     (let
       ((mine
         (list/filter
-          (lambda (r) (string-eq (as-str (car r)) name))
+          (lambda (r) (string-eq (as-str (car r)) (as-str key)))
           rows)))
       (if
         (null? mine)
         ()
         (list
-          (html/h2 (html/text name))
+          (html/h2 (html/text title))
           (workstreams/pulse-table (list/map cdr mine)))))))
 
 (define workstreams/projects-all
@@ -431,36 +620,38 @@
      boot (the top-level init! call below, boot-admin context) and the
      face renders fine with an undeclared type: reads return no rows and
      the intake section still groups every stream."
-    (let
-      ((projects (workstreams/projects-all)))
+    (seq
+      (todo/ensure-space)
       (let
-        ((streams (workstreams/stream-fields)))
+        ((projects (workstreams/projects-all)))
         (let
-          ((nodes (workstreams/pulse-nodes)))
+          ((streams (workstreams/stream-fields)))
           (let
-            ((rows
-              (list/map
-                (lambda
-                  (s)
-                  (cons
-                    (workstreams/project-name
-                      projects
-                      (dict-get (cdr s) "project_id"))
-                    (workstreams/pulse-row-from
-                      nodes
-                      (car s)
-                      (as-str (dict-get (cdr s) "title")))))
-                streams)))
-            (html/page
-              (list
-                (html/h1 (html/text "Projects"))
-                (html/p*
-                  (html/attr "class" "muted")
-                  "Streams grouped by project. A stream without a project renders under intake — the Board stays the cross-project queue. ONE scan feeds the page: the pulse one-scan pattern.")
-                (workstreams/projects-table projects rows)
-                (html/p*
-                  (html/attr "class" "muted ws-board-link")
-                  (html/a "/pulse" "the flat indicator")))))))))
+            ((nodes (workstreams/pulse-nodes)))
+            (let
+              ((rows
+                (list/map
+                  (lambda
+                    (s)
+                    (cons
+                      (workstreams/project-key
+                        projects
+                        (dict-get (cdr s) "project_id"))
+                      (workstreams/pulse-row-from
+                        nodes
+                        (car s)
+                        (as-str (dict-get (cdr s) "title")))))
+                  streams)))
+              (html/page
+                (list
+                  (html/h1 (html/text "Projects"))
+                  (html/p*
+                    (html/attr "class" "muted")
+                    "Streams grouped by project. A stream without a project renders under intake — the Board stays the cross-project queue. ONE scan feeds the page: the pulse one-scan pattern.")
+                  (workstreams/projects-table projects rows)
+                  (html/p*
+                    (html/attr "class" "muted ws-board-link")
+                    (html/a "/pulse" "the flat indicator"))))))))))
   "GET /projects — project -> streams -> coarse-status counts, reusing
      the pulse row machinery whole. Same single-pass model: one item
      scan, one list scan, one indexed project scan; grouped by
@@ -469,16 +660,32 @@
 (define workstreams/projects-sections
   (lambda
     (projects rows)
-    "One section per project datum that has visible streams."
-    (list/filter
-      (lambda (sec) (not (null? sec)))
-      (list/map
-        (lambda
-          (p)
-          (workstreams/project-section
-            (as-str (dict-get (cdr p) "title"))
-            rows))
-        projects))))
+    "One section per non-archived project datum that has visible streams,
+     ordered by project.order."
+    (let
+      ((active
+        (workstreams/projects-sort
+          (list/filter
+            (lambda (p) (not (workstreams/project-archived? (cdr p))))
+            projects))))
+      (list/filter
+        (lambda (sec) (not (null? sec)))
+        (list/map
+          (lambda
+            (p)
+            (workstreams/project-section-for
+              (as-str (car p))
+              (as-str (dict-get (cdr p) "title"))
+              rows))
+          active)))))
+
+(define workstreams/projects-sort
+  (lambda (projects)
+    "Sort projects by numeric order ascending (stable tiebreak)."
+    (list/foldl
+      (lambda (acc p) (workstreams/project-insert-ordered p acc))
+      (list)
+      projects)))
 
 (define workstreams/projects-table
   (lambda
@@ -544,30 +751,32 @@
 (define workstreams/pulse-page
   (lambda
     ()
-    (let
-      ((streams (workstreams/stream-rows)))
+    (seq
+      (todo/ensure-space)
       (let
-        ((nodes (workstreams/pulse-nodes)))
+        ((streams (workstreams/stream-rows)))
         (let
-          ((rows
-            (list/map
-              (lambda
-                (s)
-                (workstreams/pulse-row-from nodes (car s) (cdr s)))
-              streams)))
-          (html/page
-            (list
-              (html/h1 (html/text "Pulse"))
-              (html/p*
-                (html/attr "class" "muted")
-                "Every open card you can see, grouped by the shared vocabulary. Each stream keeps its own real pipeline — open its board for the native columns and the add/move forms.")
-              (workstreams/pulse-summary rows)
-              (workstreams/pulse-table rows)
-              (workstreams/pulse-rollup-from nodes streams)
-              (workstreams/factory-html)
-              (html/p*
-                (html/attr "class" "muted ws-board-link")
-                (html/a "/workstreams" "per-stream detail"))))))))
+          ((nodes (workstreams/pulse-nodes)))
+          (let
+            ((rows
+              (list/map
+                (lambda
+                  (s)
+                  (workstreams/pulse-row-from nodes (car s) (cdr s)))
+                streams)))
+            (html/page
+              (list
+                (html/h1 (html/text "Pulse"))
+                (html/p*
+                  (html/attr "class" "muted")
+                  "Every open card you can see, grouped by the shared vocabulary. Each stream keeps its own real pipeline — open its board for the native columns and the add/move forms.")
+                (workstreams/pulse-summary rows)
+                (workstreams/pulse-table rows)
+                (workstreams/pulse-rollup-from nodes streams)
+                (workstreams/factory-html)
+                (html/p*
+                  (html/attr "class" "muted ws-board-link")
+                  (html/a "/workstreams" "per-stream detail")))))))))
   "GET /pulse — the cross-stream indicator. ONE scan of todo nodes feeds\n     the stream counts, stale flags, and the HUMAN-REVIEW rollup (they all\n     derive from the same node list). The factory block is the one part\n     that does NOT read that scan: run rows are counted through filtered\n     find-rows reads, because folding them in Lisp cost 261945 eval steps\n     and blew the 400k per-request budget on a page that already costs\n     170104 (borge/workstreams.borg factory-indicator).")
 
 (define workstreams/pulse-rollup-from
@@ -1388,9 +1597,15 @@
                 (if
                   (null? counts)
                   "(no open cards in a named column)"
-                  (workstreams/counts-line counts)))
+                  (html/text (workstreams/counts-line counts))))
               (html/p*
                 (html/attr "class" "ws-board-link muted")
                 (html/a (string-append "/kanban?list=" lid) "open board"))
               (workstreams/stale-html stale)
               (html/void "hr" ""))))))))
+
+(guard (lambda (e) "project ok") (workstreams/projects-init!))
+
+(route "/workstreams" "workstreams/page" "private")
+(route "/pulse" "workstreams/pulse-page" "private")
+(route "/projects" "workstreams/projects-page" "private")
