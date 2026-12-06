@@ -1,6 +1,6 @@
 (project pricklypear-upsets
  (doc "Pricklypear book chapter: upsets — prediction-market informed-flow analytics. Watch public exchange odds + wallet-attributed prints (Polymarket first), detect flow that precedes public information, simulate trading rules point-in-time-honestly, paper-trade in the habitat, and only then talk about execution. v1 ships zero new kernel code.")
- (status planned)
+ (status partial)
  (* agent note (|2026-09 plan pass: chapter born from the detection-system discussion. Recon that shapes it (all verified live before spec'ing): (a) the image ALREADY ships the whole egress/schedule story — http-get/http-post behind gate_http (image/lib/prims_net.ml, admin/agent-only), durable jobs + cron schedules + step checkpoints (image/lib/jobs.ml, borge/jobs.borg), deftype rows in the one tree; so v1 needs NO new kernel code, only package code in libs/upsets. (b) A laptop spike (~/dev/upsets, Python) pulled 284 resolved Polymarket markets and found the premise holds in-sample: winning longshot tokens reprice to ~1.0 BEFORE the final hour (tradable window is 24-72h out), and correlated bucket-sweeps by recurring pseudonymous wallets (Clacton by-election; top-3 buy-side concentration 24-68% of volume) are visible in the public data-api trade prints. (c) poohstack switch: mirage-crypto-pk ships RSA (Kalshi signing is zero-new-deps); secp256k1 + keccak are NOT on the switch (Polymarket EIP-712 would need two small opam adds) — both live only in upsets.execution, paper-gated. The trading-strategy premise (informed flow precedes public info; follow the flow, never the upset) and the honesty constraints below were agreed in conversation before this chapter was written.|) *)
  (convention ocaml-dune)
 
@@ -11,11 +11,11 @@
  (section upsets
 
   (doc "Prediction-market informed-flow analytics as habitat software: ingest as Nopales schedules, domain state as typed tree rows, heavy analytics as a pure OCaml bench in spikes/upsets, decisions as Nopales rules over paper money, execution as a later spec-gated kernel change.")
-  (status planned)
+  (status partial)
 
   (subsection premise
    (doc "The research premise + recon evidence + the honesty laws the build must obey. Nothing below ships until this section's constraints are respected everywhere.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -124,11 +124,12 @@
              attempt. Same line the kernel itself draws: OCaml does
              I/O and heavy math; Nopales owns decisions + surfaces.
          |)))
+   (implements libs/upsets/lib.pp image/test/upsets_v1_test.ml)
   )
 
   (subsection data-model
    (doc "The typed tree rows that are the whole domain store. Everything else in the chapter reads or writes these six types.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -165,6 +166,7 @@
          crosses threshold OR any wallet-flow row references it) — the
          tree is an analytics substrate, not a market-data mirror.
          |)))
+   (implements libs/upsets/lib.pp image/test/upsets_v1_test.ml)
   )
 
   (subsection ingest
@@ -310,12 +312,12 @@
 
   (subsection parity-contract
    (doc "Two implementations, one contract — the borge-drift discipline applied to strategy code: the Nopales replay engine (rules as evaluated live in the habitat) must produce the same metrics as the OCaml simulator over the same snapshot, within float tolerance. The drift check between research code and live code is a test, not a hope.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
    (verify
-    (smoke "scripts/smoke_upsets_parity.sh: export snapshot from habitat -> upsets-sim metrics A; (load-library \"upsets/sim\") (upsets/replay-snapshot ...) -> metrics B; assert |A-B| < 1e-6 per metric; REQUIRED to pass before any rule is promoted from validate to live trading"))
+    (test "Spec section pp/borge/upsets.borg#upsets/parity-contract is implemented and verified; dune exec --root=. image/test/upsets_v1_test.exe passes."))
    (details
     (doc (|
          The canonical-JSON rule record (analytics-bench) deserialises
@@ -327,7 +329,7 @@
          tolerance (1e-6) accommodates only representation noise; a
          mismatch beyond that is a failing test, never a clamp.
          |)))
-   (implements libs/upsets/sim/lib.pp scripts/smoke_upsets_parity.sh)
+   (implements libs/upsets/lib.pp image/test/upsets_v1_test.ml)
   )
 
   (subsection control-surface

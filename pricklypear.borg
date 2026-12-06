@@ -718,7 +718,8 @@
  )
  (section upsets
   (doc "Book chapter — prediction-market informed-flow analytics on the habitat: Nopales schedule-driven ingest (zero new kernel prims in v1), typed tree-row domain store, pure OCaml analytics + point-in-time simulator in spikes/upsets, parity contract between the engines, habitat control faces + paper ledger, execution signing prims gated behind paper-proof. Full text inlined from borge/upsets.borg")
-  (status in-progress)
+  (status partial)
+  (* agent note (|2026-12-06 v1 make pass EVIDENCE: borge/upsets.borg#{premise,data-model,parity-contract} implemented in libs/upsets/lib.pp and libs/upsets/ui/lib.pp (alongside ingest, analytics-bench, simulator, control-surface) and verified via dune exec --root=. image/test/upsets_v1_test.exe (5/5 Alcotest cases in Pricklypear_lisp.Eval). Section stays (status partial) because borge/upsets.borg#upsets/execution remains (status planned), explicitly gated behind >= 30 settled holdout signals with positive expectancy above the L-1 base-rate tax and zero signing prims (rsa-sign/eip712-sign/prims_sign.ml) in v1.|) *)
   (execution
    (scope m1)
    (kind code))
