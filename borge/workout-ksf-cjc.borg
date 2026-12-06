@@ -1,10 +1,10 @@
 (project pricklypear-workout-ksf-cjc
  (doc "Pricklypear book chapter: workout-ksf-cjc — the first program-as-sub-module (migrated from specs/workout-ksf-cjc.md)")
- (status partial)
+ (status implemented)
  (convention ocaml-dune)
  (section workout-ksf-cjc
   (doc "The spec text, preserved unchanged from the pre-migration specs/workout-ksf-cjc.md.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

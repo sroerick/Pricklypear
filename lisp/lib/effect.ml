@@ -150,6 +150,7 @@ let pure_prims = [
   "append"; "reverse"; "nth"; "list-ref";
   "string-append"; "string-join"; "str"; "type-of"; "as-str";
   "symbol?"; "string?"; "symbol=?"; "symbol->string"; "string->symbol";
+  "ref"; "ref?"; "ref-type"; "ref-id";
   "string-eq"; "string-trim"; "string-length"; "substring"; "string-contains?";
   "string<?"; "string<=?"; "string>?"; "string>=?";
   "html-escape"; "json-parse"; "json-emit";
@@ -188,10 +189,14 @@ let pure_prims = [
   "impact-clear"; "impact-mark";  (* session-memory impact queue *)
   "route/lookup";    (* session-memory route table lookup *)
   "contributions";   (* session-memory shell contributions from package manifests *)
+  (* bumpers discovery-surfaces + notice-budget:
+     help reads static Special_forms.catalog; quiet! mutates session-memory
+     override only (no DB). *)
+  "help"; "quiet!";
 ]
 
 let read_db_prims = [
-  "get"; "rows"; "select-for-update";
+  "get"; "deref"; "rows"; "select-for-update";
   "find-row"; "find-rows"; "find-text"; "find-text-fts"; "find-random";
   "list-branches"; "current-branch"; "list-bindings";
   "whoami"; "current-author";
@@ -209,6 +214,7 @@ let read_db_prims = [
   "job-status"; "jobs"; "schedules";  (* borge/jobs.borg ReadDb *)
   "gen-now";  (* borge/tree-time.borg reads-as-of-gen ReadDb *)
   "gen-read"; "gen-diff";  (* borge/tree-time.borg reads-as-of-gen ReadDb *)
+  "spec/drift"; "spec/log-gens";  (* borge/habitat-workflow.borg gen-drift / temporal-log ReadDb *)
   "data-history";  (* borge/tree-time.borg S3 datum history ReadDb *)
   "data-scope";  (* read-only effective data-scope probe (marcus/codex ask, 2f6dacd) *)
   (* code introspection / call graph (prims_code, prims_graph) +
@@ -306,6 +312,10 @@ let write_db_prims = [
   "lens/fork";
   (* data spaces writes *)
   "space-create"; "space-add-member"; "space-admit"; "space-remove-member";
+  (* row-type public visibility (card 806d582c): declaration-table writes,
+     admin-gated at the prim — WriteDb so public routes / AI gates deny by
+     default, like the other data-plane write surfaces. *)
+  "declare-public-type"; "undeclare-public-type";
   (* media writes *)
   "media-put"; "media-put-raw"; "media-delete";
   (* branch-time writes *)
@@ -822,6 +832,10 @@ let define_notices ?(known_fn : known_fn_lookup = fun _ -> None)
       in
       [ notice; { kind = "tip"; name; effects = None; text = tip_text } ]
 
+(** Is [k] a tip notice kind ("tip" or "tip:<subkind>")? *)
+let is_tip_kind (k : string) : bool =
+  k = "tip" || String.starts_with ~prefix:"tip:" k
+
 (** Session taper (bumpers.notice-budget): each tip KIND fires at most
     once per session. Pure fold — [fired] is the session's set of
     tip-kinds already emitted (a list of kind strings). Returns the
@@ -832,13 +846,50 @@ let taper_tips ~(fired : string list) (ns : define_notice list) :
   let kept, fired' =
     List.fold_left
       (fun (kept, fired) n ->
-        match n.kind with
-        | "tip" when List.mem "tip" fired -> (kept, fired)
-        | "tip" -> (n :: kept, "tip" :: fired)
-        | _ -> (n :: kept, fired))
+        if is_tip_kind n.kind then
+          if List.mem n.kind fired then (kept, fired)
+          else (n :: kept, n.kind :: fired)
+        else (n :: kept, fired))
       ([], fired) ns
   in
   (List.rev kept, fired')
+
+(** Session eval-count taper threshold (bumpers.notice-budget): after
+    the first [notice_taper_evals] interactive evals of a session,
+    coaching notices auto-mute ("coach early, silent once fluent"). *)
+let notice_taper_evals = 20
+
+(** [true] once [eval_count] passes the first [threshold] evals of a
+    session (evals 1..threshold emit coaching notices; eval threshold+1
+    onward auto-mute). *)
+let is_session_tapered ?(threshold = notice_taper_evals) (eval_count : int) :
+    bool =
+  eval_count > threshold
+
+(** Apply the eval-count taper to a notice list: once [eval_count]
+    exceeds [threshold], coaching notices (define/route/tip) mute
+    automatically while critical [warn] notices still pass through. *)
+let taper_by_eval_count ?(threshold = notice_taper_evals)
+    ~(eval_count : int) (ns : define_notice list) : define_notice list =
+  if not (is_session_tapered ~threshold eval_count) then ns
+  else List.filter (fun n -> n.kind = "warn") ns
+
+(** Three-tier quiet mode resolution (bumpers.notice-budget), narrowest
+    wins:
+      (a) [request_quiet] — per-request {"quiet": true|false}
+      (b) [session_quiet] — session-scoped (quiet! #t|#f), or automatic
+          session taper once [eval_count > threshold]
+      (c) [durable_quiet] — per-identity durable preference via
+          (agent-profile 'quiet) *)
+let resolve_quiet ?(threshold = notice_taper_evals)
+    ~(request_quiet : bool option) ~(session_quiet : bool option)
+    ~(eval_count : int) ~(durable_quiet : bool) () : bool =
+  match request_quiet with
+  | Some b -> b
+  | None -> (
+      match session_quiet with
+      | Some b -> b
+      | None -> is_session_tapered ~threshold eval_count || durable_quiet)
 
 
 (* ---- bumpers M3: route-notices (borge/bumpers.borg notices-envelope /

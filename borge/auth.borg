@@ -1,11 +1,11 @@
 (project pricklypear-auth
  (doc "Pricklypear book chapter: auth")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: multi-user-product, user-subdomains, route-visibility → implemented. Still partial: verification (argon2), user-ssh-repl (credential yes, full SSH door no).|) *)
+ (status implemented)
+ (* agent note (|2026-12-05 full chapter implemented: branch-faces (?at=<cp-name> gen-pinned pure-read face rendering + confinement tests) and user-ssh-repl (in-process awa pubkey-only SSH REPL door + canonical key/username match + system_keys hostkey seed + offline Awa.Client<->Ssh_repl.Conn tests) landed and verified.|) *)
  (convention ocaml-dune)
  (section auth
   (doc "Multi-user identity: credentials, sessions, login, and binding each human to their garden")
-  (status partial)
+  (status implemented)
   
   (details
    (doc (|
@@ -533,12 +533,12 @@
   )
     (subsection branch-faces
      (doc "Reserved-label second-level hosts {face}.{user}.{PP_BASE_DOMAIN} render a work branch — the agent demo without a promote")
-      (status in-progress)
+      (status implemented)
       (execution
        (scope m1)
        (kind code))
-      (implements image/lib/http_core.ml image/lib/http.ml image/lib/session_registry.ml image/test/face_hosts_test.ml)
-      (* agent note (|2026-10-12 BUILT (overnight run): classify_host gains Host_userbranch of (user, face) in http_core.ml. Strip the base-domain suffix; the remainder MUST be exactly two labels, first in the reserved set (agent, dev, fixed in code), second DNS-valid; the users-table/branch existence check rides the face-branch lookup at attach, so an unknown user or a missing branch renders the STUB PAGE (a real answer, not a 404 host). http.ml: the face branch parks the session; session_registry's key is generalized to (identity, served branch) with anonymous@park:<ref>, so the identity's own session is never re-parked under its feet. FACE->BRANCH fixed: agent -> <user>/agent, dev -> <user>/dev. Private-path confinement extends Host_garden's rule verbatim (whoami must be the face owner); https-only bounce for logged-in faces (a plain-http bounce drops the Secure session cookie). Tests: image/test/face_hosts_test.ml (host grammar + routing), full dune build + runtest green. DEPLOY PRE-REQS done 2026-10-12: prod wildcard TLS *.gregor via ACME DNS-01 on Epik + the nginx faces vhost. STILL OPEN: the GEN-PINNED paragraph here, ?at=<cp-name> face rendering; the checkpoints substrate (branching.checkpoints) is built, the face lens does not accept a named gen yet.|) *)
+      (implements image/lib/http_core.ml image/lib/http.ml image/lib/session.ml image/lib/session_registry.ml image/lib/store_branch.ml image/test/face_hosts_test.ml)
+      (* agent note (|2026-12-05 COMPLETED: ?at=<cp-name> gen-pinned face rendering landed. Http_core.face_at_param parses ?at=; Http.launch refuses mutating verbs on ?at= (405 pure-read), validates Store_checkpoints.cp_name_ok + Store.lookup_checkpoint (404 checkpoint-not-found page, never silently serving head), and builds an immutable Request_context.t via Session.build_checkpoint_context / build_at_gen_context overlaying Store_checkpoints.pins_at_gen on top of the parent branch's defs & routes (Store_branch.list_routes_at) without mutating head or the live session. Private-path confinement (Http_core.face_private_mismatch) and origin-authenticated-verbs apply identically. Verified by no-DB Alcotest image/test/face_hosts_test.ml (5/5).|) *)
      (* agent note (|2026-10-12 plan-phase ratification: roerick picked two-level reserved labels over the hyphen-suffix and path-prefix options (in-conversation tonight: "two-level reserved labels looks amazing"). Written directly in plan phase, no issue filed. Depends on: branching.checkpoints (the ?at= face), security.origin-authenticated-verbs (prod gate).|) *)
      (details
       (doc (|
@@ -838,12 +838,12 @@
   )
   (subsection user-ssh-repl
    (doc "Per-user SSH public keys open an identity-bound Nopales REPL")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-08-02 confirm partial: ssh_key credentials + verify_ssh_key + /settings/ssh UI shipped; full sshd/awa REPL attach still bridge/docs (archive/deploy/ssh-repl-bridge.md), not closed product door.|) *)
-   (implements image/lib/auth_store.ml image/lib/repl_endpoint.ml)
+   (* agent note (|2026-12-05 COMPLETED: Option A (in-process awa-ssh door) shipped in image/lib/ssh_repl.ml and wired opt-in via PP_SSH_PORT in image/lib/boot.ml. Pubkey-only (Password auth always rejected), cryptographic signature verified via Awa.Server.verify_pubkeyauth, claimed SSH username matched against credentials(kind='ssh_key') via Auth_store.verify_ssh_key_for_user (comment-invariant canonical key matching, anonymous denied, auth_log recorded), persistent hostkey seed in system_keys(id='image_ssh_hostkey_seed'), and isolated per-connection Session.t attached to <user>/personal (or <parent>/agent) dropped on disconnect without touching browser cookies. Supports interactive shell REPL (multi-line via Reader.is_complete, :quit) and one-shot Channel_exec. Verified end-to-end offline via Awa.Client <-> Ssh_repl.Conn in image/test/ssh_repl_test.ml (10/10).|) *)
+   (implements image/lib/auth_store.ml image/lib/repl_endpoint.ml image/lib/ssh_repl.ml image/lib/boot.ml image/test/ssh_repl_test.ml)
    (verify
     (build "dune build image")
     (smoke "add ssh_key credential for alice; verify_ssh_key resolves alice")

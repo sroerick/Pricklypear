@@ -260,11 +260,12 @@
   )
   (subsection gen-drift
    (doc "Drift on the time axis: compare the (branch, path, gen) of a spec section against the bindings it owns — code ahead of spec (shipped past intent) or spec ahead of code (intent nobody built). spec-checks is the promote-time snapshot; this is the standing temporal check, with tree-time as the record layer.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-09-23 spec'd from a borge-in-Nopales design session (roerick + pi). The analysis that produced it: borge-OCaml's drift walks a FOREIGN repo (parse modules, match implements entries); in the habitat the spec and the implementation are ONE STORE, so drift is intramural — gen comparison between adjacent tree nodes, no parser, no repo walk, no .borg.meta. This is the Nopales counterpart of borge drift for the product-package layer, and the standing form of the anti-flip-flop tripwire (spec-checks check 2) between promotes.|) *)
+   (implements image/lib/habitat_drift.ml image/lib/prims_code.ml image/lib/session.ml lisp/lib/effect.ml libs/spec/lib.pp image/test/habitat_workflow_test.ml)
+   (* agent note (|2026-12-05 COMPLETED: image/lib/habitat_drift.ml implements Direction A (unreviewed-code: binding_gen > section_gen) and Direction B (unimplemented-intent: section_gen > every owned binding gen) over tree_versions joins (zero new tables), exposes ReadDb prim (spec/drift pkg) in prims_code.ml (classified in lisp/lib/effect.ml, anon-denied), wires bumpers Direction-A staleness warn notices into Session.notice_define (respecting notice_budget=2, suppress_refresh_on_define, and quiet-mode; define return value unchanged), and surfaces unreviewed-code / unimplemented-intent on /spec health rows in libs/spec/lib.pp. Verified offline by image/test/habitat_workflow_test.ml.|) *)
    (verify
     (smoke "a binding written after its spec section's last edit shows unreviewed-code on the /spec row for that package")
     (smoke "a spec section edited after its newest binding shows unimplemented-intent on the /spec row")
@@ -337,11 +338,12 @@
   )
   (subsection temporal-log
    (doc "The temporal log is a RENDERING, not content. Agents' in-place temporal notes live as log/ child nodes under the section they annotate; the declarative chapter view collapses them; the record layer underneath both views is the tree-time gen stream. Reconciles the literate-book ideal with the demonstrated agent need for adjacent temporal context.")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-09-23 (roerick + pi): agents keep leaving temporal notes in spec artifacts, which irritates the literate-book ideal — but the instinct is load-bearing (adjacent context beats a separate journal). borge-OCaml (docs/literate.borg) had to PROTECT human comments from silent agent deletion because file and log are one flat artifact: two audiences, one channel, guaranteed friction. The habitat can serve both audiences from one tree because renderings are queries.|) *)
+   (implements image/lib/habitat_drift.ml libs/spec/lib.pp image/test/habitat_workflow_test.ml)
+   (* agent note (|2026-12-05 COMPLETED: log-* / log/ / kind=log child nodes are filtered out of /book/<pkg> declarative chapter rendering (spec/outline-chapter-html) and excluded from /spec health text/flow binding counts and coverage (spec/outline-text, spec/flow-entries, Habitat_drift.spec_sections_from_store), while ?view=log (spec/book-log-html, spec/log-entries) projects them in ascending gen order. Sections without log/ children keep tree-time as-of reads via (tree/get path :gen N) / (gen-read path gen). Verified offline in image/test/habitat_workflow_test.ml.|) *)
    (verify
     (smoke "the /book rendering of spec/<pkg> omits log/ children; the log rendering lists them in ascending gen order")
     (smoke "a section with NO log children still answers as-of reads via tree-time gen stream")

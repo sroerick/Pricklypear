@@ -31,7 +31,7 @@
 (test
  (name pp_uke_mechanism)
  (modules pp_uke_mechanism)
- (deps ../libs/uke/lib.pp ../borge/ukulele.borg))
+ (deps ../libs/uke/lib.pp ../borge/ukulele.borg ../pricklypear.borg))
 
 ; The music chapter is a pure Nopales package (libs/music/lib.pp) plus the
 ; suno generator beside it, so the regression surface is the package file,
@@ -128,7 +128,12 @@
 (test
  (name pp_agent_native_pins)
  (modules pp_agent_native_pins)
- (deps ../libs/agent/lib.pp ../borge/agent-native.borg ../pricklypear.borg))
+ (deps ../libs/agent/lib.pp ../borge/agent-native.borg ../pricklypear.borg
+   ../migrations/008_agent_users.sql ../migrations/029_data_spaces.sql
+   ../migrations/030_open_spaces.sql ../image/lib/auth_store.ml
+   ../image/lib/prims_auth.ml ../image/lib/prims_net.ml
+   ../image/lib/prims_data.ml ../image/lib/http_pages.ml
+   ../image/lib/crud.ml))
 
 ; MR4: the monorepo merge must be described in-tree, and its records (deploy
 ; manifest, cutover log, factory repo config) must name the path-filtered
@@ -169,3 +174,32 @@
  (name pp_agent_pins)
  (modules pp_agent_pins)
  (deps ../pricklypear.borg ../borge/glochid.borg))
+
+; pp/pricklypear.borg#pads and pp/borge/pads.borg#pads-contract/* regression
+; pins: holds the root-book inline, implemented status across all 7 chapter
+; subsections, the full Nopales contract surface in libs/pads/lib.pp, and the
+; dual-render smoke script.
+(test
+ (name pp_pads_contract_test)
+ (modules pp_pads_contract_test)
+ (deps ../pricklypear.borg ../borge/pads.borg ../libs/pads/lib.pp
+   ../scripts/smoke_pads_hello.py))
+
+; pp/pricklypear.borg#one-tree + borge/one-tree.borg#one-tree/{tree-edges,migration-plan}:
+; pins implemented status, :ref edge materialization, Phase 3 migration 055,
+; and pure tree-transform migration runner.
+(test
+ (name pp_one_tree_pins)
+ (modules pp_one_tree_pins)
+ (deps ../pricklypear.borg ../borge/one-tree.borg
+   ../image/lib/tree_store.ml ../migrations/056_tree_phase3_truth.sql))
+
+; pp/pricklypear.borg#local-first + borge/local-first.borg#local-first/{sync-conflicts,client-packages,phasing}:
+; pins implemented status, conflict resolution/offline-identity/skew/tx-atomicity,
+; real Nopales sync+replication packages, and Phase 1/2 + code-lens sync flows.
+(test
+ (name pp_local_first_pins)
+ (modules pp_local_first_pins)
+ (deps ../pricklypear.borg ../borge/local-first.borg
+   ../image/lib/sync.ml ../libs/sync/lib.pp ../libs/replication/lib.pp
+   ../remote/lib/sync_client.ml))

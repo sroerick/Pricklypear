@@ -22,7 +22,8 @@
           function_stats
           fd_gauge
           activity_ledger knock_policy quorum presence
-           crud media packages loader profile lineedit repl_endpoint garden_note
+           crud media packages loader profile lineedit repl_endpoint ssh_repl garden_note
+          habitat_drift
           ops_log ops_stats ops_incidents
           timing
           ast_html db_cost analyze http_analyze
@@ -58,4 +59,6 @@
    mirage-crypto-rng
    mirage-crypto-rng.unix
    ipaddr
-   base64))
+   base64
+   mtime
+   awa))

@@ -358,7 +358,7 @@
  )
  (section object-model
   (doc "Book chapter — full text inlined from borge/object-model.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -368,7 +368,7 @@
  )
  (section one-tree
   (doc "Book chapter — ONE BIG TREE storage substrate + typed nodes; full text inlined from borge/one-tree.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -458,7 +458,7 @@
  )
   (section bumpers
    (doc "Book chapter — bumpers: the feedback half of agent bowling bumpers. Out-of-band notices on the eval envelope, effect badges everywhere, verify-route dry-run, fragment-by-default glochid fit with declared standalone pages; the layered safety stack whose north star is one-shot features. Construction-side bumpers stay in the habitat design inbox until dogfooded. Full text inlined from borge/bumpers.borg")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -467,8 +467,9 @@
    (inline borge/bumpers.borg)
   )
  (section agent-native
+  (* agent note (|2026-12-05 status reconcile: all six sections of borge/agent-native.borg (identities, rooms, wake-loop, tool-loop, push, glochid-pairing) are implemented and verified by libs/agent/test/agent_native_test.ml (Pricklypear_lisp evaluation suite) + tests/pp_agent_native_pins.ml.|) *)
   (doc "Book chapter — agent-native: server-resident agent identities (bot users) that wake on cron, work member-gated data.s rooms, act through the prim seam under their own identity, and push via ntfy; glochid (glochid.borg) is the local counterpart. Milestones M1-M5, M1 shipped 2026-09-03. Full text inlined from borge/agent-native.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -478,7 +479,7 @@
  )
  (section local-first
   (doc "Book chapter — a local lens is a branch of the one tree whose root lives on the client (the pad detaches, roots independently, grafts back). Revisits prim-seam's 'no second store' hard-out: a lens is a governed branch with merge semantics, not an uncoordinated copy. Same Prim_call seam, same tree, offline-capable. Full text inlined from borge/local-first.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -518,7 +519,7 @@
  )
  (section auth
   (doc "Book chapter — full text inlined from borge/auth.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -566,7 +567,8 @@
         values, four edit verbs as data, three-tier vocabulary, renderer
         dialects (html / ansi / scene) with drift-as-rendering proof.
         Full text inlined from borge/pads.borg.")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All 7 subsections of borge/pads.borg#pads-contract implemented in libs/pads/lib.pp (+ variadic &rest defmacro in lisp/lib/eval.ml) and verified by image/test/pads_contract_test.ml, lisp/test/eval_test.ml, and tests/pp_pads_contract_test.ml; borge lint pp exits 0.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -701,8 +703,9 @@
   (inline borge/songs.borg)
  )
  (section ukulele
+  (* agent note (|2026-12-05 status reconcile: all 15 sections of borge/ukulele.borg (M1-M6: thesis, geometry, shape-space, naming, neighborhood, moves, styles, proximity, solo-arrangement, drills, local-first, corpus, faces, non-goals, sequencing) are implemented in libs/uke/lib.pp and verified by libs/uke/test/uke_test.ml + tests/pp_uke_mechanism.ml.|) *)
   (doc "Book chapter — ukulele theory as a mechanism: reentrant tuning geometry, exact shape enumeration, reverse naming of a fret vector as ALL its interpretations, a finite named move grammar for next-chord suggestions, style profiles as weightings (jazz reharmonizes functions, math rock transforms shapes), string-proximity voice leading, solo chord-melody arrangement as a joint melody/harmony search with cross-key reconciliation and tab output, generated formby/fingerstyle/legato drills, and songbook-derived transition priors; companion to songs, which owns the instrument-free pitch algebra")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -797,7 +800,7 @@
         a habitat-native workflow; promote is the goalpost-
         immobility gate. Full text inlined from
         borge/habitat-workflow.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -895,7 +898,7 @@
         mechanism behind security's 'nothing privileged is unapproved'
         rule 2 (doasq card shape). CLI first; the habitat face rides on
         top. Full text inlined from borge/doasq.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -933,7 +936,7 @@
  )
  (section authz-matrix
   (doc "Book chapter — one permission model for the OCaml layer: identity classes, the per-surface enforcement matrix, the authz.ml capability-table proposal and its behavior-preserving migration order. Full text inlined from borge/authz-matrix.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -943,7 +946,7 @@
  )
  (section row-type-public-visibility
   (doc "Book chapter — row-type public visibility as a declared, admin-written declaration table extending tree_is_seed_type, keeping the 016 single-source floor intact. Full text inlined from borge/row-type-public-visibility.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -963,7 +966,7 @@
  )
  (section workout-ksf-cjc
   (doc "Book chapter — the first program-as-sub-module: the workout-ksf-cjc agenda page composed over the core workout lib, its render-assert tests and the seed-crystal loop. Full text inlined from borge/workout-ksf-cjc.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

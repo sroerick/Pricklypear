@@ -9,6 +9,17 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
   let register_crud name fn = Prims_db_common.register_crud ~tbl name fn in
   let deny_anon name = Prims_db_common.deny_anon name in
   let actor () = Prims_db_common.actor ~t () in
+  let gate_cap ~capability op =
+    match Authz.authorize t ~capability () with
+    | Ok () -> ()
+    | Error msg ->
+        if Authz.identity_class_of_session t = Authz.Anonymous then
+          deny_anon op
+        else
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
+  in
 
   (* Resolve an optional "owner/branch" read ref to a branch id without
      checking out (branching.branch-resolved-reads). Mirrors code-history's
@@ -97,6 +108,56 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
                        ("gen-diff",
                         "need path gen-a gen-b", "bad-args")))));
 
+  (* (spec/drift pkg) -> alist of unreviewed-code & unimplemented-intent
+     sections comparing spec/<pkg> section gens against owned binding gens
+     on the current branch chain (habitat-workflow.gen-drift). ReadDb. *)
+  Primitives.register tbl "spec/drift"
+    (fun args ->
+      if (actor ()) = "anonymous" then deny_anon "spec/drift"
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr pkg ]
+        | [ Pricklypear_lisp.Ast.VSymbol pkg ] ->
+            let pkg = String.trim pkg in
+            if pkg = "" then
+              raise
+                (Pricklypear_lisp.Ast.Interp_error
+                   (Pricklypear_lisp.Ast.Prim_error
+                      ("spec/drift", "pkg name must be non-empty", "bad-args")))
+            else
+              let drift = Habitat_drift.pkg_drift_from_store t.store ~pkg in
+              Habitat_drift.drift_to_lisp_value drift
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("spec/drift", "need pkg", "bad-args"))));
+
+  (* (spec/log-gens pkg) -> alist ((heading-id gen) ...) of tree_versions gens
+     for log/ child headings under spec/<pkg> (habitat-workflow.temporal-log).
+     ReadDb, anon-denied. *)
+  Primitives.register tbl "spec/log-gens"
+    (fun args ->
+      if (actor ()) = "anonymous" then deny_anon "spec/log-gens"
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr pkg ]
+        | [ Pricklypear_lisp.Ast.VSymbol pkg ] ->
+            let pkg = String.trim pkg in
+            if pkg = "" then
+              raise
+                (Pricklypear_lisp.Ast.Interp_error
+                   (Pricklypear_lisp.Ast.Prim_error
+                      ("spec/log-gens", "pkg name must be non-empty", "bad-args")))
+            else
+              let pairs = Habitat_drift.spec_log_gens_from_store t.store ~pkg in
+              Habitat_drift.log_gens_to_lisp_value pairs
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("spec/log-gens", "need pkg", "bad-args"))));
+
   (* (undo path [n]) -> restore value at head-n as a NEW write at head+1
      (restore-by-write, so the undo itself is versioned and redoable).
      Supports datum paths (data-prefixed; the documents' first consumer is notes
@@ -105,13 +166,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      error string. *)
   register_crud "undo"
     (fun args ->
-      (* i-1788669842: undo is a write (restore-by-write appends a
-         version row) and joins the create/update/delete/tree-* anon
-         gate. RLS floors the datum path via pp.user, but that floor
-         opens whenever pp.user is unset (scripts/admin paths) - the
-         explicit gate keeps the write surface consistent. *)
-      if (actor ()) = "anonymous" then deny_anon "undo"
-      else
+      gate_cap ~capability:Authz.Data_write "undo";
         match args with
         | [ Pricklypear_lisp.Ast.VStr path ] ->
             Crud.tree_undo t.store ~path ()
@@ -135,17 +190,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      cap. Consumers: tree-time.consumers — code-restore = gen-read + define. *)
   register_crud "code-restore"
     (fun args ->
-      (* i-1788669791: code-restore writes fn/type/route rows, and RLS
-         deliberately does NOT cover non-datum kinds (migration 013),
-         so it is gated like the rest of the code write surface: no
-         anonymous calls, and the target branch ref must pass the
-         branch-owner rule (admin-only for system/*, own tenant
-         otherwise) BEFORE the lookup. Closes the promote bypass: an
-         anonymous or cross-tenant identity can no longer time-travel
-         a promoted handler on system/main. Bare refs default to
-         system/<name>, matching checkout/fork. *)
-      if (actor ()) = "anonymous" then deny_anon "code-restore"
-      else
+      gate_cap ~capability:Authz.Code_persist "code-restore";
       let current_branch_id () = Store.current_branch_id t.store in
       let resolve_ref (branch_ref : string) =
         let owner, name =
@@ -219,6 +264,12 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      with author = Agent_tools.agent:<model> (AI provenance). Never merges to system. *)
   Primitives.register tbl "propose-function"
     (fun args ->
+      (match Authz.authorize t ~capability:Authz.Code_persist () with
+       | Ok () -> ()
+       | Error msg ->
+           raise
+             (Pricklypear_lisp.Ast.Interp_error
+                (Pricklypear_lisp.Ast.Prim_error ("propose-function", msg, "denied"))));
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr spec ] ->
@@ -229,6 +280,12 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
   (* (install-function name body-src) -> install AI-authored body (effect gate). *)
   Primitives.register tbl "install-function"
     (fun args ->
+      (match Authz.authorize t ~capability:Authz.Code_persist () with
+       | Ok () -> ()
+       | Error msg ->
+           raise
+             (Pricklypear_lisp.Ast.Interp_error
+                (Pricklypear_lisp.Ast.Prim_error ("install-function", msg, "denied"))));
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr body ] ->
@@ -543,16 +600,19 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-enable", "empty name", "bad-args")))))
           else if protected_pkg name then
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-enable", name ^ " is always enabled", "denied")))))
-          else if t.manifest.username = "anonymous" then
-            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-enable", "auth required", "denied")))))
-          else begin
-            let () =
-              Store.set_package_enabled t.store ~name ~enabled:true
-                ~author:t.manifest.username
-            in
-            let () = rehydrate_fn t in
-            (Pricklypear_lisp.Ast.VStr ("enabled " ^ name))
-          end
+          else
+            (match Authz.authorize t ~capability:Authz.Code_persist () with
+             | Error msg ->
+                 raise
+                   (Pricklypear_lisp.Ast.Interp_error
+                      (Pricklypear_lisp.Ast.Prim_error ("package-enable", msg, "denied")))
+             | Ok () ->
+                 let () =
+                   Store.set_package_enabled t.store ~name ~enabled:true
+                     ~author:(actor ())
+                 in
+                 let () = rehydrate_fn t in
+                 (Pricklypear_lisp.Ast.VStr ("enabled " ^ name)))
       | _ ->
           (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-enable", "need package-str", "bad-args")))));
 
@@ -567,16 +627,19 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-disable", "empty name", "bad-args")))))
           else if protected_pkg name then
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-disable", "cannot disable " ^ name, "denied")))))
-          else if t.manifest.username = "anonymous" then
-            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-disable", "auth required", "denied")))))
-          else begin
-            let () =
-              Store.set_package_enabled t.store ~name ~enabled:false
-                ~author:t.manifest.username
-            in
-            let () = rehydrate_fn t in
-            (Pricklypear_lisp.Ast.VStr ("disabled " ^ name))
-          end
+          else
+            (match Authz.authorize t ~capability:Authz.Code_persist () with
+             | Error msg ->
+                 raise
+                   (Pricklypear_lisp.Ast.Interp_error
+                      (Pricklypear_lisp.Ast.Prim_error ("package-disable", msg, "denied")))
+             | Ok () ->
+                 let () =
+                   Store.set_package_enabled t.store ~name ~enabled:false
+                     ~author:(actor ())
+                 in
+                 let () = rehydrate_fn t in
+                 (Pricklypear_lisp.Ast.VStr ("disabled " ^ name)))
       | _ ->
           (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("package-disable", "need package-str", "bad-args")))));
 
@@ -607,7 +670,23 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
           let s = Agent_tools.describe t needle in
           (Pricklypear_lisp.Ast.VStr s)
       | _ ->
-          (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("prim", "describe: need name-or-package-str", "bad-args")))));
+          (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("describe", "need name-or-package-str", "bad-args")))));
+
+  (* (help [topic]) -> VStr start-here orientation guide rendered from
+     Special_forms.catalog + discovery prims (bumpers discovery-surfaces). *)
+  Primitives.register tbl "help"
+    (fun args ->
+      match args with
+      | [] | [ Pricklypear_lisp.Ast.VNil ] ->
+          Pricklypear_lisp.Ast.VStr (Agent_tools.help_text ())
+      | [ Pricklypear_lisp.Ast.VStr topic ]
+      | [ Pricklypear_lisp.Ast.VSymbol topic ] ->
+          Pricklypear_lisp.Ast.VStr (Agent_tools.help_text ~topic ())
+      | _ ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error
+                  ("help", "expected () | (topic)", "bad-args"))));
 
   (* (docs-missing [pkg]) -> VList of visible bindings without docstrings.
      bumpers M5 discovery-surfaces; function-doc () means missing. Related to

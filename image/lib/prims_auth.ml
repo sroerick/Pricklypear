@@ -93,7 +93,28 @@ let mint ~(tbl : Primitives.t) ~(actor : string) ?(label : string option)
 
 let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives.t) : unit =
   let caller_username () = Prims_db_common.caller_username ~t () in
-  let require_admin op k = Prims_db_common.require_admin ~t op k in
+  let deny_prim op msg =
+    raise
+      (Pricklypear_lisp.Ast.Interp_error
+         (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
+  in
+  let require_cap ?(verify_db_admin = false) ?user_type ~capability op =
+    match Authz.authorize ~verify_db_admin ?user_type t ~capability () with
+    | Ok () -> ()
+    | Error msg -> deny_prim op msg
+  in
+  let require_admin_cap ~capability op k =
+    match Authz.authorize ~verify_db_admin:true t ~capability () with
+    | Ok () -> k ()
+    | Error _ ->
+        (match Authz.identity_class_of_session ~verify_db_admin:true t with
+         | Authz.Factory_build | Authz.Factory_review ->
+             Pricklypear_lisp.Ast.VStr (op ^ ": denied: admin only")
+         | _ -> Prims_db_common.require_admin ~t op k)
+  in
+  let require_admin op k =
+    require_admin_cap ~capability:Authz.User_admin op k
+  in
   (* product-experience §activity-ledger: promote.attempt emit seam.
      Mutex + queue only, no DB work. The auth_log mirror covers the
      admin.* classes; promote has no auth_log kind, so it is emitted
@@ -109,8 +130,8 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      Usernames are public identifiers on the box (multi-user.chat DMs). *)
   Primitives.register tbl "list-usernames"
     (fun _args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("list-usernames", "denied for anonymous", "denied"))))
+      if Authz.identity_class_of_session t = Authz.Anonymous then
+        deny_prim "list-usernames" "denied for anonymous"
       else
         let users = Auth_store.list_users t.store in
         let names =
@@ -121,13 +142,14 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
         in
         (Pricklypear_lisp.Ast.VList names));
 
-  (* (is-admin?) -> VBool. True iff the calling identity has users.is_admin.
+  (* (is-admin?) -> VBool. True iff the calling identity is non-delegated
+     and has users.is_admin in PG.
      Option 3 (BORGE-1785213238): reads Auth_store directly — never Env.lookup
      of the name, so a user-defined shadow cannot grant admin. *)
   Primitives.register_server_only tbl "is-admin?"
     (fun _args ->
-      let uname = caller_username () in
-      if uname = "anonymous" then
+      let uname = String.trim (caller_username ()) in
+      if t.delegated || uname = "" || uname = "anonymous" then
         (Pricklypear_lisp.Ast.VBool false)
       else
         let u = Auth_store.get_user_by_username t.store uname in
@@ -141,10 +163,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      retention-run drives the worker (rollup + DROP PARTITION) per path class.
      Administrative surface — it controls whole-habitat storage/retention. *)
   let retention_admin op k =
-    if t.manifest.username = "anonymous" then
-      (Pricklypear_lisp.Ast.VStr (op ^ ": denied for anonymous"))
-    else
-      require_admin op (fun () -> k ())
+    require_admin_cap ~capability:Authz.Retention_admin op k
   in
   (* (retention-policy-set path_class keep_windows) — whole-class policy.
      (retention-policy-set path_class type_name keep_windows) — per-type
@@ -367,23 +386,18 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
                  (Pricklypear_lisp.Ast.Prim_error
                     ("mint-delegated-token", msg, code)))
       in
-      (* KERNEL TIER GATE: minting a delegation token is a CREDENTIAL
-         surface, never data — only an admin or an agent identity may hold
-         it. Runs BEFORE the owner lookup (and before the arg-shape
-         branch), so a guest (user_type human, the default) and a caller
-         with NO users row at all get the deny, never the old
-         pipe-Some/not-found fall-through. *)
       let me_opt = Auth_store.get_user_by_username t.store caller in
-      (* Three TRUST TIERS, decided from the caller's users row:
-           admin  -> may mint for ANY actor and holds every prim;
-           agent  -> may mint for its OWN actor only (self-service
-                     identities, attribution preserved);
-           guest  -> no credential surface at all (broland, and the era
-                     after: a plain human row or NO row whatsoever).
-         A DELEGATED session is data-tier by construction — it carries an
-         owner's actor for per-scope DATA grants — so it is a guest here:
-         letting it mint would launder its scopes through a fresh
-         credential. *)
+      let user_type =
+        Option.map (fun (u : Auth_store.user) -> u.user_type) me_opt
+      in
+      (* Authz step 5: class-level gate FIRST via Authz.authorize
+         (Delegated_token_manage: denies anonymous, delegated, factory,
+         self-human, and tenant before any arg/owner branching). *)
+      require_cap ~verify_db_admin:true ?user_type
+        ~capability:Authz.Delegated_token_manage "mint-delegated-token";
+      (* DB-backed tier confirmation: even if a no-DB caller has a "/agent"
+         suffix, minting still requires a live users row confirming admin or
+         agent identity. *)
       let tier =
         if t.delegated then `Guest
         else
@@ -430,7 +444,8 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
              mint_as_self ~actor ~label
            else
              (* admin mints on another owner's behalf *)
-             require_admin "mint-delegated-token" (fun () ->
+             require_admin_cap ~capability:Authz.Token_other
+               "mint-delegated-token" (fun () ->
                match Auth_store.get_user_by_username t.store owner_name with
                | None -> deny "not-found" "no such owner"
                | Some owner ->
@@ -451,6 +466,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      for the CALLER's own rows. Admin may pass a username to inspect. *)
   Primitives.register tbl "list-delegated-tokens"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "list-delegated-tokens";
       match args with
       | [] ->
           let caller = caller_username () in
@@ -475,7 +491,8 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
                               | Some s -> s | None -> "") ])
                     metas))
       | [ Pricklypear_lisp.Ast.VStr uname ] ->
-          require_admin "list-delegated-tokens" (fun () ->
+          require_admin_cap ~capability:Authz.Token_other
+            "list-delegated-tokens" (fun () ->
             match Auth_store.get_user_by_username t.store uname with
             | None ->
                 raise (Pricklypear_lisp.Ast.Interp_error
@@ -509,6 +526,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
      (identity resolve re-runs per request). *)
   Primitives.register tbl "revoke-delegated-token"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "revoke-delegated-token";
       match args with
       | [ Pricklypear_lisp.Ast.VStr cid ] ->
           let caller = caller_username () in
@@ -549,6 +567,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
   (* (issue-token user-id [label]) -> VStr raw token. Admin only when user-id given. *)
   Primitives.register tbl "issue-token"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "issue-token";
       let caller = caller_username () in
       let parse_label = function
         | Pricklypear_lisp.Ast.VStr s when s <> "" -> Some s
@@ -588,7 +607,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
                                  ("issue-token", e, "failed")))
                  | Ok raw -> (Pricklypear_lisp.Ast.VStr raw)))
        | [ Pricklypear_lisp.Ast.VStr uid; label ] ->
-           require_admin "issue-token" (fun () ->
+           require_admin_cap ~capability:Authz.Token_other "issue-token" (fun () ->
              let r = Auth_store.issue_token t.store ~user_id:uid ~label:(parse_label label) () in
              (match r with
               | Error e ->
@@ -601,6 +620,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
   (* (list-tokens [user-id]) -> VList of (id label last4 created last_used). *)
   Primitives.register tbl "list-tokens"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "list-tokens";
       let uname = caller_username () in
       let caller_opt = Auth_store.get_user_by_username t.store uname in
       let caller_id =
@@ -636,12 +656,11 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
         (Pricklypear_lisp.Ast.VList rows));
 
   (* (revoke-token credential-id) -> VStr ok|error. Caller may revoke own;
-     admin any. authz-matrix gap 6 (2026-10-21): the prim layer now
-     ENFORCES what this comment promises - rotate-token's owner check,
-     mirrored; previously any authenticated caller could revoke any
-     credential id. *)
+     admin any. Routed through Authz.Token_own FIRST (blocks anonymous,
+     delegated, and factory sessions before any lookup). *)
   Primitives.register tbl "revoke-token"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "revoke-token";
       match args with
       | [ Pricklypear_lisp.Ast.VStr cid ] when cid <> "" ->
           let uname = caller_username () in
@@ -669,13 +688,14 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
       | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("revoke-token", "need credential-id", "bad-args")))));
 
   (* (rotate-token credential-id [label]) -> VStr new-raw-token. Admin: rotates any;
-     non-admin rotates own (credential must belong to caller). Returns new raw token ONCE. *)
+     non-admin rotates own (credential must belong to caller). Routed through
+     Authz.Token_own FIRST (denies anonymous, delegated, and factory sessions). *)
   Primitives.register tbl "rotate-token"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "rotate-token";
       let uname = caller_username () in
       (match args with
        | [ Pricklypear_lisp.Ast.VStr cid ] when cid <> "" ->
-           (* Verify the credential belongs to the caller (or admin). *)
            let caller = Auth_store.get_user_by_username t.store uname in
            let caller_id = match caller with Some x -> x.Auth_store.id | None -> "" in
            let is_admin = match caller with Some x -> x.Auth_store.is_admin | None -> false in
@@ -693,9 +713,12 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
               | Ok raw -> (Pricklypear_lisp.Ast.VStr raw))
        | _ -> (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("rotate-token", "need credential-id", "bad-args"))))));
 
-  (* (set-allow-agent-promote bool) -> VStr ok|error. Sets the CALLER's own toggle. *)
+  (* (set-allow-agent-promote bool) -> VStr ok|error. Sets the CALLER's own toggle.
+     Routed through Authz.Token_own so anonymous, delegated, and factory
+     sessions cannot flip the owner's promote consent. *)
   Primitives.register tbl "set-allow-agent-promote"
     (fun args ->
+      require_cap ~capability:Authz.Token_own "set-allow-agent-promote";
       let parse_bool = function
         | Pricklypear_lisp.Ast.VBool b -> b
         | Pricklypear_lisp.Ast.VStr s ->
@@ -706,9 +729,6 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
         | _ -> false
       in
       let caller = caller_username () in
-      if caller = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("prim", "set-allow-agent-promote: denied for anonymous", "denied"))))
-      else
         (match args with
          | [ flag ] ->
              let u = Auth_store.get_user_by_username t.store caller in
@@ -875,7 +895,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
         | _ -> bad_args ()));
 
   (* (promote [name...]) -> VStr count|error. Agent: promote own defs (or named)
-     into parent's personal. Human: denied (use promote-to-main admin path). *)
+     into parent's personal. Human/delegated/factory: denied via Authz.Promote_own. *)
   Primitives.register tbl "promote"
     (fun args ->
       let names =
@@ -883,6 +903,20 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
           (fun a -> match a with Pricklypear_lisp.Ast.VStr s -> Some s | _ -> None)
           args
       in
+      let me_opt =
+        Auth_store.get_user_by_username t.store (caller_username ())
+      in
+      let user_type =
+        Option.map (fun (u : Auth_store.user) -> u.user_type) me_opt
+      in
+      (match
+         Authz.authorize ~verify_db_admin:true ?user_type t
+           ~capability:Authz.Promote_own ()
+       with
+       | Error msg ->
+           ledger_promote ~ok:false ~what:(String.concat "," names);
+           deny_prim "promote" msg
+       | Ok () -> ());
       let r = promote_to_personal t ~names in
       (match r with
        | Error e ->
@@ -893,7 +927,9 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
            (Pricklypear_lisp.Ast.VStr (string_of_int n))));
 
   (* (promote-to-main source-ref name...) | (promote-to-main source-ref (list name...))
-     Admin-only selective upsert onto system/main. branching.promote / land. *)
+     Admin-only selective upsert onto system/main. branching.promote / land.
+     Routed through Authz.User_admin with DB-backed admin verification (never
+     trusting stale t.is_admin or literal "admin" username). *)
   Primitives.register tbl "promote-to-main"
     (fun args ->
       let names_of_val = function
@@ -915,50 +951,57 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
           let names = List.concat_map names_of_val rest in
           if names = [] then
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("promote-to-main", "no names selected", "bad-args")))))
-          else if
-            (not t.is_admin)
-            && t.manifest.username <> "admin"
-            && t.manifest.username <> "system"
-          then begin
-            ledger_promote ~ok:false ~what:source_ref;
-            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("promote-to-main", "requires admin", "denied")))))
-          end
-          else begin
-            let owner, name =
-              match String.split_on_char '/' source_ref with
-              | [ o; n ] when o <> "" && n <> "" -> (o, n)
-              | _ -> ("", source_ref)
+          else
+            let uname = String.trim (caller_username ()) in
+            let allowed =
+              ((not t.delegated) && Profile.name () = None && uname = "system")
+              ||
+              (match
+                 Authz.authorize ~verify_db_admin:true t
+                   ~capability:Authz.User_admin ()
+               with
+               | Ok () -> true
+               | Error _ -> false)
             in
-            match Store.lookup_branch_id_by_name t.store ~owner ~name with
-            | None ->
-                ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("promote-to-main", "no such source branch: " ^ source_ref, "not-found")))))
-            | Some source_id ->
-                let n =
-                  Store.promote_functions t.store ~source_id
-                    ~target_id:Store.system_main_id ~names
-                in
-                ledger_promote ~ok:true ~what:source_ref;
-                (if Store.current_branch_id t.store = Store.system_main_id then
-                   rehydrate_fn t);
-                (Pricklypear_lisp.Ast.VStr
-                   (Printf.sprintf "promoted %d → system/main" n))
-          end
+            if not allowed then begin
+              ledger_promote ~ok:false ~what:source_ref;
+              let msg =
+                if t.delegated then "denied for delegated sessions"
+                else "requires admin"
+              in
+              deny_prim "promote-to-main" msg
+            end
+            else begin
+              let owner, name =
+                match String.split_on_char '/' source_ref with
+                | [ o; n ] when o <> "" && n <> "" -> (o, n)
+                | _ -> ("", source_ref)
+              in
+              match Store.lookup_branch_id_by_name t.store ~owner ~name with
+              | None ->
+                  ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("promote-to-main", "no such source branch: " ^ source_ref, "not-found")))))
+              | Some source_id ->
+                  let n =
+                    Store.promote_functions t.store ~source_id
+                      ~target_id:Store.system_main_id ~names
+                  in
+                  ledger_promote ~ok:true ~what:source_ref;
+                  (if Store.current_branch_id t.store = Store.system_main_id then
+                     rehydrate_fn t);
+                  (Pricklypear_lisp.Ast.VStr
+                     (Printf.sprintf "promoted %d → system/main" n))
+            end
       | _ ->
           ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("promote-to-main", "need source-ref string first", "bad-args"))))));
 
   (* (migrate-type source-ref 'type-name) -> VStr summary.
      Admin-only additive migration of a branch's proposed type_defs onto
      system/main (borge/migrations.borg#migrations/branching-interaction).
-     Delegated sessions are rejected FIRST (even when acting for an admin
-     owner); admin status is DB-verified via is_verified_admin (never
-     trusting stale mutable t.manifest.username). *)
+     Routed through Authz.User_admin with DB-backed admin verification. *)
   Primitives.register tbl "migrate-type"
     (fun args ->
       if Session_types.restricted t then
-        raise
-          (Pricklypear_lisp.Ast.Interp_error
-             (Pricklypear_lisp.Ast.Prim_error
-                ("migrate-type", "denied for delegated sessions", "denied")))
+        deny_prim "migrate-type" "denied for delegated sessions"
       else
         let coerce_str = function
           | Pricklypear_lisp.Ast.VStr s | Pricklypear_lisp.Ast.VSymbol s -> Some s
@@ -968,15 +1011,19 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
         | [ src_v; name_v ] -> (
             match coerce_str src_v, coerce_str name_v with
             | Some source_ref, Some type_name ->
-                let uname = caller_username () in
-                if
-                  not (Prims_db_common.is_verified_admin ~t ())
-                  && uname <> "system"
-                then
-                  raise
-                    (Pricklypear_lisp.Ast.Interp_error
-                       (Pricklypear_lisp.Ast.Prim_error
-                          ("migrate-type", "requires admin", "denied")))
+                let uname = String.trim (caller_username ()) in
+                let allowed =
+                  uname = "system"
+                  ||
+                  (match
+                     Authz.authorize ~verify_db_admin:true t
+                       ~capability:Authz.User_admin ()
+                   with
+                   | Ok () -> true
+                   | Error _ -> false)
+                in
+                if not allowed then
+                  deny_prim "migrate-type" "requires admin"
                 else
                   let owner, name =
                     match String.split_on_char '/' source_ref with
@@ -1020,18 +1067,17 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
   Primitives.register_sync tbl "current-branch"
     (fun _ ->
       let branch =
-        match Request_context.get () with
+        match Prims_db_common.request_context_opt () with
         | Some c -> (Request_context.manifest c).branch_name
         | None -> t.manifest.branch_name
       in
       Pricklypear_lisp.Ast.VStr branch);
 
-  (* SSH keys (auth.user-ssh-repl phase 1) *)
+  (* SSH keys (auth.user-ssh-repl phase 1): ALL credential prims routed
+     through Authz.Token_own (blocks anonymous, delegated, and factory). *)
   Primitives.register tbl "add-ssh-key"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("add-ssh-key", "denied for anonymous", "denied"))))
-      else
+      require_cap ~capability:Authz.Token_own "add-ssh-key";
         match args with
         | [ Pricklypear_lisp.Ast.VStr openssh ] ->
             let r =
@@ -1058,9 +1104,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
 
   Primitives.register tbl "list-ssh-keys"
     (fun _args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("list-ssh-keys", "denied for anonymous", "denied"))))
-      else
+      require_cap ~capability:Authz.Token_own "list-ssh-keys";
         let keys =
           Auth_store.list_ssh_keys t.store ~user_id:t.manifest.user_id
         in
@@ -1074,9 +1118,7 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
 
   Primitives.register tbl "revoke-ssh-key"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("revoke-ssh-key", "denied for anonymous", "denied"))))
-      else
+      require_cap ~capability:Authz.Token_own "revoke-ssh-key";
         match args with
         | [ Pricklypear_lisp.Ast.VStr id_or_fp ] ->
             let r =
@@ -1091,15 +1133,11 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
             (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("revoke-ssh-key", "need fingerprint-or-id", "bad-args")))));
 
   (* Smoke/admin: resolve openssh pubkey -> username | ().
-     ORACLE ONLY: this prim must never be reachable by anonymous callers
-     (it is a key-equality oracle). The future SSH login door must verify a
-     challenge SIGNATURE made by the private key — never test key equality
-     against a stored pubkey directly. *)
+     ORACLE ONLY: routed through Authz.Token_own so anonymous, delegated,
+     and factory sessions cannot probe stored pubkeys. *)
   Primitives.register tbl "verify-ssh-key"
     (fun args ->
-       if t.manifest.username = "anonymous" then
-         (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("verify-ssh-key", "denied for anonymous", "denied"))))
-       else
+      require_cap ~capability:Authz.Token_own "verify-ssh-key";
          match args with
       | [ Pricklypear_lisp.Ast.VStr openssh ] ->
           let u = Auth_store.verify_ssh_key t.store ~openssh_or_blob:openssh () in
