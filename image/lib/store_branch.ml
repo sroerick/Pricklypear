@@ -995,6 +995,76 @@ let list_routes_at (t : Store_db.t) ~(branch_id : string)
    same as list_function_names — annotations from ancestors are visible
    via inheritance, child's definition OVERRIDES parent's). Returns
    (route, handler, visibility) ordered with closest ancestor first. *)
+(** session-freshness fix 1 (borge/session-freshness.borg): ONE route's
+    binding as the branch RESOLVES it — closest ancestor first over the
+    chain, the rule [list_routes_at] folds in memory over the whole chain.
+    The session's in-memory route table is a snapshot of these rows plus
+    the session's own binds; dispatch calls here on a MISS so a route bound
+    in another session (an agent's bind, or one made before a restart)
+    still resolves. Read-only, one row; None when no row is visible.
+    Bindings stay per-branch (no cross-branch route sharing). *)
+let lookup_route_visible (t : Store_db.t) ~(route : string)
+  : (string * string) option =
+  match t.conn with
+  | None -> None
+  | Some conn ->
+      (try
+         let sql =
+           Store_common.chain_sql
+             ("SELECT vb.handler, COALESCE(vb.visibility, 'private') "
+             ^ "FROM " ^ Store_common.rt_rel () ^ " vb "
+             ^ "JOIN chain ON vb.branch_id = chain.id "
+             ^ "WHERE vb.route = $2 ORDER BY chain.depth ASC LIMIT 1")
+         in
+         let rows =
+           Store_db.exec conn
+             ~params:[ Pgx.Value.of_string t.branch_id;
+                       Pgx.Value.of_string route ]
+             sql
+         in
+         match rows with
+         | [ [ h_c; v_c ] ] -> (
+             match Pgx.Value.to_string h_c with
+             | Some handler ->
+                 let visibility =
+                   match Pgx.Value.to_string v_c with
+                   | Some v -> normalize_visibility v
+                   | None -> "private"
+                 in
+                 Some (handler, visibility)
+             | None -> None)
+         | _ -> None
+       with exn -> Store_db.reraise ~op:"lookup_route_visible" exn)
+
+(** True when [handler] has at least one effective (closest-ancestor-wins)
+    public route binding on [t]'s branch chain. Fail-closed on error? No —
+    propagates DB error via [Store_db.reraise]; returns [false] when
+    [conn = None]. *)
+let is_handler_public (t : Store_db.t) ~(handler : string) : bool =
+  match t.conn with
+  | None -> false
+  | Some conn ->
+      (try
+         let sql =
+           Store_common.chain_sql
+             (", effective AS ("
+             ^ "SELECT DISTINCT ON (vb.route) vb.route, vb.handler, "
+             ^ "COALESCE(vb.visibility, 'private') AS visibility "
+             ^ "FROM " ^ Store_common.rt_rel () ^ " vb "
+             ^ "JOIN chain ON vb.branch_id = chain.id "
+             ^ "ORDER BY vb.route, chain.depth ASC) "
+             ^ "SELECT 1 FROM effective "
+             ^ "WHERE handler = $2 AND visibility = 'public' LIMIT 1")
+         in
+         let rows =
+           Store_db.exec conn
+             ~params:[ Pgx.Value.of_string t.branch_id;
+                       Pgx.Value.of_string handler ]
+             sql
+         in
+         rows <> []
+       with exn -> Store_db.reraise ~op:"is_handler_public" exn)
+
 let list_routes (t : Store_db.t) : (string * string * string) list =
   list_routes_at t ~branch_id:t.branch_id
 

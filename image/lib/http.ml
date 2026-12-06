@@ -83,6 +83,30 @@ let path_matches (p : pattern) (path : string) : bool =
 let prefix_rest (p : string) (path : string) : string =
   String.sub path (String.length p) (String.length path - String.length p)
 
+(* session-freshness fix 1: classify against the per-request route snapshot
+   first, falling back to the store-visible view_bindings when unpinned and
+   absent from the snapshot (session binds remain overrides; pinned
+   checkpoint contexts never fall back to HEAD). *)
+let classify_for_context (session : Session.t) (ctx : Request_context.t)
+    (path : string) : Http_core.path_class =
+  match classify_path_with_routes (Request_context.routes ctx) path with
+  | `Unknown when not (Request_context.is_pinned ctx) -> (
+      match Session.lookup_route_meta session path with
+      | Some (handler, vis) -> `User (handler, vis)
+      | None -> `Unknown)
+  | other -> other
+
+let lookup_route_for_request (session : Session.t) (path : string) :
+    string option =
+  match Request_context.get () with
+  | Some ctx -> (
+      match Request_context.lookup_route ctx path with
+      | Some _ as hit -> hit
+      | None ->
+          if Request_context.is_pinned ctx then None
+          else Session.lookup_route session path)
+  | None -> Session.lookup_route session path
+
 (* page_fn receives the SELECTED session (image.per-identity-sessions):
    the identity's own Session.t, never the shared boot session. *)
 let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
@@ -278,10 +302,7 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                       match attach_and_select () with
                       | None -> None
                       | Some (session, user_opt, ctx) ->
-                      let classif =
-                        classify_path_with_routes
-                          (Request_context.routes ctx) path
-                      in
+                      let classif = classify_for_context session ctx path in
                       let needs_auth =
                         match classif with
                         | `Hard_public -> false
@@ -324,11 +345,7 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
                   let host_mode = classify_host headers in
                   let manifest_now = Request_context.manifest req_ctx in
                   let uname_now = manifest_now.username in
-                  let classif_now =
-                    classify_path_with_routes
-                      (Request_context.routes req_ctx)
-                      path
-                  in
+                  let classif_now = classify_for_context session req_ctx path in
                   let path_private =
                     match classif_now with
                     | `Hard_public -> false
@@ -742,11 +759,7 @@ let invoke_user_route (env : route_env)
     ~(fallback : session:Session.t -> unit)
     ~(on_unbound : session:Session.t -> handler:string -> unit) : unit =
   launch env (fun session ->
-      let route_opt =
-        match Request_context.get () with
-        | Some ctx -> Request_context.lookup_route ctx env.path
-        | None -> Session.lookup_route session env.path
-      in
+      let route_opt = lookup_route_for_request session env.path in
       match route_opt with
       | None -> fallback ~session
       | Some handler_name ->
@@ -1164,10 +1177,7 @@ let routes : route list =
             let served =
               serve_handler "book/page"
               ||
-              (match
-                 (match Request_context.get () with
-                  | Some ctx -> Request_context.lookup_route ctx env.path
-                  | None -> Session.lookup_route session env.path)
+              (match lookup_route_for_request session env.path
                with
                | Some handler_name -> serve_handler handler_name
                | None -> false)
@@ -1213,6 +1223,35 @@ let routes : route list =
                 text_response env.reqd ~status:`Not_found
                   ~content_type:"text/plain"
                   "film/film-page unbound — (load-library \"film\")"
+            | Session.Handler_error msg ->
+                text_response env.reqd ~status:`Internal_server_error
+                  ~content_type:"text/plain" msg
+            | Session.Handler_client_error msg ->
+                text_response env.reqd ~status:`Bad_request
+                  ~content_type:"text/plain" msg));
+    rt "forge-detail" [ `GET ] (Prefix_nonempty "/forge/")
+      (fun env ->
+        (* forge#human-surface: GET /forge/<name> dispatches to forge/page
+           with full request-path preserved so forge/path-name extracts
+           <name>. POSTs (/forge/approve, /forge/reroll, /forge/veto,
+           /forge/approve-all) stay on user-route. *)
+        launch env (fun session ->
+            let request : Session.request =
+              { method_ = `GET
+              ; path = env.path
+              ; params = parse_query env.target
+              ; body = ""
+              ; headers = env.headers
+              }
+            in
+            match Session.call_handler session ~request "forge/page" with
+            | Session.Handler_ok value ->
+                respond_handler_value ~session ~reqd:env.reqd ~path:env.path
+                  ~fragment:false value
+            | Session.Handler_unbound ->
+                text_response env.reqd ~status:`Not_found
+                  ~content_type:"text/plain"
+                  "forge/page unbound — (load-library \"forge\")"
             | Session.Handler_error msg ->
                 text_response env.reqd ~status:`Internal_server_error
                   ~content_type:"text/plain" msg

@@ -659,6 +659,23 @@
  (modules ast_structure_view_test)
  (libraries pricklypear-image pricklypear-lisp alcotest))
 
+; Session freshness tests (borge/session-freshness.borg#session-freshness):
+; durable route binds with store fallback (and session overrides + branch
+; isolation + public-route gate), unconditional boot-seed env binds, session-
+; create rehydration from current store source rows, and delegation /
+; roerick-only approve gates. No DB.
+(test
+ (name session_freshness_test)
+ (modules session_freshness_test)
+ (deps ../../libs/std/lib.pp ../../libs/doasq/lib.pp)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main unix))
+
+(test
+ (name forge_chapter_test)
+ (modules forge_chapter_test)
+ (deps ../../libs/std/lib.pp ../../libs/forge/lib.pp)
+ (libraries pricklypear-image pricklypear-lisp alcotest yojson unix))
+
 ; No-DB FED3 PP-half bridge tests (tuna/borg/federation.borg#federation/phases):
 ; live Nopales libs/tuna/lib.pp evaluation for Base-243 Tpack + Base64 digest
 ; parity, FED1 fed-value rehash-verify-and-reject, FED2 fed-ops chain
