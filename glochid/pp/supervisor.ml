@@ -71,8 +71,13 @@
 
 open Eio_unix.Stdenv
 
+module Hygiene = Pricklypear_common.Runner_hygiene
+
+let redact = Hygiene.redact
+let validate_identity = Hygiene.validate_runner_identity
+
 let log fmt =
-  Printf.ksprintf (fun s -> Printf.eprintf "[supervisor] %s\n%!" s) fmt
+  Printf.ksprintf (fun s -> Printf.eprintf "[supervisor] %s\n%!" (redact s)) fmt
 
 (* ------------------------------------------------------------------ *)
 (* Configuration (env knobs via the GLOCHID_ > AGENT_ compat window)   *)
@@ -622,24 +627,24 @@ let run_result_expr ?(status : string option) ?(ok = false) (run_id : string)
       if v.v_status = "" && status = "crashed" then "sidecar-failure" else ""
     else norm_colon v.v_category
   in
-  let msg = if v.v_message = "" then fallback_msg else v.v_message in
+  let msg = redact (if v.v_message = "" then fallback_msg else v.v_message) in
   Printf.sprintf "(workstreams/run-result %s %s %s %s %s)" (q run_id)
     (q status) (q category) (q msg) (q v.v_trace)
 
 let run_finish_expr (run_id : string) (final_state : string)
     (error_class : string) (error_message : string) : string =
   Printf.sprintf "(workstreams/run-finish %s %s %s %s)" (q run_id)
-    (q final_state) (q error_class) (q error_message)
+    (q final_state) (q error_class) (q (redact error_message))
 
 let run_step_expr (cfg : t) (run_id : string) ~(state : string)
     ~(attempts : int) ~(error : string) : string =
   Printf.sprintf "(workstreams/run-step-set %s %s)" (q run_id)
-    (q (steps_rebuild cfg ~state ~attempts ~error))
+    (q (steps_rebuild cfg ~state ~attempts ~error:(redact error)))
 
 let run_step_expr_class (cfg : t) (run_id : string) ~(transient : bool)
     ~(state : string) ~(attempts : int) ~(error : string) : string =
   Printf.sprintf "(workstreams/run-step-set %s %s)" (q run_id)
-    (q (steps_rebuild_class cfg ~transient ~state ~attempts ~error))
+    (q (steps_rebuild_class cfg ~transient ~state ~attempts ~error:(redact error)))
 
 (* evidence (run-primitive.borg evidence; the 2026-11-28 decision): an entry
    is {kind, ref, note}. The writer supplies ref and note; the write boundary
@@ -876,16 +881,19 @@ let probe_expr (card : string) : string =
     (q card) (q card)
 
 let advance_expr (card : string) (msg : string) : string =
+  let msg = redact msg in
   Printf.sprintf
     {|(string-append (as-str (todo/cycle %s)) "|" (as-str (todo/comment/add %s %s)) "|" (as-str (todo/item/state (todo/item/get %s))) "|" (as-str (todo/item/unassign %s)))|}
     (q card) (q card) (q msg) (q card) (q card)
 
 let dest_expr (card : string) (msg : string) (dest : string) : string =
+  let msg = redact msg in
   Printf.sprintf
     {|(string-append (as-str (todo/set-state %s %s)) "|" (as-str (todo/comment/add %s %s)) "|" (as-str %s) "|" (as-str (todo/item/unassign %s)))|}
     (q card) (q dest) (q card) (q msg) (q dest) (q card)
 
 let comment_only_expr (card : string) (msg : string) : string =
+  let msg = redact msg in
   Printf.sprintf
     {|(string-append (as-str (todo/comment/add %s %s)) "|" (as-str (todo/item/unassign %s)))|}
     (q card) (q msg) (q card)
@@ -898,6 +906,7 @@ let assign_expr (card : string) (lease : string) : string =
     (q lease)
 
 let card_comment_expr (card : string) (msg : string) : string =
+  let msg = redact msg in
   Printf.sprintf
     {|(begin (todo/comment/add %s %s) (todo/item/unassign %s))|}
     (q card) (q msg) (q card)
@@ -976,7 +985,7 @@ type child = { c_run : string; c_card : string; c_started : float }
 let verdict_evidence ?(caller = evidence_caller ()) (ctx : ctx) (v : verdict) :
     (string, evidence_error) result =
   evidence_entries caller
-    [ ("", Filename.concat ctx.x_dir "driver.log", v.v_evid) ]
+    [ ("", Filename.concat ctx.x_dir "driver.log", redact v.v_evid) ]
 
 type st = {
   cfg : t;
@@ -1786,21 +1795,25 @@ let run ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t) : unit =
   match Habitat.creds ~env with
   | None ->
       log "disabled: no habitat credentials (set GLOCHID_HABITAT_URL/USER/PASS or PP_URL/PP_USER/PP_PASS, or a PP_TOKEN Bearer)"
-  | Some _ ->
+  | Some _ -> (
       let cfg = config () in
-      let sess = { env; mutex = Eio.Mutex.create () } in
-      let st =
-        { cfg; sess; sw; live = Hashtbl.create 4; ctxs = Hashtbl.create 8;
-          retry_at = Hashtbl.create 4; taken = Hashtbl.create 4;
-          ghosts = Hashtbl.create 8; last_summary = "" }
-      in
-      log
-        "starting: tick=%ds concurrency=%d states=%s exclude=%s list=%s runner=%s script=%s cwd=%s identity=%s instance=%s"
-        cfg.tick_s cfg.concurrency cfg.states cfg.exclude_kinds cfg.list_id
-        cfg.runner_kind cfg.flow_script cfg.cwd cfg.identity cfg.instance_id;
-      (try boot_pass st with e -> log "boot pass failed: %s" (Printexc.to_string e));
-      let clock = Eio.Stdenv.clock env in
-      while true do
-        (try tick st with e -> log "tick failed: %s" (Printexc.to_string e));
-        Eio.Time.sleep clock (float_of_int cfg.tick_s)
-      done
+      match validate_identity cfg.identity with
+      | Error msg -> log "disabled: %s" msg
+      | Ok norm_id ->
+          let cfg = { cfg with identity = norm_id } in
+          let sess = { env; mutex = Eio.Mutex.create () } in
+          let st =
+            { cfg; sess; sw; live = Hashtbl.create 4; ctxs = Hashtbl.create 8;
+              retry_at = Hashtbl.create 4; taken = Hashtbl.create 4;
+              ghosts = Hashtbl.create 8; last_summary = "" }
+          in
+          log
+            "starting: tick=%ds concurrency=%d states=%s exclude=%s list=%s runner=%s script=%s cwd=%s identity=%s instance=%s"
+            cfg.tick_s cfg.concurrency cfg.states cfg.exclude_kinds cfg.list_id
+            cfg.runner_kind cfg.flow_script cfg.cwd cfg.identity cfg.instance_id;
+          (try boot_pass st with e -> log "boot pass failed: %s" (Printexc.to_string e));
+          let clock = Eio.Stdenv.clock env in
+          while true do
+            (try tick st with e -> log "tick failed: %s" (Printexc.to_string e));
+            Eio.Time.sleep clock (float_of_int cfg.tick_s)
+          done)
