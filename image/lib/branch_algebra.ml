@@ -226,3 +226,117 @@ let pull_rows (rows : status_row list) : status_row list =
    dedupe, the branch/pull prim consumes [pull_rows] instead). *)
 let pull_set (rows : status_row list) : string list =
   List.map (fun r -> r.r_name) (pull_rows rows)
+
+(* ------------------------------------------------------------------ *)
+(* TREE FACE (branching-ast-ergonomics branch-ops, tree row):
+   "the forest — parents, children, per-edge (ahead/behind/diverged)
+   counts. One page."
+
+   Pure, like everything else here: the caller reads the forest
+   ([Store.list_branches]) and each branch's own pins, and this
+   computes the per-edge picture the page renders. The classifier is
+   [classify]'s vocabulary, restricted to what an edge can answer
+   WITHOUT a fork-point base gen (a = ABSENT here): own pin whose body
+   equals the parent's resolved body => Synced (a contentless pin);
+   own pin the parent has never had => AheadNew; own pin that differs
+   from a body the parent does have => Ahead. Names the child does not
+   pin are Clean (it inherits them live — the reason an empty fork
+   reads as zero dirty work). Behind/Diverged need the base
+   coordinate, so they are [branch_status]'s (a_lens), never the tree
+   face's. *)
+
+(* Every name reachable from [b] by the closest-wins chain walk. *)
+let visible_names (f : forest) (defs : defs) (b : branch) : string list =
+  List.fold_left
+    (fun acc c ->
+       match List.assoc_opt c defs with
+       | None -> acc
+       | Some own ->
+           List.fold_left
+             (fun acc (n, _) -> if List.mem n acc then acc else n :: acc)
+             acc own)
+    [] (chain f b)
+  |> List.rev
+
+type edge_counts = {
+  ed_child : branch;
+  ed_parent : branch;
+  ed_ahead : int; (* own pin, parent has the name, bodies differ *)
+  ed_ahead_new : int; (* own pin, parent never had the name *)
+  ed_synced : int; (* own pin identical to the parent's body *)
+  ed_clean : int; (* no own pin: inherited live from the parent *)
+}
+
+(* The edge [parent -> c], or None when [c] is a root (no parent edge). *)
+let edge_counts (f : forest) (defs : defs) (c : branch) :
+    edge_counts option =
+  match parent_of f c with
+  | None -> None
+  | Some p ->
+      let own = match List.assoc_opt c defs with Some o -> o | None -> [] in
+      let ahead = ref 0 and ahead_new = ref 0 and synced = ref 0 in
+      List.iter
+        (fun (name, body) ->
+           match resolve f defs p name with
+           | None -> incr ahead_new
+           | Some pb -> if String.equal body pb then incr synced else incr ahead)
+        own;
+      let clean =
+        List.fold_left
+          (fun n name ->
+             if List.exists (fun (o, _) -> String.equal o name) own then n
+             else n + 1)
+          0 (visible_names f defs p)
+      in
+      Some
+        { ed_child = c; ed_parent = p; ed_ahead = !ahead;
+          ed_ahead_new = !ahead_new; ed_synced = !synced; ed_clean = clean }
+
+(* One row per non-root branch, in forest order. *)
+let forest_face (f : forest) (defs : defs) : edge_counts list =
+  List.filter_map (fun (b, _) -> edge_counts f defs b) f
+
+(* DELETE (branch-ops delete row): a branch is removable iff it owns no
+   code and has no children. Deleting a branch with pins would discard
+   work (unbind first — the explicit act), and deleting a parent would
+   orphan its children; neither is a silent side effect of one DELETE. *)
+let deletable ~(own_code : int) ~(children : int) :
+    (unit, string) result =
+  if children > 0 then
+    Error
+      (Printf.sprintf
+         "branch has %d child branch(es); re-parent or delete them first"
+         children)
+  else if own_code > 0 then
+    Error
+      (Printf.sprintf
+         "branch owns %d code row(s); unbind them first (a branch with code \
+          is never deleted silently)"
+         own_code)
+  else Ok ()
+
+(* RENAME (branch-ops rename row): the name is the branch's identity in
+   its owner's namespace, so a rename is a CHECKED write, never a blind
+   UPDATE — the new name must be a legal short name (no owner prefix:
+   renaming never moves a branch between owners) and must not collide
+   with a SIBLING of the same owner. Roots keep their name (the
+   inheritance root is addressed by fixed refs). *)
+let rename_ok ~(new_name : string) ~(is_root : bool)
+    ~(siblings : string list) : (unit, string) result =
+  let bad_char c =
+    c = '/' || c = ' ' || c = '\t' || c = '\n' || c = '\r'
+  in
+  if is_root then Error "cannot rename the inheritance root"
+  else if String.length new_name = 0 then Error "empty branch name"
+  else if
+    let l = String.length new_name in
+    let rec bad i = i < l && (bad_char new_name.[i] || bad (i + 1)) in
+    bad 0
+  then
+    Error
+      (Printf.sprintf
+         "invalid branch name %S: names are short (no '/', no whitespace)"
+         new_name)
+  else if List.mem new_name siblings then
+    Error (Printf.sprintf "branch %S already exists for this owner" new_name)
+  else Ok ()

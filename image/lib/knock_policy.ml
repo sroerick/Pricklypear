@@ -143,3 +143,32 @@ let trifecta ?(ingest_classes = untrusted_ingest_classes)
       { actor; private_data; untrusted_ingest; effect_channel;
         flag = private_data && untrusted_ingest && effect_channel })
     actors
+
+(** Recommend a reversible, input-targeted [Countermeasure] for a deterministic
+    knock (never [Retaliation]; LAW 2). *)
+let recommend_countermeasure (k : knock) : Security_mid.defensive_action =
+  match k.kind with
+  | "admin.denials" -> Security_mid.Throttle { actor = k.actor; window_s = 60.0 }
+  | "rls.violation" -> Security_mid.Quarantine { target = k.actor }
+  | "privilege.escalation" ->
+      Security_mid.Token_revoke { credential_id = k.actor }
+  | _ ->
+      Security_mid.Abuse_report
+        { target = k.actor; evidence_hash = k.fingerprint }
+
+let countermeasure_label = function
+  | Security_mid.Canary_marker _ -> "canary"
+  | Security_mid.Tarpit_delay _ -> "tarpit"
+  | Security_mid.Quarantine _ -> "quarantine"
+  | Security_mid.Token_revoke _ -> "revoke-token"
+  | Security_mid.Throttle _ -> "throttle"
+  | Security_mid.Abuse_report _ -> "abuse-report"
+  | Security_mid.Outbound_strike _ -> "retaliation"
+
+(** Gate a proposed defensive response through [Security_mid.gate_defensive_action]
+    so automated/agent callers are structurally refused [Retaliation]. *)
+let authorize_response ?(automated = false)
+    (caller_class : Authz.identity_class)
+    (action : Security_mid.defensive_action) :
+    (Security_mid.action_class, string) result =
+  Security_mid.gate_defensive_action ~automated caller_class action

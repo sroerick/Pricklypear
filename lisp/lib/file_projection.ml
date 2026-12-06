@@ -251,3 +251,49 @@ let of_defs ~(branch : string) ~(base_gen : Int64.t)
 
 let header (p : projection) : (string * Int64.t * string) =
   (p.p_branch, p.p_base_gen, p.p_version)
+
+(* ------------------------------------------------------------------ *)
+(* CLIENT HALF of ingest (branching.file-bridge P2's missing transport,
+   2026-10-16 note: "the pp-local transport that turns a materialized
+   file into the ops batch").
+
+   The server call (Branch_pick.ingest) takes a def-level op batch; this
+   is the pure function that MAKES it: compare the file's def slots with
+   the def set the manifest's base gen recorded, byte-exact per name —
+   a name whose text is unchanged emits no op, a changed/added name emits
+   [Define], a name the file dropped emits [Unbind] (the explicit op; the
+   server refuses an absent-at-base unwrap, see op-transplant). ABSENT is
+   its own value on both sides, the branch/status decision discipline.
+
+   Order is deterministic (file order for defines, base order for
+   unbinds) so a log / report of the batch is stable. Pure: no I/O, no
+   interpreter — the transport only has to ship the list. *)
+
+type file_op =
+  | Define of string * string  (* name, def source text *)
+  | Unbind of string           (* name the file no longer carries *)
+
+let file_op_to_string (op : file_op) : string =
+  match op with
+  | Define (name, _) -> "define " ^ name
+  | Unbind name -> "unbind " ^ name
+
+(** [ops ~base p] = the def-level op batch turning the server's [base]
+    def set ([name, source-text] pairs) into the file's contents. *)
+let ops ~(base : (string * string) list) (p : projection) : file_op list =
+  let defines =
+    List.filter_map
+      (fun (d : def_slot) ->
+         match List.assoc_opt d.d_name base with
+         | Some body when String.equal body d.d_body -> None
+         | _ -> Some (Define (d.d_name, d.d_body)))
+      p.p_defs
+  in
+  let file_names = def_names p in
+  let unbinds =
+    List.filter_map
+      (fun (name, _) ->
+         if List.mem name file_names then None else Some (Unbind name))
+      base
+  in
+  defines @ unbinds

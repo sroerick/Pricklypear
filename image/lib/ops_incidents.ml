@@ -435,3 +435,85 @@ let count_logins (store : Store.t) : (int * int) =
       let ok = count ~success:true in
       let fail = count ~success:false in
       (ok, fail)
+
+(** Gate and record a defensive response under
+    security.borg#laws/mid-level/countermeasure-not-retaliation.
+    Non-human/agent callers and automated loops are refused [Retaliation]
+    with an audited [retaliation.denied] security incident; permitted
+    [Countermeasure] actions execute reversibly and emit a ledger row. *)
+let apply_countermeasure_or_deny ~(store : Store.t) ?(automated = false)
+    ~(caller_class : Authz.identity_class) ~(actor : string)
+    (action : Security_mid.defensive_action) : (string, string) result =
+  let try_file_security_incident ~fingerprint ~kind ~actor ~title =
+    if Io_db.Db.current_conn store <> None then
+      try
+        ignore
+          (file_security_incident ~store ~fingerprint ~kind ~actor ~title
+             ~count0:1)
+      with _ -> ()
+  in
+  match Security_mid.gate_defensive_action ~automated caller_class action with
+  | Error msg ->
+      ignore
+        (Activity_ledger.push ~actor ~cls:"admin.hold"
+           ~target:(Activity_ledger.path_target "retaliation")
+           ~outcome:"denied" ());
+      try_file_security_incident
+        ~fingerprint:("security|retaliation.denied|" ^ actor)
+        ~kind:"retaliation.denied" ~actor ~title:msg;
+      Error msg
+  | Ok Security_mid.Retaliation ->
+      Ok "retaliation:human-authorized"
+  | Ok Security_mid.Countermeasure -> (
+      match action with
+      | Security_mid.Canary_marker { target; visitor } ->
+          let rec_ =
+            Security_mid.make_canary_marker ~visitor ~surface:target ()
+          in
+          ignore
+            (Activity_ledger.push ~actor ~cls:"admin.knock"
+               ~target:(Activity_ledger.path_target ("canary:" ^ target))
+               ~outcome:"ok" ());
+          try_file_security_incident
+            ~fingerprint:("security|canary|" ^ rec_.token)
+            ~kind:"canary.marker" ~actor:visitor
+            ~title:(Printf.sprintf "canary %s on %s" rec_.token target);
+          Ok rec_.token
+      | Security_mid.Tarpit_delay { delay_s; payload_bytes } ->
+          let d = Security_mid.bounded_tarpit_delay delay_s in
+          let pad = Security_mid.tarpit_response_padding payload_bytes in
+          ignore
+            (Activity_ledger.push ~actor ~cls:"admin.hold"
+               ~target:(Activity_ledger.path_target "tarpit")
+               ~outcome:"ok" ());
+          Ok (Printf.sprintf "tarpit:%.2fs:%d" d (String.length pad))
+      | Security_mid.Quarantine { target } ->
+          ignore
+            (Activity_ledger.push ~actor ~cls:"admin.hold"
+               ~target:(Activity_ledger.path_target ("quarantine:" ^ target))
+               ~outcome:"ok" ());
+          Ok ("ok: quarantined " ^ target)
+      | Security_mid.Token_revoke { credential_id } ->
+          ignore
+            (Activity_ledger.push ~actor ~cls:"admin.hold"
+               ~target:(Activity_ledger.path_target ("revoke-token:" ^ credential_id))
+               ~outcome:"ok" ());
+          Ok ("ok: revoked " ^ credential_id)
+      | Security_mid.Throttle { actor = target; window_s } ->
+          ignore
+            (Activity_ledger.push ~actor ~cls:"admin.hold"
+               ~target:(Activity_ledger.path_target ("throttle:" ^ target))
+               ~outcome:"ok" ());
+          Ok (Printf.sprintf "ok: throttled %s (%.0fs)" target window_s)
+      | Security_mid.Abuse_report { target; evidence_hash } ->
+          ignore
+            (Activity_ledger.push ~actor ~cls:"admin.knock"
+               ~target:(Activity_ledger.path_target ("abuse:" ^ target))
+               ~outcome:"ok" ());
+          try_file_security_incident
+            ~fingerprint:("security|abuse|" ^ target ^ "|" ^ evidence_hash)
+            ~kind:"abuse.report" ~actor:target
+            ~title:(Printf.sprintf "abuse report %s (%s)" target evidence_hash);
+          Ok ("ok: reported " ^ target)
+      | Security_mid.Outbound_strike _ ->
+          Error "retaliation denied")
