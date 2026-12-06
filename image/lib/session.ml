@@ -1037,7 +1037,7 @@ let find_profile_datum (t : t) : (string * string) option =
     | None -> None
     | Some conn ->
         let sql =
-          "SELECT id::text, fields::text FROM tree_data_rows " ^
+          "SELECT id::text, fields::text FROM " ^ Store_common.data_rel () ^ " " ^
           "WHERE type_name = $1 AND author = $2 " ^
           "ORDER BY updated_at DESC LIMIT 1"
         in
