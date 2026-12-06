@@ -155,7 +155,7 @@ let () =
   check "prims_auth.ml" prims_auth {|Primitives.register tbl "create-agent"|};
   check "prims_auth.ml" prims_auth {|Primitives.register tbl "rotate-token"|};
   check "prims_auth.ml" prims_auth {|Primitives.register tbl "promote-to-main"|};
-  check "prims_auth.ml" prims_auth {|"requires admin", "denied"|};
+  check "prims_auth.ml" prims_auth {|Authz.User_admin|};
   let prims_net = read "../image/lib/prims_net.ml" in
   check "prims_net.ml" prims_net "let is_admin_or_agent ()";
   check "prims_net.ml" prims_net {|u.user_type = "agent"|};
