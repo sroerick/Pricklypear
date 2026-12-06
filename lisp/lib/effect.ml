@@ -208,7 +208,7 @@ let read_db_prims = [
   "function-source"; "function-doc"; "function-ast"; "package-bindings"; "package-exports";
   "export-package";
   "route-visibility";
-  "branch/status";  (* branch-ops status row: read-only fold of Store.branch_status *)
+  "branch/status"; "branch/tree";  (* branch-ops status/tree rows: read-only fold of Store.branch_status / forest_tree *)
   "branch/cp-list"; "branch/cp-diff"; "branch/log"; "branch/defs";  (* file-bridge: own fn pins (name, body, hash) + head_gen *)  (* branching.checkpoints reads: cp listing, cp diff, the oplog fold *)
   "list-usernames"; "list-ssh-keys";
   "llm-key-status";
@@ -330,6 +330,7 @@ let write_db_prims = [
     "branch/cp-restore";  (* branch-ops checkpoint restore: re-land captured bodies as new writes (store writes) *)
   "branch/pick";  (* branch-ops pick row: op-level transplant of named writes onto a target branch (store writes) *)
   "branch/ingest";  (* branch-ops ingest row: file-bridge — one call lands a projection file's def-op batch (store writes) *)
+  "branch/land";    (* branch-ops land row: admin applies vault bodies onto live system/main *)
   (* retention writes *)
   "retention-delete-policy"; "retention-policy-set"; "retention-run";
   (* auth writes *)
@@ -357,6 +358,7 @@ let write_db_prims = [
 
 let branch_prims = [
   "fork"; "merge"; "checkout";
+  "branch/delete"; "branch/rename";
   (* promote upserts code onto a target branch (prims_auth) *)
   "promote"; "promote-to-main"; "migrate-type";
 ]

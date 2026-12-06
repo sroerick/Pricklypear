@@ -316,12 +316,49 @@
    (checkout, forks/merges, promote, auth/session; agent-native.borg:44) is
    the floor. Keys and transcripts live in mode-600 env files, never in
    rows, logs, or chat.")
-  (status planned)
+  (implements "common/lib/runner_hygiene.ml"
+              "image/lib/run_primitive_identity.ml"
+              "image/lib/http_pages.ml"
+              "image/lib/session.ml"
+              "image/test/run_primitive_identity_test.ml"
+              "glochid/pp/habitat.ml"
+              "glochid/pp/supervisor.ml")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
+  (* agent note (|2026-12-06 IDENTITY BOUNDARY HARDENED + WIRED: shared pure
+     hygiene in common/lib/runner_hygiene.ml; boundary module in
+     image/lib/run_primitive_identity.ml. mint normalizes runner via
+     lowercase(trim) BEFORE checking empty or operator_identity (roerick),
+     rejects whitespace-only runner/instance_id/token_id, and requires finite
+     positive ttl_s + finite issued_at. ALLOWLIST separates (a) exact
+     todo/* kernel prims (get, rows, find-rows, create, update, update-field,
+     whoami, current-author, current-actor) from (b) high-level todo/* /
+     comments surface prims (todo/item/*, todo/comment/*, todo/event/*,
+     todo/flow-brief); make_allowlist refuses empty/blank lists and any
+     floor name. FLOOR: floor_denies is anchored directly to
+     Authz.capability_of_prim (exhaustive match denying Branch_move,
+     Branch_push, Code_persist, Deftype, Load_library, Token_own,
+     Token_other, Delegated_token_manage, User_admin, Retention_admin,
+     Promote_own, Reseed_main, Reseed_branch, Agent_session, Net_egress,
+     Bench) plus branch/sync Data_write prims (fork-data, merge-data,
+     abandon-data, lens/fork, sync/push*) and prefix/suffix families.
+     ENV & SECRET HYGIENE: check_env_file_mode_600 validates regular non-symlink
+     files (Unix.lstat + Unix.stat, rejecting st_perm land 0o077 <> 0);
+     redact & value_leaks_secret cover Bearer (space/tab), token=/token =,
+     JSON "token":"...", api_key=, apikey=, secret=, password=, and PEM
+     blocks. RUNTIME WIRING: image/lib/http_pages.ml (/api/prim) +
+     image/lib/session.ml (eval_under_rim) enforce Run_primitive_identity
+     when a runner gate is attached; glochid/pp/habitat.ml enforces
+     check_env_file_mode_600 on ~/.config/pricklypear/env; glochid/pp/
+     supervisor.ml validates runner identity on startup and redacts card
+     comments, run rows, evidence, and stderr logs. POLICY-5 stays OPEN
+     (roerick).|) *)
   (verify
-   (test "Spec section pp/borge/run-primitive.borg#identity is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
+   (test "image/test/run_primitive_identity_test.ml: the default allowlist names exactly the todo read/write + comment prims a run needs and denies every other prim; an empty allowlist is refused")
+   (test "Spec section pp/borge/run-primitive.borg#identity is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
+ )
 
  (section policy-register
   (doc "NAMED POLICY DECISIONS - the register of SET / PROPOSED / OPEN.

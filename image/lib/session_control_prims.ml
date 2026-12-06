@@ -1801,6 +1801,342 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("branch/defs", "need 1 branch ref", "bad-args")))));
 
+  (* (branch/tree) -> VStr JSON {edges:[{child, parent, ahead, ahead_new,
+     synced, clean}]}.
+     branching-ast-ergonomics branch-ops tree row: renders the forest from
+     [Store.forest_tree] (over [Branch_algebra.forest_face]), filtered to
+     branches readable by the caller. Denied for anonymous; server-only. *)
+  Primitives.register_server_only tbl "branch/tree"
+    (fun args ->
+      let denied =
+        match Authz.authorize t ~capability:Authz.Branch_read () with
+        | Ok () -> ""
+        | Error msg -> msg
+      in
+      if denied <> "" then
+        (raise (Pricklypear_lisp.Ast.Interp_error
+                  (Pricklypear_lisp.Ast.Prim_error ("branch/tree", denied, "denied"))))
+      else
+        match args with
+        | [] ->
+            let edges =
+              Store.forest_tree t.store
+              |> List.filter (fun (e : Branch_algebra.edge_counts) ->
+                     let child_owner, _ = split_branch_ref e.ed_child in
+                     branch_readable t child_owner)
+            in
+            let edge_json (e : Branch_algebra.edge_counts) : Yojson.Safe.t =
+              `Assoc
+                [ ("child", `String e.ed_child)
+                ; ("parent", `String e.ed_parent)
+                ; ("ahead", `Int e.ed_ahead)
+                ; ("ahead_new", `Int e.ed_ahead_new)
+                ; ("synced", `Int e.ed_synced)
+                ; ("clean", `Int e.ed_clean)
+                ]
+            in
+            Pricklypear_lisp.Ast.VStr
+              (Yojson.Safe.to_string
+                 (`Assoc [ ("edges", `List (List.map edge_json edges)) ]))
+        | _ ->
+            (raise (Pricklypear_lisp.Ast.Interp_error
+                      (Pricklypear_lisp.Ast.Prim_error
+                         ("branch/tree", "bad args (no args expected)", "bad-args")))));
+
+  (* (branch/delete ref) -> VStr JSON {"deleted": ref}.
+     branching-ast-ergonomics branch-ops delete row: removes an empty leaf
+     branch (0 own code, 0 children via [Branch_algebra.deletable]).
+     Refuses system/main, current checked-out branch, and other owners. *)
+  Primitives.register_server_only tbl "branch/delete"
+    (fun args ->
+      let denied =
+        match Authz.authorize t ~capability:Authz.Branch_move () with
+        | Ok () -> ""
+        | Error msg -> msg
+      in
+      if denied <> "" then
+        (raise (Pricklypear_lisp.Ast.Interp_error
+                  (Pricklypear_lisp.Ast.Prim_error ("branch/delete", denied, "denied"))))
+      else if t.agent_branch_lock then
+        (raise (Pricklypear_lisp.Ast.Interp_error
+                  (Pricklypear_lisp.Ast.Prim_error
+                     ("branch/delete",
+                      "branch/delete blocked: agent is locked to the current branch",
+                      "denied"))))
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr branch_ref ] ->
+            let owner, short = split_branch_ref branch_ref in
+            if not (branch_owner_authorized t owner) then
+              (raise (Pricklypear_lisp.Ast.Interp_error
+                        (Pricklypear_lisp.Ast.Prim_error
+                           ("branch/delete",
+                            Printf.sprintf "denied: branch %s is owned by %s"
+                              branch_ref owner,
+                            "denied"))))
+            else
+              (match
+                 Store.lookup_branch_id_by_name t.store ~owner ~name:short
+               with
+               | None ->
+                   (raise (Pricklypear_lisp.Ast.Interp_error
+                             (Pricklypear_lisp.Ast.Prim_error
+                                ("branch/delete",
+                                 "no such branch: " ^ branch_ref,
+                                 "not-found"))))
+               | Some branch_id ->
+                   if branch_id = Store.current_branch_id t.store then
+                     (raise (Pricklypear_lisp.Ast.Interp_error
+                               (Pricklypear_lisp.Ast.Prim_error
+                                  ("branch/delete",
+                                   "cannot delete the currently checked-out branch",
+                                   "failed"))))
+                   else
+                     (match Store.delete_branch t.store ~branch_id with
+                      | Error why ->
+                          (raise (Pricklypear_lisp.Ast.Interp_error
+                                    (Pricklypear_lisp.Ast.Prim_error
+                                       ("branch/delete", why, "failed"))))
+                      | Ok () ->
+                          Pricklypear_lisp.Ast.VStr
+                            (Yojson.Safe.to_string
+                               (`Assoc
+                                 [ ("deleted", `String (owner ^ "/" ^ short)) ]))))
+        | _ ->
+            (raise (Pricklypear_lisp.Ast.Interp_error
+                      (Pricklypear_lisp.Ast.Prim_error
+                         ("branch/delete", "bad args (need 1 branch ref)", "bad-args")))));
+
+  (* (branch/rename ref new-name) -> VStr JSON {"old": old_ref, "new": new_ref}.
+     branching-ast-ergonomics branch-ops rename row: renames a branch within
+     its owner namespace via [Branch_algebra.rename_ok]. *)
+  Primitives.register_server_only tbl "branch/rename"
+    (fun args ->
+      let denied =
+        match Authz.authorize t ~capability:Authz.Branch_move () with
+        | Ok () -> ""
+        | Error msg -> msg
+      in
+      if denied <> "" then
+        (raise (Pricklypear_lisp.Ast.Interp_error
+                  (Pricklypear_lisp.Ast.Prim_error ("branch/rename", denied, "denied"))))
+      else if t.agent_branch_lock then
+        (raise (Pricklypear_lisp.Ast.Interp_error
+                  (Pricklypear_lisp.Ast.Prim_error
+                     ("branch/rename",
+                      "branch/rename blocked: agent is locked to the current branch",
+                      "denied"))))
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr branch_ref;
+            Pricklypear_lisp.Ast.VStr new_name ] ->
+            let owner, short = split_branch_ref branch_ref in
+            if not (branch_owner_authorized t owner) then
+              (raise (Pricklypear_lisp.Ast.Interp_error
+                        (Pricklypear_lisp.Ast.Prim_error
+                           ("branch/rename",
+                            Printf.sprintf "denied: branch %s is owned by %s"
+                              branch_ref owner,
+                            "denied"))))
+            else
+              (match
+                 Store.lookup_branch_id_by_name t.store ~owner ~name:short
+               with
+               | None ->
+                   (raise (Pricklypear_lisp.Ast.Interp_error
+                             (Pricklypear_lisp.Ast.Prim_error
+                                ("branch/rename",
+                                 "no such branch: " ^ branch_ref,
+                                 "not-found"))))
+               | Some branch_id ->
+                   (match
+                      Store.rename_branch t.store ~branch_id
+                        ~new_name:(String.trim new_name)
+                    with
+                    | Error why ->
+                        (raise (Pricklypear_lisp.Ast.Interp_error
+                                  (Pricklypear_lisp.Ast.Prim_error
+                                     ("branch/rename", why, "failed"))))
+                    | Ok new_ref ->
+                        if Store.current_branch_id t.store = branch_id then
+                          t.manifest <-
+                            { t.manifest with
+                              Pricklypear_common.Manifest.branch_name = new_ref };
+                        Pricklypear_lisp.Ast.VStr
+                          (Yojson.Safe.to_string
+                             (`Assoc
+                               [ ("old", `String (owner ^ "/" ^ short))
+                               ; ("new", `String new_ref)
+                               ]))))
+        | _ ->
+            (raise (Pricklypear_lisp.Ast.Interp_error
+                      (Pricklypear_lisp.Ast.Prim_error
+                         ("branch/rename",
+                          "bad args (need ref + new-name)", "bad-args")))));
+
+  (* (branch/land pkg [name...]) -> VStr JSON {package, branch, landed, count}.
+     branching-ast-ergonomics branch-ops land row: apply vault bodies from
+     libs/<pkg>/lib.pp onto live system/main (admin-only + audited). *)
+  Primitives.register_server_only tbl "branch/land"
+    (fun args ->
+      let denied =
+        match Authz.authorize t ~capability:Authz.Reseed_main () with
+        | Error msg -> msg
+        | Ok () ->
+            if Authz.is_admin_or_bootstrap t then ""
+            else "reseed-package: requires admin"
+      in
+      if denied <> "" then
+        (raise (Pricklypear_lisp.Ast.Interp_error
+                  (Pricklypear_lisp.Ast.Prim_error ("branch/land", denied, "denied"))))
+      else
+        let parse_names rest =
+          let rec go acc = function
+            | [] -> Ok (List.rev acc)
+            | Pricklypear_lisp.Ast.VStr s :: tl ->
+                let s = String.trim s in
+                if s = "" then go acc tl else go (s :: acc) tl
+            | [ Pricklypear_lisp.Ast.VList items ] ->
+                go acc items
+            | _ -> Error "names must be strings"
+          in
+          go [] rest
+        in
+        match args with
+        | Pricklypear_lisp.Ast.VStr pkg :: rest -> (
+            let pkg = String.trim pkg in
+            if not (Loader.valid_library_name pkg) then
+              (raise (Pricklypear_lisp.Ast.Interp_error
+                        (Pricklypear_lisp.Ast.Prim_error
+                           ("branch/land",
+                            Printf.sprintf "invalid package name %S" pkg,
+                            "bad-args"))))
+            else
+              match parse_names rest with
+              | Error why ->
+                  (raise (Pricklypear_lisp.Ast.Interp_error
+                            (Pricklypear_lisp.Ast.Prim_error
+                               ("branch/land", why, "bad-args"))))
+              | Ok requested -> (
+                  let path = Loader.library_path pkg in
+                  match Loader.read_file path with
+                  | Error why ->
+                      (raise (Pricklypear_lisp.Ast.Interp_error
+                                (Pricklypear_lisp.Ast.Prim_error
+                                   ("branch/land", why, "not-found"))))
+                  | Ok src ->
+                      let forms =
+                        try
+                          Pricklypear_lisp.Reader.read_all
+                            (Loader.strip_line_comments src)
+                        with exn ->
+                          raise
+                            (Pricklypear_lisp.Ast.Interp_error
+                               (Pricklypear_lisp.Ast.Prim_error
+                                  ("branch/land",
+                                   "parse failed: " ^ Printexc.to_string exn,
+                                   "failed")))
+                      in
+                      let rec collect acc e =
+                        match Pricklypear_lisp.Eval.parse_top_define e with
+                        | Some { Pricklypear_lisp.Eval.name; body; doc } ->
+                            ( name,
+                              Pricklypear_lisp.Ast.expr_to_body_json body,
+                              doc )
+                            :: acc
+                        | None -> (
+                            match e with
+                            | Pricklypear_lisp.Ast.App
+                                ( Pricklypear_lisp.Ast.Var "defmacro",
+                                  [ Pricklypear_lisp.Ast.Var name;
+                                    params_expr; body_expr ] ) ->
+                                let stored =
+                                  Pricklypear_lisp.Ast.App
+                                    ( Pricklypear_lisp.Ast.Var "__macro__",
+                                      [ params_expr; body_expr ] )
+                                in
+                                ( name,
+                                  Pricklypear_lisp.Ast.expr_to_body_json stored,
+                                  None )
+                                :: acc
+                            | Pricklypear_lisp.Ast.App
+                                ( Pricklypear_lisp.Ast.Var ("begin" | "seq"),
+                                  inner ) ->
+                                List.fold_left collect acc inner
+                            | _ -> acc)
+                      in
+                      let all_defs =
+                        List.rev (List.fold_left collect [] forms)
+                      in
+                      let to_land =
+                        if requested = [] then all_defs
+                        else
+                          let missing =
+                            List.filter
+                              (fun req ->
+                                 not
+                                   (List.exists
+                                      (fun (n, _, _) -> String.equal n req)
+                                      all_defs))
+                              requested
+                          in
+                          if missing <> [] then
+                            raise
+                              (Pricklypear_lisp.Ast.Interp_error
+                                 (Pricklypear_lisp.Ast.Prim_error
+                                    ("branch/land",
+                                     Printf.sprintf
+                                       "not defined in %s: %s"
+                                       path (String.concat ", " missing),
+                                     "not-found")))
+                          else
+                            List.filter
+                              (fun (n, _, _) -> List.mem n requested)
+                              all_defs
+                      in
+                      let u = Prims_db_common.caller_username ~t () in
+                      match
+                        Store.land_vault_defs t.store ~pkg ~author:u to_land
+                      with
+                      | Error why ->
+                          ignore
+                            (Activity_ledger.push ~actor:u ~cls:"branch.land"
+                               ~target:
+                                 (Activity_ledger.path_target
+                                    (pkg ^ " -> system/main"))
+                               ~outcome:"failed" ());
+                          raise
+                            (Pricklypear_lisp.Ast.Interp_error
+                               (Pricklypear_lisp.Ast.Prim_error
+                                  ("branch/land", why, "failed")))
+                      | Ok landed ->
+                          ignore
+                            (Activity_ledger.push ~actor:u ~cls:"branch.land"
+                               ~target:
+                                 (Activity_ledger.path_target
+                                    (pkg ^ " -> system/main"))
+                               ~outcome:"ok" ());
+                          if
+                            landed <> []
+                            && Store.current_branch_id t.store
+                               = Store.system_main_id
+                          then (hooks.rehydrate) t;
+                          Pricklypear_lisp.Ast.VStr
+                            (Yojson.Safe.to_string
+                               (`Assoc
+                                 [ ("package", `String pkg)
+                                 ; ("branch", `String "system/main")
+                                 ; ( "landed",
+                                     `List
+                                       (List.map (fun n -> `String n) landed) )
+                                 ; ("count", `Int (List.length landed))
+                                 ]))))
+        | _ ->
+            (raise (Pricklypear_lisp.Ast.Interp_error
+                      (Pricklypear_lisp.Ast.Prim_error
+                         ("branch/land",
+                          "bad args (need package [name...])", "bad-args")))));
+
   (* (bench expr-string [n]) -> VFloat average microseconds per iteration.
      Parses once, warms up once, runs n times (default 1000) under a max
      budget so the bench loop itself never hits Budget_exceeded. Uses the
