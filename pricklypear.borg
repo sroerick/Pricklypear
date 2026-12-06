@@ -368,7 +368,7 @@
  )
  (section one-tree
   (doc "Book chapter — ONE BIG TREE storage substrate + typed nodes; full text inlined from borge/one-tree.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -478,7 +478,7 @@
  )
  (section local-first
   (doc "Book chapter — a local lens is a branch of the one tree whose root lives on the client (the pad detaches, roots independently, grafts back). Revisits prim-seam's 'no second store' hard-out: a lens is a governed branch with merge semantics, not an uncoordinated copy. Same Prim_call seam, same tree, offline-capable. Full text inlined from borge/local-first.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -928,7 +928,7 @@
  )
  (section row-type-public-visibility
   (doc "Book chapter — row-type public visibility as a declared, admin-written declaration table extending tree_is_seed_type, keeping the 016 single-source floor intact. Full text inlined from borge/row-type-public-visibility.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

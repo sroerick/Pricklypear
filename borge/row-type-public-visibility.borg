@@ -1,9 +1,10 @@
 (project pricklypear-row-type-public-visibility
  (doc "Migrated project spec: row-type public visibility (card 806d582c) design decision. Card 4eacdf4c moved the project specs into the borge tree; this chapter is the only copy.")
- (status partial)
+ (status implemented)
+ (* agent note (|2026-12-04: Implemented migration 055_data_public_types.sql (data_public_types table, STABLE tree_is_seed_type OR-extension, tree_datum_path data.shared routing), admin-gated declare-public-type / undeclare-public-type prims (rejecting anonymous, restricted/delegated, non-admin, and empty type names; classified WriteDb; registered in Primitives.prim_summary and Db_cost.tiers), rls_equivalence.sql declared-public parity check, and offline unit/gate suite row_type_public_visibility_test.ml. EVIDENCE: row_type_public_visibility_test.exe, prim_classification_test.exe, prim_gates_test.exe, spec_tree_test.exe, verify_plugins.sh, borge lint pp all exit 0. UNRUN: live Postgres execution of 055_data_public_types.sql and rls_equivalence.sql (requires running DB).|) *)
  (section spec
   (doc "The spec text, preserved unchanged from the pre-migration specs/row-type-public-visibility.md.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

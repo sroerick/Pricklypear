@@ -311,6 +311,10 @@ let write_db_prims = [
   "lens/fork";
   (* data spaces writes *)
   "space-create"; "space-add-member"; "space-admit"; "space-remove-member";
+  (* row-type public visibility (card 806d582c): declaration-table writes,
+     admin-gated at the prim — WriteDb so public routes / AI gates deny by
+     default, like the other data-plane write surfaces. *)
+  "declare-public-type"; "undeclare-public-type";
   (* media writes *)
   "media-put"; "media-put-raw"; "media-delete";
   (* branch-time writes *)

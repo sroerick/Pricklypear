@@ -149,13 +149,13 @@ let branch_status_conn (conn : Store_db.conn) ~(branch_id : string)
           "  FROM heads_base WHERE depth >= 1 AND (body->>'_tombstone') IS NULL "^
           "  ORDER BY kind, key, depth ASC "^
           "), own_fn AS ( "^
-          "  SELECT tree_enc_label(name) AS key FROM function_defs "^
+          "  SELECT tree_enc_label(name) AS key FROM " ^ Store_common.fn_rel () ^ " "^
           "  WHERE branch_id = $1 "^
           "), own_ty AS ( "^
-          "  SELECT tree_enc_label(name) AS key FROM type_defs "^
+          "  SELECT tree_enc_label(name) AS key FROM " ^ Store_common.ty_rel () ^ " "^
           "  WHERE branch_id = $1 "^
           "), own_rt AS ( "^
-          "  SELECT tree_enc_label(route) AS key FROM view_bindings "^
+          "  SELECT tree_enc_label(route) AS key FROM " ^ Store_common.rt_rel () ^ " "^
           "  WHERE branch_id = $1 "^
           "), keys AS ( "^
           "  SELECT kind, key FROM live_all "^
@@ -294,7 +294,7 @@ let lookup_function_on_branch (t : Store_db.t) ~(branch_id : string) ~(name : st
   | Some conn ->
       (try
       let sql =
-            "SELECT body::text, author, updated_at::text, doc FROM function_defs " ^
+            "SELECT body::text, author, updated_at::text, doc FROM " ^ Store_common.fn_rel () ^ " " ^
             "WHERE branch_id = $1 AND name = $2" in
           let rows =
             Store_db.exec conn
@@ -345,73 +345,82 @@ let promote_functions (t : Store_db.t) ~(source_id : string) ~(target_id : strin
       let n =
             List.fold_left
               (fun acc name ->
-                let src =
-                  lookup_function_on_branch t ~branch_id:source_id ~name
+                (* Phase 3 tree-truth promote: read from tree_function_defs and
+                   write directly to tree_nodes via Tree_store.upsert_fn (the
+                   055 reverse mirror keeps function_defs warm). Preserve target
+                   package provenance if already set, else inherit source's. *)
+                let src_sql =
+                  "SELECT body::text, author, doc, package FROM "
+                  ^ Store_common.fn_rel ()
+                  ^ " WHERE branch_id = $1 AND name = $2 LIMIT 1"
                 in
-                match src with
-                | None -> acc
-                | Some _ ->
-                    let sql =
-                      "INSERT INTO function_defs " ^
-                      "  (branch_id, name, body, author, doc, package) " ^
-                      "SELECT $1, name, body, author, doc, package " ^
-                      "FROM function_defs " ^
-                      "WHERE branch_id = $2 AND name = $3 " ^
-                      "ON CONFLICT (branch_id, name) DO UPDATE " ^
-                      "SET body = EXCLUDED.body, author = EXCLUDED.author, " ^
-                      "    doc = EXCLUDED.doc, " ^
-                      (* branching.package-provenance (audit 2026-10-05): keep
-                         the TARGET's existing package stamp when it has one —
-                         the source (a garden branch where the def was made by
-                         interactive define) is usually unstamped, and resetting
-                         to NULL dropped promoted internals out of
-                         package-bindings, which made pp-sync pull refuse the
-                         whole package (vault-vs-registry name anomaly). If the
-                         target has no stamp either, fall back to the source's. *)
-                      "    package = coalesce(function_defs.package, EXCLUDED.package), " ^
-                      "    updated_at = now() RETURNING name" in
-                    let rows =
-                      Store_db.exec conn
-                        ~params:[ Pgx.Value.of_string target_id;
-                                  Pgx.Value.of_string source_id;
-                                  Pgx.Value.of_string name ]
-                        sql
-                    in
-                    (if rows = [] then acc else acc + 1))
+                let rows =
+                  Store_db.exec conn
+                    ~params:[ Pgx.Value.of_string source_id;
+                              Pgx.Value.of_string name ]
+                    src_sql
+                in
+                match rows with
+                | [ [ body_c; author_c; doc_c; pkg_c ] ] -> (
+                    match Pgx.Value.to_string body_c, Pgx.Value.to_string author_c with
+                    | Some body_json, Some author ->
+                        let doc = Pgx.Value.to_string doc_c in
+                        let src_pkg = Pgx.Value.to_string pkg_c in
+                        let tgt_pkg =
+                          match
+                            Store_db.exec conn
+                              ~params:[ Pgx.Value.of_string target_id;
+                                        Pgx.Value.of_string name ]
+                              ("SELECT package FROM " ^ Store_common.fn_rel ()
+                               ^ " WHERE branch_id = $1 AND name = $2 LIMIT 1")
+                          with
+                          | [ [ c ] ] -> Pgx.Value.to_string c
+                          | _ -> None
+                        in
+                        let eff_pkg =
+                          match tgt_pkg with Some _ -> tgt_pkg | None -> src_pkg
+                        in
+                        (match
+                           Tree_store.upsert_fn ?package:eff_pkg conn
+                             ~branch_id:target_id ~name ~body_json ~author ~doc
+                         with
+                         | Ok _ -> acc + 1
+                         | Error _ -> acc)
+                    | _ -> acc)
+                | _ -> acc)
               0 names
           in
-          (* tmp/eval-fast-path: promote/fork-copy journal (scaffolding
-             direct writes; the mirror reaches tree_nodes). *)
-          let () =
-            List.iter
-              (fun name -> Def_journal.record_upsert ~branch_id:target_id ~name)
-              names
-          in
           (* branching.promote ROUTES TRAVEL WITH THEIR HANDLER:
-             upsert source view_bindings whose handler is a promoted name;
-             preserve visibility. Non-promoted handlers' routes stay put. *)
+             read source routes from tree_view_bindings and upsert onto target
+             via Tree_store.upsert_route (tree is truth). *)
           let () =
             List.iter
               (fun name ->
                 let sql =
-                  "INSERT INTO view_bindings " ^
-                  "  (branch_id, route, handler, visibility) " ^
-                  "SELECT $1, route, handler, " ^
-                  "       COALESCE(visibility, 'private') " ^
-                  "FROM view_bindings " ^
-                  "WHERE branch_id = $2 AND handler = $3 " ^
-                  "ON CONFLICT (branch_id, route) DO UPDATE " ^
-                  "SET handler = EXCLUDED.handler, " ^
-                  "    visibility = EXCLUDED.visibility"
+                  "SELECT route, handler, COALESCE(visibility, 'private') " ^
+                  "FROM " ^ Store_common.rt_rel () ^ " " ^
+                  "WHERE branch_id = $1 AND handler = $2"
                 in
-                let _ =
+                let rrows =
                   Store_db.exec conn
-                    ~params:
-                      [ Pgx.Value.of_string target_id
-                      ; Pgx.Value.of_string source_id
-                      ; Pgx.Value.of_string name ]
+                    ~params:[ Pgx.Value.of_string source_id
+                            ; Pgx.Value.of_string name ]
                     sql
                 in
+                List.iter
+                  (function
+                    | [ r_c; h_c; v_c ] -> (
+                        match Pgx.Value.to_string r_c, Pgx.Value.to_string h_c with
+                        | Some route, Some handler ->
+                            let visibility =
+                              Option.value ~default:"private" (Pgx.Value.to_string v_c)
+                            in
+                            ignore
+                              (Tree_store.upsert_route conn ~branch_id:target_id
+                                 ~route ~handler ~visibility)
+                        | _ -> ())
+                    | _ -> ())
+                  rrows;
                 (* tmp/eval-fast-path: promoted routes dirty the target. *)
                 Def_journal.record_routes ~branch_id:target_id;
                 ())
@@ -444,7 +453,7 @@ let inherited_fn_body_matches (conn : Store_db.conn) ~(branch_id : string)
     let sql =
       Store_common.chain_sql ~anchor:"(SELECT parent_id FROM branches WHERE id = $1::uuid)"
         ("SELECT fd.body::text = $3::jsonb::text " ^
-      "FROM function_defs fd JOIN chain c ON fd.branch_id = c.id " ^
+      "FROM " ^ Store_common.fn_rel () ^ " fd JOIN chain c ON fd.branch_id = c.id " ^
       "WHERE fd.name = $2 ORDER BY c.depth ASC LIMIT 1") in
     (match
        Store_db.exec conn
@@ -501,26 +510,13 @@ let persist_function (t : Store_db.t) (name : string)
                  "[store] persist_function unpin-on-sync error: %s\n"
                  (Printexc.to_string exn))
           else
-          (* tree is truth; reverse trigger mirrors to table. Package
-             provenance is scaffolding-only — stamped on function_defs
-             directly since the tree node envelope has no package field. *)
+          (* tree is truth (Phase 3); package provenance lives in
+             tree_nodes.payload and mirrors to function_defs via 055. *)
             let _ =
-              Tree_store.upsert_fn conn ~branch_id:t.branch_id ~name
+              Tree_store.upsert_fn ?package conn ~branch_id:t.branch_id ~name
                 ~body_json ~author ~doc
             in
-            (match package with
-             | None -> ()
-             | Some pkg ->
-                 let sql =
-                   "UPDATE function_defs SET package = $3 " ^
-                   "WHERE branch_id = $1 AND name = $2" in
-                 let _ =
-                   Store_db.exec conn
-                     ~params:[ Pgx.Value.of_string t.branch_id;
-                               Pgx.Value.of_string name;
-                               Pgx.Value.of_string pkg ]
-                     sql in
-                 ())
+            ()
     with exn -> Store_db.reraise ~op:"persist_function" exn)
 
 (** Visible docstring for [name], or None. *)
@@ -1500,24 +1496,20 @@ let diverged_fn_bodies (conn : Store_db.conn) ~(source_id : string)
         | None -> Error (what ^ ": null body"))
     | _ -> Error (what ^ ": no row")
   in
-  (* ours: the source's own pin row. *)
+  (* ours: the source's own pin row (tree_function_defs projection). *)
   let ours =
     one ~what:(name ^ ": own pin")
-      "SELECT body::text FROM function_defs WHERE branch_id = $1 AND name = $2"
+      ("SELECT body::text FROM " ^ Store_common.fn_rel () ^ " WHERE branch_id = $1 AND name = $2")
       [ Pgx.Value.of_string source_id; Pgx.Value.of_string name ]
   in
-  (* theirs: parent-chain live body, closest depth wins (mirrors p_res;
-     read from the function_defs mirror — tree_nodes carries only the
-     hash, not the body, and the 009 reverse trigger keeps the mirror
-     in lockstep with tree live rows; fn deletes remove the mirror row
-     too, so the JOIN is live-only, tombstone-free). *)
+  (* theirs: parent-chain live body, closest depth wins (tree_function_defs). *)
   let theirs =
     one ~what:(name ^ ": parent body")
       (Store_common.chain_sql
          (", anc AS ( " ^
           "  SELECT c.depth, fd.body " ^
           "  FROM chain c " ^
-          "  JOIN function_defs fd ON fd.branch_id = c.id " ^
+          "  JOIN " ^ Store_common.fn_rel () ^ " fd ON fd.branch_id = c.id " ^
           "  WHERE c.depth >= 1 AND fd.name = $2 " ^
           ") SELECT body::text FROM anc ORDER BY depth ASC LIMIT 1"))
       [ Pgx.Value.of_string source_id; Pgx.Value.of_string name ]
@@ -1578,55 +1570,29 @@ let merge_diverged_fn (conn : Store_db.conn) (hook : merge3_hook)
       | Error lines ->
           Error (List.map (fun l -> Printf.sprintf "%s: %s" name l) lines)
       | Ok merged_json ->
-          (* Upsert the MERGED body into the target: author/doc/package
-             ride from the source row (same carry-over as the ahead-copy
-             upsert); updated_at = now() — this is a new target write,
-             not a copy of the source's timestamp. *)
-          let upsert_sql =
-            "INSERT INTO function_defs " ^
-            "  (branch_id, name, body, author, doc, package, updated_at) " ^
-            "SELECT $1, s.name, $4::jsonb, s.author, s.doc, s.package, now() " ^
-            "FROM function_defs s " ^
-            "WHERE s.branch_id = $2 AND s.name = $3 " ^
-            "ON CONFLICT (branch_id, name) DO UPDATE " ^
-            "  SET body = EXCLUDED.body, author = EXCLUDED.author, " ^
-            "      doc = EXCLUDED.doc, package = EXCLUDED.package, " ^
-            "      updated_at = EXCLUDED.updated_at " ^
-            "RETURNING name" in
-          let rows =
+          (* Phase 3 tree-truth merge: read source metadata from
+             tree_function_defs, write merged body directly to target via
+             Tree_store.upsert_fn, and unbind source pin via Tree_store.delete_fn. *)
+          let meta_rows =
             Store_db.exec conn
-              ~params:[
-                Pgx.Value.of_string target_id;
-                Pgx.Value.of_string source_id;
-                Pgx.Value.of_string name;
-                Pgx.Value.of_string merged_json;
-              ]
-              upsert_sql
+              ~params:[ Pgx.Value.of_string source_id; Pgx.Value.of_string name ]
+              ("SELECT author, doc, package FROM " ^ Store_common.fn_rel ()
+               ^ " WHERE branch_id = $1 AND name = $2 LIMIT 1")
           in
-          if rows = [] then
-            Error
-              (conflict_line
-                 "source pin row vanished mid-merge; merged body not applied")
-          else
-            (* Unbind the source pin, revealing the merged body (same
-               machinery as pull: delete_fn journals the remove inside;
-               idempotent — an absent row is already the reveal state).
-               The FD row is deleted EXPLICITLY, not via the 009 reverse
-               mirror: the merged-body upsert above queued a forward
-               (table->tree) trigger whose transaction-scoped guard
-               (pp.tree_mirror, set at commit before this delete's
-               reverse trigger fires) would suppress the mirror's fd
-               delete for the whole transaction. *)
-            let _ =
-              Store_db.exec conn
-                ~params:[
-                  Pgx.Value.of_string source_id;
-                  Pgx.Value.of_string name;
-                ]
-                "DELETE FROM function_defs WHERE branch_id = $1 AND name = $2"
-            in
-            let _ = Tree_store.delete_fn conn ~branch_id:source_id ~name in
-            Ok name)
+          (match meta_rows with
+           | [ [ author_c; doc_c; pkg_c ] ] ->
+               let author = Option.value ~default:"system" (Pgx.Value.to_string author_c) in
+               let doc = Pgx.Value.to_string doc_c in
+               let package = Pgx.Value.to_string pkg_c in
+               ignore
+                 (Tree_store.upsert_fn ?package conn ~branch_id:target_id
+                    ~name ~body_json:merged_json ~author ~doc);
+               ignore (Tree_store.delete_fn conn ~branch_id:source_id ~name);
+               Ok name
+           | _ ->
+               Error
+                 (conflict_line
+                    "source pin row vanished mid-merge; merged body not applied")))
 
 (* ---- branch diff (branching.diff) ---- *)
 
@@ -1736,9 +1702,9 @@ let merge_branch ?merge3 (t : Store_db.t) ~(source_id : string)
               end
               else begin
                 let sql =
-                  "SELECT s.name FROM function_defs s " ^
+                  "SELECT s.name FROM " ^ Store_common.fn_rel () ^ " s " ^
                   "WHERE s.branch_id = $1 AND NOT EXISTS ( " ^
-                  "  SELECT 1 FROM function_defs x " ^
+                  "  SELECT 1 FROM " ^ Store_common.fn_rel () ^ " x " ^
                   "  WHERE x.branch_id = $2 AND x.name = s.name " ^
                   "  AND x.body IS NOT DISTINCT FROM s.body) " ^
                   "ORDER BY s.name" in
@@ -1754,34 +1720,33 @@ let merge_branch ?merge3 (t : Store_db.t) ~(source_id : string)
                  [], [] (* no shared base: no conflict report *))
               end
             in
-            (* Upsert only the ahead names by copy (per-name loop keeps
-               binding simple; merge sets are branch-scale, tens of
-               rows). Merged diverged names were ALREADY upserted with
-               their merged body by [merge_diverged_fn] — they must NOT
-               go through the copy loop, which would overwrite the
-               merged body with the source's pre-merge body. *)
+            (* Phase 3 tree-truth merge copy: read ahead names from
+               tree_function_defs and upsert onto target via Tree_store.upsert_fn. *)
             let count =
               List.fold_left
                 (fun acc name ->
-                  let sql =
-                    "INSERT INTO function_defs " ^
-                    "  (branch_id, name, body, author, doc, package, updated_at) " ^
-                    "SELECT $1, name, body, author, doc, package, updated_at " ^
-                    "FROM function_defs " ^
-                    "WHERE branch_id = $2 AND name = $3 " ^
-                    "ON CONFLICT (branch_id, name) DO UPDATE " ^
-                    "  SET body = EXCLUDED.body, author = EXCLUDED.author, " ^
-                    "      doc = EXCLUDED.doc, package = EXCLUDED.package, " ^
-                    "      updated_at = EXCLUDED.updated_at " ^
-                    "RETURNING name" in
-                  let rows =
+                  let src_rows =
                     Store_db.exec conn
-                      ~params:[ Pgx.Value.of_string target_id;
-                                Pgx.Value.of_string source_id;
+                      ~params:[ Pgx.Value.of_string source_id;
                                 Pgx.Value.of_string name ]
-                      sql
+                      ("SELECT body::text, author, doc, package FROM "
+                       ^ Store_common.fn_rel ()
+                       ^ " WHERE branch_id = $1 AND name = $2 LIMIT 1")
                   in
-                  if rows = [] then acc else acc + 1)
+                  match src_rows with
+                  | [ [ body_c; author_c; doc_c; pkg_c ] ] -> (
+                      match Pgx.Value.to_string body_c, Pgx.Value.to_string author_c with
+                      | Some body_json, Some author ->
+                          let doc = Pgx.Value.to_string doc_c in
+                          let package = Pgx.Value.to_string pkg_c in
+                          (match
+                             Tree_store.upsert_fn ?package conn
+                               ~branch_id:target_id ~name ~body_json ~author ~doc
+                           with
+                           | Ok _ -> acc + 1
+                           | Error _ -> acc)
+                      | _ -> acc)
+                  | _ -> acc)
                 0 names
             in
             let count = count + List.length merged_names in
