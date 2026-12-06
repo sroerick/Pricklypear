@@ -17,6 +17,18 @@ let register (t : t) (tbl : Primitives.t) : unit =
           (Pricklypear_lisp.Ast.Interp_error
              (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
   in
+  let gate_wake_rate op =
+    let actor = Authz.effective_username t in
+    match Security_mid.record_provider_call ~actor ~kind:op () with
+    | Ok () -> ()
+    | Error msg ->
+        ignore
+          (Activity_ledger.push ~actor ~cls:"quota.exceeded"
+             ~target:(Activity_ledger.path_target op) ~outcome:"denied" ());
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
+  in
   (* Durable agent sessions (ai-authoring.agent-portal). *)
   Primitives.register tbl "agent-session-new"
     (fun args ->
@@ -32,6 +44,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "agent-say"
     (fun args ->
       gate_agent "agent-say";
+      gate_wake_rate "agent-say";
       match args with
       | [ Pricklypear_lisp.Ast.VStr sid; Pricklypear_lisp.Ast.VStr prompt ] ->
           Agent_tools.agent_say t ~session_id:sid ~prompt ()
@@ -72,6 +85,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "agent"
     (fun args ->
       gate_agent "agent";
+      gate_wake_rate "agent";
       match args with
       | [ Pricklypear_lisp.Ast.VStr seed;
           Pricklypear_lisp.Ast.VStr prompt ] ->
@@ -82,6 +96,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "agent-task"
     (fun args ->
       gate_agent "agent-task";
+      gate_wake_rate "agent-task";
       match args with
       | [ Pricklypear_lisp.Ast.VStr prompt ] ->
           Agent_tools.agent_task t ~prompt ()

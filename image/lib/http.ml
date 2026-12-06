@@ -1596,6 +1596,8 @@ let routes : route list =
     (* ---- branches / bindings / types / timing ---- *)
     rt "branches" [ `GET ] (Exact "/branches")
       (fun env -> launch env (fun session -> branches_page session env.reqd));
+    rt "branches-tree" [ `GET ] (Exact "/branches/tree")
+      (fun env -> launch env (fun session -> branches_tree_page session env.reqd));
     rt "changes" [ `GET ] (Exact "/changes")
       (fun env -> launch env (fun session -> changes_page session env.reqd));
     rt "branches-checkout" [ `POST ] (Exact "/branches/checkout")
@@ -1603,6 +1605,10 @@ let routes : route list =
         launch env (fun session -> branches_checkout session env.reqd));
     rt "branches-fork" [ `POST ] (Exact "/branches/fork")
       (fun env -> launch env (fun session -> branches_fork session env.reqd));
+    rt "branches-delete" [ `POST ] (Exact "/branches/delete")
+      (fun env -> launch env (fun session -> branches_delete session env.reqd));
+    rt "branches-rename" [ `POST ] (Exact "/branches/rename")
+      (fun env -> launch env (fun session -> branches_rename session env.reqd));
     rt "branches-unoverride" [ `POST ] (Exact "/branches/unoverride")
       (fun env ->
         launch env (fun session -> branches_unoverride session env.reqd));

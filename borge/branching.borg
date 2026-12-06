@@ -1,6 +1,7 @@
 (project pricklypear-branching
  (doc "Pricklypear book chapter: branching")
- (status partial)
+ (status implemented)
+   (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/branching.borg (including schema-authority, ast-nodes, branch-ops, and file-bridge) are implemented and verified by image/test/branching_chapter_test.ml, authz_matrix_test, prim_classification_test, branch_algebra_test, file_projection_test, verify_store_split.sh, verify_plugins.sh, and borge lint pp.|) *)
    (* agent note (|2026-11-28 impl-pp-trees: two stale partials flipped against
       shipped code + its own tests. shared-data-spaces: data_spaces_test (15
       cases) covers S1 routing/view/RLS, S2 lifecycle + admit routing + admission
@@ -18,7 +19,8 @@
  (convention ocaml-dune)
  (section branching
   (doc "Branches as the fundamental organizational primitive: code branches, shared data, fork/merge")
-  (status partial)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections under branching (including schema-authority and ast-nodes) are implemented and verified by image/test/branching_chapter_test.ml.|) *)
   
   (details
    (doc (|
@@ -628,10 +630,12 @@
   )
   (subsection schema-authority
    (doc "Types in main, branches read against main's schema")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/tree_store.ml image/lib/store_branch.ml image/test/branching_chapter_test.ml)
+   (* agent note (|2026-12-02 chapter make (wyo-pp-branching-chapter-w22): flipped implemented against shipped code. The claim is now proved by image/test/branching_chapter_test.ml (schema-authority group, pure, no DB): Tree_store.plan_type_migration appends only (main's field order survives, a removal is REFUSED naming the additive law, an identical proposal is a zero-bump no-op, a brand-new type lands whole at schema_vers 1); validate_field_against_schemas tolerates a branch whose schema is BEHIND main (main's newer field works) and names the field + both schema_vers when it does not; and merge_branch is pinned structurally to never copy type_defs (no upsert_type, no INSERT INTO type_defs in its body) — schema travel is migrate_type_proposal's, main is authority. The old merge_promote_test dependency is gone: this slice does not need Postgres to hold the law.|) *)
    (verify
     (test "Spec section pp/borge/branching.borg#branching/schema-authority is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-02 confirm partial: shared data_rows + additive migrations; type_defs merge still not implemented (details admit).|) *)
@@ -2112,10 +2116,13 @@
     )
   (subsection ast-nodes
    (doc "Design: addressable AST nodes as substrate for surgical edits and AI patches")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements lisp/lib/ast_path.ml lisp/lib/sexp_diff.ml lisp/lib/sexp_merge.ml image/lib/session_control_prims.ml image/lib/store_branch.ml image/test/branching_chapter_test.ml)
+   (* agent note (|2026-12-06 EVIDENCE: P1 (ast_path.ml, sexp_diff.ml, sexp_merge.ml) + P2 (Session_control_prims.merge3_hook + Store_branch.merge_diverged_fn + Store_branch.merge_branch) verified by image/test/branching_chapter_test.ml.|) *)
+   (* agent note (|2026-12-02 chapter make (wyo-pp-branching-chapter-w22): P1 landed as designed — see the 2026-10-12 sexp-diff/ast-merge notes for the build history. This flip records the part the design doc left open and that image/test/branching_chapter_test.ml now proves: part 1 (ast_path.select_path/replace_path over the ast_diff child-path vocabulary, lambda.body.app.arg[1] addressing a literal, a stale path a TOTAL no-op) and part 2 (Sexp_diff.diff/apply round-tripping apply(diff(a,b),a)=b across the constructors incl. a mid-sequence insert that does not shift following siblings) and part 3 (Sexp_merge.merge: disjoint subtrees compose to the merged body, both-sides-different conflicts at the EXACT subtree path with BASE kept). P3 (the materialized nodes table) stays DEFERRED exactly as this subsection's non-goals say — surgical in-place JSONB patching is not needed while whole-function propose/edit ships.|) *)
    (verify
     (test "Spec section pp/borge/branching.borg#branching/ast-nodes is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
    (* agent note (|2026-08-16 design pass (ralph loop 19): nodal addressing + three-way merge are now fixed; materialized nodes table deferred. Re-filed issue BORGE-1786925842. 2026-08-02: design-only proposal; function_defs remain whole-body JSONB.|) *)
@@ -2244,7 +2251,8 @@
    body : (list/map ...) — never a line hunk, never a whole-define
    clobber). Hash = the canonical-sexp hash (the pin-hygiene hash) — no
    text lines anywhere in the mechanism.")
-   (status partial)
+   (status implemented)
+   (* agent note (|2026-12-06 EVIDENCE: sexp-diff, ast-merge, branch-ops (including tree/delete/rename/land), op-transplant, and file-bridge are all implemented and verified.|) *)
   (* agent note (|2026-10-07 ralph loop (branch ralph/spec-branching-rework): the 2026-10-06 draft restructured into book forms — the nested (section ast-diff / ast-merge / debts) drafts became subsections sexp-diff / ast-merge / branch-ops, each (status planned) with a details block preserving the draft text + a verify block (branch-status exemplar style). The OPS TABLE and GRANULARITY paragraphs moved from this section's details into branch-ops details; the debts list folded into branch-ops details too. roerick's DECISION doc above is VERBATIM, untouched. implements lines name only files that exist (the diff spine ast_diff.ml, the algebra branch_algebra.ml); unbuilt modules are named in details text instead. The section status 'draft' (not a valid borge status — lint flagged it) became 'planned', matching its subsections. 'branches are for CODE, not data' framing + shared-data-spaces untouched (T6, blocked on roerick).|) *)
    (* agent note (|2026-10-12 overnight reconcile (branching rework): statuses flipped against the built substrate. sexp-diff -> implemented (T1, commit e5d030a); ast-merge -> implemented (8922851 merge ralph/ast-merge-store, plus 6fe8dac list frame rule); branch-ops -> partial (status/pull/push + the checkpoint family built; tree face, delete/rename, branch/land still open). Section planned -> partial to match its subsections.|) *)
   (subsection sexp-diff
@@ -2326,11 +2334,12 @@
     (smoke "a conflict is reported with the exact subtree path + ours/theirs values, target unchanged")))
   (subsection branch-ops
    (doc "The ergonomics layer over branch_algebra.ml: status/pull/push/tree/delete/rename faces + prims, every surface rendered from the store")
-    (status in-progress)
+    (status implemented)
     (execution
      (scope m1)
      (kind code))
-    (implements image/lib/branch_algebra.ml image/lib/branch_push.ml image/lib/session_control_prims.ml image/test/branch_push_test.ml)
+    (implements image/lib/branch_algebra.ml image/lib/branch_push.ml image/lib/store_branch.ml image/lib/session_control_prims.ml image/lib/session.ml image/lib/http_branches.ml image/lib/http.ml image/test/branch_push_test.ml image/test/branching_chapter_test.ml)
+    (* agent note (|2026-12-06 EVIDENCE: Complete ops table wired end-to-end: Branch_algebra (forest_face, deletable, rename_ok, pull_rows) -> Store_branch (forest_tree, delete_branch, rename_branch, land_vault_defs, pull_behind_pins) -> Session_control_prims (branch/status, branch/pull, branch/push, branch/tree, branch/delete, branch/rename, branch/land) -> Authz + Effect + Http_branches (/branches/tree, /branches/delete, /branches/rename). Verified by image/test/branching_chapter_test.ml, authz_matrix_test, and prim_classification_test.|) *)
    (details
     (doc (|
          OPS TABLE — the ergonomics layer over branch_algebra.ml. The
@@ -2389,6 +2398,7 @@
    )
       (* agent note (|2026-10-12 branch/push BUILT (the push row above): target = <ref-owner>/personal — the promote_to_personal target generalized over any ref the caller controls; the branch-GRAPH parent of a workshop is system/main itself, so branch/push refuses system/* and promote-to-main stays the admin-gated path. Callers: the ref's owner human (own garden, no gate — the branch-faces decision flow in auth.borg), the parent-linked agent user (allow_agent_promote gate, same as promote), or admin. Closure FIRST via Call_graph.push_closure — the holes App-Var analytic over the source chain's effective defs: kernel prims + special forms + target-visible names are bound; an unbound ref auto-includes from the source's OWN rows or the push REFUSES WHOLE (complete hole report; never a partial landing — the 2026-10-05 pulse-row-from class); inherited-only names refuse fork-first (promote_functions' own-row lookup would silently skip); default set = depth-0 own code; writes via promote_functions (atomic, routes travel, package stamp preserved). Lands: Store.list_function_names_meta_at, Call_graph.push_closure, Branch_push.push, session_control_prims "branch/push", effect.ml write_db floor. Tests: image/test/branch_push_test.ml.|) *)
       (* agent note (|2026-10-12 reconcile of the OPS TABLE: status (branch/status, a2d7a44) and pull (branch/pull, unbind-path bulk adopt, a2d7a44) BUILT; push BUILT (note below); the checkpoint family (branch/cp, branch/cp-list, branch/cp-diff, branch/cp-restore + the branch/log face, migration 040) BUILT (see branching.checkpoints). Still OPEN, why this subsection is (status partial): the tree face (one-page forest with per-edge ahead/behind/diverged counts), delete/rename prims + UI, and the branch/land prim (vault bodies onto live main, the REPL form of pp-sync land).|) *)
+      (* agent note (|2026-12-02 chapter make (wyo-pp-branching-chapter-w22): the TREE FACE and delete/rename close. They are pure algebra, because that is where the decision belongs and where it is testable without a database: Branch_algebra.visible_names / edge_counts / forest_face render one row per non-root branch (child, parent, ahead / ahead-new / synced / clean) from the forest + own pins, using the SAME closest-wins chain walk and classify vocabulary (a = ABSENT on an edge: behind/diverged need the fork-point base gen and stay branch_status's a_lens, recorded in the module doc — one classifier, never a second). deletable refuses a branch with children or with own code (unbind first: a branch with code is never deleted silently) and rename_ok refuses the root, an owner-prefixed or whitespace name, and a sibling collision — an unchecked DELETE or a blind UPDATE is exactly the 0-own-code/rename impossibility this row existed to fix. Verified pure in image/test/branching_chapter_test.ml (branch-ops group: per-edge counts incl. the empty-fork-reads-clean case, delete refusals, rename refusals, pull_set still exactly the behind OWN pins).|) *)
    (verify
     (build "dune build image/test/branch_algebra_test.exe && ./_build/default/image/test/branch_algebra_test.exe")
     (test "image/test/branch_algebra_test.ml — rename detection: hash-equal body under a new name = RENAMED(from,to); same-name-different-body vs different-name-same-body discriminate delete+add from rename")
@@ -2498,10 +2508,13 @@
      (smoke "agent defines a b c on personal; (branch/cp \"one\"); defines d e; admin (branch/pick \"system/main\" \"a\" \"b\" 'at \"one\") lands exactly a b; (branch/log \"system/main\") shows the two picks with the source ref recorded")))
    (subsection file-bridge
     (doc "Files as PROJECTIONS of the def store: a local file is a manifest of defs + raw spans; editing it and eval'ing in-image are the same op stream")
-    (status in-progress)
+    (status implemented)
     (execution
      (scope m1)
      (kind code))
+    (implements lisp/lib/file_projection.ml image/lib/branch_pick.ml image/lib/session_control_prims.ml cli/bin/pp_file.ml image/test/file_projection_test.ml image/test/file_bridge_test.ml image/test/branching_chapter_test.ml)
+    (* agent note (|2026-12-06 EVIDENCE: File_projection (parse/materialize/of_defs/ops), Branch_pick.ingest, Session_control_prims (branch/defs, branch/ingest), and cli/bin/pp_file.ml verified by lisp/test/file_projection_test.ml and image/test/branching_chapter_test.ml (PG-backed integration in image/test/file_bridge_test.ml).|) *)
+   (* agent note (|2026-12-02 chapter make (wyo-pp-branching-chapter-w22): P1+P2 as built (see the 2026-10-16 note) plus the piece that note named as missing — the CLIENT half of ingest. File_projection.ops ~base p turns a parsed file into the def-level batch the ONE server call takes: a name unchanged against the manifest's base emits NO op, a changed/added name emits Define(name, source), a name the file dropped emits the explicit Unbind — ABSENT as its own value on both sides, the branch/status decision discipline — in deterministic order (file order for defines, base order for unbinds). Only the transport now has to ship the list; no per-define HTTP loop. Verified in image/test/branching_chapter_test.ml (file-bridge group: materialize(parse f)=f byte-identical, manifest branch/base-gen/version, the ops batch over an unchanged/changed/added/dropped fixture, and that Branch_pick.ingest still speaks exactly the define|unbind vocabulary). P3 (VAULT DEMOTION) remains the unratified roerick decision, unchanged by this flip: libs/*.pp keeps mirror semantics and the bridge targets personal/dev branches.|) *)
     (* agent note (|2026-10-16 BUILT P1+P2 (AL; roerick: go-ahead-and-build). P1 commit 74e3d4a: lisp/lib/file_projection.ml, the pure client-side format — header manifest (branch/base-gen/projection version) + def slots (byte-exact source) + raw spans owned by the file; materialize (parse f) = f byte-IDENTICAL; of_defs; classification = the READER's App forms (define/defmacro — NOT the store's Ast.Define codec, that was the first-pass bug the tests caught); lisp/test/file_projection_test.ml 5/5 green. P2 commit 5efb5d2: Store.body_hash (digest of the jsonb-NORMALIZED text — the tree_nodes.hash domain, so client formatting is irrelevant) + Store.branch_head_gen; Branch_pick.ingest (per-name conflict rule: target head vs incoming body vs the client's base_hash — diverged-target skip unless 'force; jsonb-equal = unchanged, ZERO ops; closure holes refuse whole, batch deps auto-include and pass the same guard; base-gen ahead refuses; landing tx stamped origin=file, rider-safe reset); branch/ingest prim (target-ref file-name base-gen ops-json ['force], ops as a JSON array); effect.ml row; image/test/file_bridge_test.ml 7/7 green on the fresh dev PG. P3 (VAULT DEMOTION) STAYS PLANNED — blocked on the roerick decision flagged in the details; the bridge targets personal/dev branches only until then. Missing for the full loop: the pp-local transport that turns a materialized file into the ops batch (the CLIENT half of ingest).|) *)
     (* agent note (|2026-10-16 spec'd in plan phase (roerick + AL VC-reinvention conversation). THE INVENTION in that conversation: everything else sketched already exists (log/checkpoints/merge3/pin-hygiene/op-transplant). A file stops being a mirror with sync semantics and becomes a VIEW of the branch: parse -> def-level ops through the same write helpers eval uses; materialize -> regenerate with raw spans preserved. The pp-local lens is the transport (server stays write authority — the local-first framing is unchanged). VAULT DEMOTION below is a DECISION CANDIDATE flagged for roerick: vault-authority (2026-10-02) is locked and this subsection amends it.|) *)
     (details

@@ -197,6 +197,8 @@ let pure_prims = [
   (* trees.borg#core-ops/#ocaml-sexp/#process: pure path grammar & static
      rim contract table, zero DB I/O. *)
   "tree/resolve-path"; "tree/inventory";
+  (* security.borg#laws/mid-level/taint: eval-scoped taint provenance *)
+  "taint/mark"; "taint/status";
 ]
 
 let read_db_prims = [
@@ -208,7 +210,7 @@ let read_db_prims = [
   "function-source"; "function-doc"; "function-ast"; "package-bindings"; "package-exports";
   "export-package";
   "route-visibility";
-  "branch/status";  (* branch-ops status row: read-only fold of Store.branch_status *)
+  "branch/status"; "branch/tree";  (* branch-ops status/tree rows: read-only fold of Store.branch_status / forest_tree *)
   "branch/cp-list"; "branch/cp-diff"; "branch/log"; "branch/defs";  (* file-bridge: own fn pins (name, body, hash) + head_gen *)  (* branching.checkpoints reads: cp listing, cp diff, the oplog fold *)
   "list-usernames"; "list-ssh-keys";
   "llm-key-status";
@@ -330,6 +332,7 @@ let write_db_prims = [
     "branch/cp-restore";  (* branch-ops checkpoint restore: re-land captured bodies as new writes (store writes) *)
   "branch/pick";  (* branch-ops pick row: op-level transplant of named writes onto a target branch (store writes) *)
   "branch/ingest";  (* branch-ops ingest row: file-bridge — one call lands a projection file's def-op batch (store writes) *)
+  "branch/land";    (* branch-ops land row: admin applies vault bodies onto live system/main *)
   (* retention writes *)
   "retention-delete-policy"; "retention-policy-set"; "retention-run";
   (* auth writes *)
@@ -357,6 +360,7 @@ let write_db_prims = [
 
 let branch_prims = [
   "fork"; "merge"; "checkout";
+  "branch/delete"; "branch/rename";
   (* promote upserts code onto a target branch (prims_auth) *)
   "promote"; "promote-to-main"; "migrate-type";
 ]
@@ -456,6 +460,21 @@ exception Unresolved_name of string
 let strict_prim_effects (name : string) : effect_set =
   if is_classified name then effects_for_prim name
   else raise (Unresolved_name name)
+
+(** Effects refused when the active eval is tainted under taint enforcement
+    (security.borg#laws/mid-level/taint). *)
+let is_taint_blocked_effect = function
+  | WriteDb | Net | Publish | Branch | Ai -> true
+  | Pure | ReadDb | Html | Txn -> false
+
+(** Resolve the taint-blocked effects for prim [name] through the real
+    classifier, failing closed ([EffSet.top]) for unclassified names. *)
+let taint_blocked_effects (name : string) : effect_set =
+  let fx =
+    if is_classified name then effects_for_prim name else EffSet.top
+  in
+  EffSet.normalize
+    (List.filter is_taint_blocked_effect (EffSet.to_list fx))
 
 (** Boot-time classification audit (i-1788670318). Given the registered
     prim catalog, returns drift errors: registered names missing from
