@@ -623,6 +623,19 @@
    ../../libs/layout/lib.pp ../../libs/pads/lib.pp ../../libs/hello/lib.pp)
  (libraries pricklypear-image pricklypear-lisp alcotest yojson))
 
+; Behavioral tests for borge/filmstrip.borg#filmstrip-shell/roadmap-tiers:
+; loads libs/std, html, css, lookbook, structed, layout, pads, and filmstrip
+; into Pricklypear_lisp.Eval and verifies shared workspace pad-tree lowering
+; across HTML, scene JSON, and ANSI terminal (with quarantine, focus/sel,
+; host seams, and twin-pane verify). No DB.
+(test
+ (name filmstrip_roadmap_test)
+ (modules filmstrip_roadmap_test)
+ (deps ../../libs/std/lib.pp ../../libs/html/lib.pp ../../libs/css/lib.pp
+   ../../libs/lookbook/lib.pp ../../libs/structed/lib.pp
+   ../../libs/layout/lib.pp ../../libs/pads/lib.pp ../../libs/filmstrip/lib.pp)
+ (libraries pricklypear-image pricklypear-lisp pricklypear-pure-prims alcotest yojson mirage-crypto-rng.unix))
+
 ; Bumpers end-to-end session tests (borge/bumpers.borg#discovery-surfaces and
 ; #notice-budget): (help) orientation loop, error hints, <=2 cap, once-per-tip,
 ; eval-count taper, and 3-tier quiet mode (request > session (quiet!) > durable).
