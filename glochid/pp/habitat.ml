@@ -56,6 +56,21 @@ type creds = { url : string; user : string; pass : string; token : string }
     own; only the three bridge keys are read, values never logged. *)
 let env_file_cache : (string * string) list ref = ref []
 
+let check_env_file_mode_600 (path : string) : (unit, string) result =
+  let path = String.trim path in
+  if path = "" then Error "env file path is required"
+  else
+    try
+      let lst = Unix.lstat path in
+      let st = Unix.stat path in
+      Pricklypear_common.Runner_hygiene.validate_env_file_stat
+        ~lstat_is_symlink:(lst.Unix.st_kind = Unix.S_LNK)
+        ~lstat_is_reg:(lst.Unix.st_kind = Unix.S_REG)
+        ~stat_is_reg:(st.Unix.st_kind = Unix.S_REG)
+        ~stat_perm:st.Unix.st_perm path
+    with Unix.Unix_error (err, _, _) ->
+      Error (Printf.sprintf "%s: %s" path (Unix.error_message err))
+
 let env_from_file (env : Eio_unix.Stdenv.base) (key : string) : string =
   (match List.assoc_opt key !env_file_cache with
    | Some v -> v
@@ -63,29 +78,41 @@ let env_from_file (env : Eio_unix.Stdenv.base) (key : string) : string =
        let home = Sys.getenv_opt "HOME" |> Option.value ~default:"." in
        let path = Filename.concat home ".config/pricklypear/env" in
        let v =
-         if not (Sys.file_exists path) then ""
-         else
-           let proc_mgr = Eio.Stdenv.process_mgr env in
-           let cmd =
-             Printf.sprintf "set -a; . %s >/dev/null 2>&1; printf '%%s' \"${%s-}\""
-               (Filename.quote path) key
-           in
-           Eio.Switch.run (fun sw ->
-               let out_r, out_w = Eio.Process.pipe ~sw proc_mgr in
-               let _proc =
-                 Eio.Process.spawn ~sw proc_mgr ~stdout:out_w
-                   [ "/bin/sh"; "-c"; cmd ]
-               in
-               Eio.Flow.close out_w;
-               let buf = Buffer.create 128 in
-               let cs = Cstruct.create 8192 in
-               (try
-                  while true do
-                    let n = Eio.Flow.single_read out_r cs in
-                    Buffer.add_string buf (Cstruct.to_string (Cstruct.sub cs 0 n))
-                  done
-                with End_of_file -> ());
-               String.trim (Buffer.contents buf))
+         match
+           (try Some (Unix.lstat path)
+            with Unix.Unix_error (Unix.ENOENT, _, _) -> None)
+         with
+         | None -> ""
+         | Some _ -> (
+             match check_env_file_mode_600 path with
+             | Error msg ->
+                 Printf.eprintf "[habitat] refusing insecure env file: %s\n%!"
+                   msg;
+                 ""
+             | Ok () ->
+                 let proc_mgr = Eio.Stdenv.process_mgr env in
+                 let cmd =
+                   Printf.sprintf
+                     "set -a; . %s >/dev/null 2>&1; printf '%%s' \"${%s-}\""
+                     (Filename.quote path) key
+                 in
+                 Eio.Switch.run (fun sw ->
+                     let out_r, out_w = Eio.Process.pipe ~sw proc_mgr in
+                     let _proc =
+                       Eio.Process.spawn ~sw proc_mgr ~stdout:out_w
+                         [ "/bin/sh"; "-c"; cmd ]
+                     in
+                     Eio.Flow.close out_w;
+                     let buf = Buffer.create 128 in
+                     let cs = Cstruct.create 8192 in
+                     (try
+                        while true do
+                          let n = Eio.Flow.single_read out_r cs in
+                          Buffer.add_string buf
+                            (Cstruct.to_string (Cstruct.sub cs 0 n))
+                        done
+                      with End_of_file -> ());
+                     String.trim (Buffer.contents buf)))
        in
        env_file_cache := !env_file_cache @ [ (key, v) ];
        v)

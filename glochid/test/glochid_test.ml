@@ -2734,7 +2734,55 @@ let test_rp_identity () =
   Alcotest.(check bool) "claim records the runner identity" true
     (Supervisor.contains_sub cfg.Supervisor.identity e);
   Alcotest.(check bool) "never the operator" false
-    (Supervisor.contains_sub "roerick" e)
+    (Supervisor.contains_sub "roerick" e);
+  (* runner identity normalization & operator refusal *)
+  List.iter
+    (fun bad ->
+      Alcotest.(check bool)
+        ("validate_identity refuses " ^ bad)
+        true
+        (Result.is_error (Supervisor.validate_identity bad)))
+    [ "roerick"; "Roerick"; " roerick "; ""; "   " ];
+  Alcotest.(check (result string string))
+    "validate_identity normalizes"
+    (Ok "pp-supervisor")
+    (Supervisor.validate_identity " PP-Supervisor ");
+  (* card comments, run results, and evidence scrub leaked secrets *)
+  let leaky =
+    "failed Authorization: Bearer\tsecret-tok api_key=sk-xyz secret=s1 password=p1 -----BEGIN PRIVATE KEY----- MIIE"
+  in
+  let comment_expr = Supervisor.card_comment_expr "card-1" leaky in
+  List.iter
+    (fun piece ->
+      Alcotest.(check bool)
+        ("comment scrubs " ^ piece)
+        false
+        (Supervisor.contains_sub piece comment_expr))
+    [ "secret-tok"; "sk-xyz"; "s1"; "p1"; "MIIE" ];
+  let res_expr =
+    Supervisor.run_result_expr "run-1"
+      (rp_verdict ~message:leaky ())
+      "fallback"
+  in
+  Alcotest.(check bool) "run_result_expr scrubs secret" false
+    (Supervisor.contains_sub "sk-xyz" res_expr);
+  (* Habitat env file mode-600 check *)
+  let dir = Filename.temp_dir "glochid-env-" "" in
+  let env_path = Filename.concat dir "env" in
+  Fun.protect
+    ~finally:(fun () ->
+      (try Unix.unlink env_path with _ -> ());
+      try Unix.rmdir dir with _ -> ())
+    (fun () ->
+      let oc = open_out_bin env_path in
+      output_string oc "PP_TOKEN=tok-1\n";
+      close_out oc;
+      Unix.chmod env_path 0o600;
+      Alcotest.(check bool) "0600 env file ok" true
+        (Result.is_ok (Habitat.check_env_file_mode_600 env_path));
+      Unix.chmod env_path 0o644;
+      Alcotest.(check bool) "0644 env file rejected" true
+        (Result.is_error (Habitat.check_env_file_mode_600 env_path)))
 
 (* policy-register: the wired values of the SET and PROPOSED decisions. The
    OPEN items (POLICY-1 numbers, POLICY-5, POLICY-6, Q7) are returned as

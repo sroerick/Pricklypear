@@ -10,9 +10,29 @@
       - Switching branch (checkout) keeps REPL locals but changes visibility. *)
 include Session_types
 
+(** Build an effective prim table that enforces [t.runner_gate] on every
+    prim call when a runner credential is attached to the session. *)
+let effective_prims (t : t) : Primitives.t =
+  match t.runner_gate with
+  | None -> t.eval_state.prims
+  | Some gate ->
+      let gated = Hashtbl.create (Hashtbl.length t.eval_state.prims) in
+      Hashtbl.iter
+        (fun name fn ->
+          Hashtbl.replace gated name (fun args ->
+              match gate name with
+              | Ok () -> fn args
+              | Error msg ->
+                  raise
+                    (Pricklypear_lisp.Ast.Interp_error
+                       (Pricklypear_lisp.Ast.Prim_error
+                          (name, msg, "denied")))))
+        t.eval_state.prims;
+      gated
+
 (** Run direct-style eval under the prim rim (H1.7). *)
 let eval_under_rim (t : t) (thunk : unit -> 'a) : 'a =
-  Control_rim.run ~prims:t.eval_state.prims thunk
+  Control_rim.run ~prims:(effective_prims t) thunk
 
 let persist_budget_stats (t : t) ~(budget : Pricklypear_lisp.Eval.budget)
     ~(label : string) : unit =
@@ -1823,6 +1843,7 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
       durable_quiet = false;  (* bumpers M6: durable per-identity quiet preference, loaded at attach *)
       eval_count = 0;  (* bumpers notice-budget: interactive eval counter for session taper *)
       session_quiet = None;  (* bumpers notice-budget: explicit (quiet! #t|#f) session override *)
+      runner_gate = None;
     }
   in
   (* Register session-aware primitives (whoami, current-author,
@@ -2331,6 +2352,7 @@ let attach_identity
      keys delegated sessions separately, so this transition should never
      fire in production). *)
   t.delegated <- delegated;
+  t.runner_gate <- None;
   t.is_admin <- (if delegated then false else is_admin);
   if delegated then t.agent_branch_lock <- true
   else if was_delegated then t.agent_branch_lock <- false;
@@ -2372,6 +2394,7 @@ let attach_anonymous (t : t) : unit =
     };
   t.is_admin <- false;
   t.delegated <- false;
+  t.runner_gate <- None;
   t.auth_token <- None;
   (* Prefer system/main for package defaults. *)
   let found =

@@ -1724,6 +1724,13 @@ let api_prim (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
     json_response reqd ~status:`Bad_request
       (`Assoc [("ok", `Bool false); ("error", `String "name required")])
   else
+    match Run_primitive_identity.authorize_session session ~prim:name with
+    | Error msg ->
+        json_error reqd ~status:403
+          (Prims_pure.error_to_json
+             (Pricklypear_lisp.Ast.Interp_error
+                (Pricklypear_lisp.Ast.Prim_error (name, msg, "denied"))))
+    | Ok () ->
     match Primitives.dispatch session.eval_state.prims name args with
     | Primitives.Prim_refused_server_only (nm, reason) ->
         (* Refuse: server-only prim must run on the server's authority
