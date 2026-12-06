@@ -77,17 +77,37 @@ type prim_result =
   | Prim_refused_server_only of string * string (* name * reason *)
   | Prim_error of exn
 
+let check_taint_dispatch (name : string) : (unit, exn) result =
+  let open Pricklypear_lisp in
+  if Budget.taint_enforced () && Budget.is_tainted () then
+    let blocked = Effect.taint_blocked_effects name in
+    if not (Effect.EffSet.is_empty blocked) then
+      let sources = String.concat ", " (Budget.taint_sources ()) in
+      Error
+        (Interp_error
+           (Prim_error
+              ( name,
+                Printf.sprintf
+                  "refused: eval is tainted (%s); effect %s is blocked"
+                  sources (Effect.EffSet.pp blocked),
+                "tainted" )))
+    else Ok ()
+  else Ok ()
+
 let dispatch (t : t) (name : string) (args : value list) : prim_result =
   if is_server_only t name then
     Prim_refused_server_only (name, "prim must execute server-side")
   else
-    match lookup t name with
-    | Some fn ->
-        (try Prim_ok (fn args) with exn -> Prim_error exn)
-    | None ->
-        Prim_error
-          (Interp_error
-             (Prim_error (name, "unregistered primitive", "prim_error")))
+    match check_taint_dispatch name with
+    | Error exn -> Prim_error exn
+    | Ok () -> (
+        match lookup t name with
+        | Some fn ->
+            (try Prim_ok (fn args) with exn -> Prim_error exn)
+        | None ->
+            Prim_error
+              (Interp_error
+                 (Prim_error (name, "unregistered primitive", "prim_error"))))
 
 (* Numeric helpers: VInt | VFloat with promotion (int+float → float). *)
 (* --- Session-aware primitives ---
@@ -304,6 +324,30 @@ let make_with_defaults () : t =
       | Error msg ->
           raise
             (Interp_error (Prim_error ("doc/view", msg, "bad-document"))));
+  (* security.borg#laws/mid-level/taint: monotone taint mark & status *)
+  register_sync t "taint/mark" (fun args ->
+      match args with
+      | [ VStr src ] | [ VSymbol src ] ->
+          let src = String.trim src in
+          if src = "" then
+            raise
+              (Interp_error
+                 (Prim_error ("taint/mark", "source must be non-empty", "bad-args")));
+          Pricklypear_lisp.Budget.mark_tainted src;
+          VStr src
+      | _ ->
+          raise
+            (Interp_error
+               (Prim_error ("taint/mark", "need source string", "bad-args"))));
+  register_sync t "taint/status" (fun args ->
+      match args with
+      | [] ->
+          VList
+            (List.map (fun s -> VStr s) (Pricklypear_lisp.Budget.taint_sources ()))
+      | _ ->
+          raise
+            (Interp_error
+               (Prim_error ("taint/status", "takes no arguments", "bad-args"))));
   t
 
 (* Short docs for the Functions browser (kernel package). *)
@@ -610,6 +654,8 @@ let prim_summary (name : string) : string =
   | "ops/knock" -> "deterministic knock scan + trifecta rows; files security incidents (admin)"
   | "tree/resolve-path" -> "parse tree path under the one zone grammar; returns SEXP (ok dict) or (error bad-path reason)"
   | "tree/inventory" -> "tree/* rim contract inventory (all rows, or classify one prim name)"
+  | "taint/mark" -> "mark the active eval context tainted with a provenance source"
+  | "taint/status" -> "list taint provenance sources recorded on the active eval context"
   | "multipart-stream" -> "live multipart/mixed streaming response: (multipart-stream [:target t] [:swap s] (lambda (emit) ...))"
   | "__multipart_emit__" -> "internal live multipart/mixed part emitter"
   | _ -> "built-in primitive"

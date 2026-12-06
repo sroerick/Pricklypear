@@ -14,6 +14,18 @@ let register (t : t) (tbl : Primitives.t) : unit =
           (Pricklypear_lisp.Ast.Interp_error
              (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
   in
+  let gate_provider_rate op =
+    let actor = Authz.effective_username t in
+    match Security_mid.record_provider_call ~actor ~kind:op () with
+    | Ok () -> ()
+    | Error msg ->
+        ignore
+          (Activity_ledger.push ~actor ~cls:"quota.exceeded"
+             ~target:(Activity_ledger.path_target op) ~outcome:"denied" ());
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
+  in
   (* Per-user LLM keys (auth.user-llm-keys): credential surface routed
      through Authz.Token_own (blocks anonymous, delegated, and factory). *)
   Primitives.register tbl "set-llm-key"
@@ -96,6 +108,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "llm-chat"
     (fun args ->
       require_cap ~capability:Authz.Agent_session "llm-chat";
+      gate_provider_rate "llm-chat";
       let temperature, max_tokens, system, user =
         match args with
         | [ Pricklypear_lisp.Ast.VStr system;

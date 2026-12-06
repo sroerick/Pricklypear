@@ -154,6 +154,10 @@ type t = {
   (** When true, (checkout)/(fork)/(merge) are blocked so the agent
       cannot leave the current branch mid-task. *)
   mutable agent_branch_lock : bool;
+  (** security.borg#laws/mid-level/lethal-trifecta: true while the session
+      is ingesting untrusted content; structurally revokes ambient egress
+      (Net_egress) for agents/delegated sessions while set. *)
+  mutable untrusted_ingest : bool;
   (** i-1788669715 / i-1788669761: set while a PUBLIC route handler is
       being dispatched. The meta-eval prims (eval-string / load-string /
       load-library) deny when set — they are the capability-reset escape

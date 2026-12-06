@@ -197,6 +197,8 @@ let pure_prims = [
   (* trees.borg#core-ops/#ocaml-sexp/#process: pure path grammar & static
      rim contract table, zero DB I/O. *)
   "tree/resolve-path"; "tree/inventory";
+  (* security.borg#laws/mid-level/taint: eval-scoped taint provenance *)
+  "taint/mark"; "taint/status";
 ]
 
 let read_db_prims = [
@@ -456,6 +458,21 @@ exception Unresolved_name of string
 let strict_prim_effects (name : string) : effect_set =
   if is_classified name then effects_for_prim name
   else raise (Unresolved_name name)
+
+(** Effects refused when the active eval is tainted under taint enforcement
+    (security.borg#laws/mid-level/taint). *)
+let is_taint_blocked_effect = function
+  | WriteDb | Net | Publish | Branch | Ai -> true
+  | Pure | ReadDb | Html | Txn -> false
+
+(** Resolve the taint-blocked effects for prim [name] through the real
+    classifier, failing closed ([EffSet.top]) for unclassified names. *)
+let taint_blocked_effects (name : string) : effect_set =
+  let fx =
+    if is_classified name then effects_for_prim name else EffSet.top
+  in
+  EffSet.normalize
+    (List.filter is_taint_blocked_effect (EffSet.to_list fx))
 
 (** Boot-time classification audit (i-1788670318). Given the registered
     prim catalog, returns drift errors: registered names missing from

@@ -369,9 +369,11 @@ let register (t : t) (tbl : Primitives.t) : unit =
      access for folder/note/heading — not kind=datum CRUD. *)
   register_crud "tree/get"
     (fun args ->
+      let caller = actor () in
       match args with
       | [ Pricklypear_lisp.Ast.VStr path ] ->
-          Crud.tree_get t.store ~path ~viewer:(Some (actor ())) ()
+          Security_mid.check_tree_path_taint ~caller ~path;
+          Crud.tree_get t.store ~path ~viewer:(Some caller) ()
       | [ Pricklypear_lisp.Ast.VStr path
         ; Pricklypear_lisp.Ast.VInt g
         ] ->
@@ -379,12 +381,14 @@ let register (t : t) (tbl : Primitives.t) : unit =
                (tree-time.reads-as-of-gen). Omitted means head.
                note-vis-p1: both arms carry the caller as viewer so a read
                into another user's note garden clears the body vis floor. *)
-            Crud.tree_get t.store ~path ~at_gen:g ~viewer:(Some (actor ())) ()
+            Security_mid.check_tree_path_taint ~caller ~path;
+            Crud.tree_get t.store ~path ~at_gen:g ~viewer:(Some caller) ()
       | _ ->
           (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/get", "need path [, :gen]/", "bad-args")))));
 
   register_crud "tree/get-many"
     (fun args ->
+      let caller = actor () in
       match args with
       | [ Pricklypear_lisp.Ast.VList paths ] ->
           let ps =
@@ -392,21 +396,26 @@ let register (t : t) (tbl : Primitives.t) : unit =
               (function Pricklypear_lisp.Ast.VStr p -> Some p | _ -> None)
               paths
           in
-          Crud.tree_get_many t.store ~paths:ps ~viewer:(Some (actor ())) ()
+          List.iter (fun path -> Security_mid.check_tree_path_taint ~caller ~path) ps;
+          Crud.tree_get_many t.store ~paths:ps ~viewer:(Some caller) ()
       | _ ->
           (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/get-many", "need [path, …]", "bad-args")))));
 
   register_crud "tree/list"
     (fun args ->
+      let caller = actor () in
       match args with
       | [ Pricklypear_lisp.Ast.VStr prefix ] ->
+          Security_mid.check_tree_path_taint ~caller ~path:prefix;
           Crud.tree_list t.store ~prefix ()
       | [ Pricklypear_lisp.Ast.VStr prefix; Pricklypear_lisp.Ast.VInt depth ] ->
+          Security_mid.check_tree_path_taint ~caller ~path:prefix;
           Crud.tree_list t.store ~prefix ~depth:(Int64.to_int depth) ()
       | [ Pricklypear_lisp.Ast.VStr prefix
         ; Pricklypear_lisp.Ast.VInt depth
         ; Pricklypear_lisp.Ast.VInt lim
         ] ->
+          Security_mid.check_tree_path_taint ~caller ~path:prefix;
           Crud.tree_list t.store ~prefix ~depth:(Int64.to_int depth)
             ~limit:(Int64.to_int lim) ()
       (* 4th optional arg: server-side type filter (prod /todos budget

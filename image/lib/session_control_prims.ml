@@ -1868,12 +1868,14 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
      outer transaction: with_dynamic_transaction joins an active tx
      instead of raising (i-job-tx-wedge), so the inner body commits
      (or rolls back) with the outer. *)
-  (* Apply a VLambda under the effect rim (H1.7). *)
+  (* Apply a VLambda under the effect rim (H1.7), inheriting the enclosing
+     budget (wall-clock + max_db_ms caps cannot be reset by with-transaction). *)
   let apply_lambda_auto (lam : Pricklypear_lisp.Ast.value) : Pricklypear_lisp.Ast.value =
-    let budget = Pricklypear_lisp.Eval.make_budget () in
+    let budget = Pricklypear_lisp.Eval.current_or_fresh () in
     Control_rim.run ~prims:t.eval_state.prims (fun () ->
-        Pricklypear_lisp.Eval.apply
-          ~budget ~prims:Pricklypear_lisp.Eval.empty_prims lam [])
+        Pricklypear_lisp.Eval.with_scope (Some budget) (fun () ->
+            Pricklypear_lisp.Eval.apply
+              ~budget ~prims:Pricklypear_lisp.Eval.empty_prims lam []))
   in
   Primitives.register tbl "__with_transaction__"
     (fun args ->
