@@ -13,6 +13,28 @@ let ty_rel () = "tree_type_defs"
 let rt_rel () = "tree_view_bindings"
 let pkg_rel () = "tree_package_registry"
 
+(** Phase-2 tree-time datum projection switch (tree-time.projections).
+    When PP_TREE_TIME_PROJECTIONS is enabled ("1"/"true"/"yes"/"on"),
+    datum reads project through tree_data_rows_v (head-predicate view
+    over tree_versions). Defaults to OFF (tree_data_rows over tree_nodes)
+    so unset environments keep existing behavior unchanged. *)
+let tree_time_projections_of_env (v : string option) : bool =
+  match v with
+  | None -> false
+  | Some s -> (
+      match String.lowercase_ascii (String.trim s) with
+      | "1" | "true" | "yes" | "on" -> true
+      | _ -> false)
+
+let tree_time_projections_enabled () : bool =
+  tree_time_projections_of_env (Sys.getenv_opt "PP_TREE_TIME_PROJECTIONS")
+
+let data_rel_of_flag (enabled : bool) : string =
+  if enabled then "tree_data_rows_v" else "tree_data_rows"
+
+let data_rel () : string =
+  data_rel_of_flag (tree_time_projections_enabled ())
+
 (** The branch-chain recursive CTE — the closest-ancestor-wins
     inheritance rule, defined ONCE (was copy-pasted across 12 store.ml
     queries in slightly divergent spellings, i-1788671262-4). Any

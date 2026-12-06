@@ -2347,7 +2347,11 @@ let register_config_default_prims ~(rt : Runtime.t) : unit =
   Runtime.add_prim rt "session/list" (fun _ -> Ast.VStr "[]");
   Runtime.add_prim rt "session/data" (fun _ -> Ast.VStr "[]");
   Runtime.add_prim rt "session/new" (fun _ -> Ast.VStr "");
-  Runtime.add_prim rt "session/resume" (fun _ -> Ast.VStr "")
+  Runtime.add_prim rt "session/resume" (fun _ -> Ast.VStr "");
+  Runtime.add_prim rt "session/card" (fun _ -> Ast.VStr "");
+  Runtime.add_prim rt "session/status" (fun _ -> Ast.VStr "running");
+  Runtime.add_prim rt "session/lease" (fun _ -> Ast.VStr "");
+  Runtime.add_prim rt "session/done" (fun _ -> Ast.VStr "")
 
 (** (lookbook/eval src) — the lookbook face's eval seam (borge/
     filmstrip.borg lookbook): ONE source eval against the shared env

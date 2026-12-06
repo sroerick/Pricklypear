@@ -156,27 +156,43 @@ let safe_id (id : string) : bool =
 let file_path (id : string) : string =
   Filename.concat (root ()) (id ^ ".jsonl")
 
-let new_session ~(model : string) : handle =
+let new_session_for_card ~(card : string) ~(model : string) : handle =
   ensure_dir (Filename.dirname (root ()));
   ensure_dir (root ());
   let id =
     Printf.sprintf "%x-%04x" (int_of_float (Unix.gettimeofday ()))
       (Random.bits () land 0xFFFF)
   in
+  (* The adapter (scripts/pp-flow-glochid.sh) or runner exports GLOCHID_CARD
+     when the turn is an executor run; an explicit argument still wins. *)
+  let card =
+    if card <> "" then card
+    else Option.value (Config.getenv_compat "CARD") ~default:""
+  in
   let path = file_path id in
   let h = { id; path; count = 0 } in
   let header =
     `Assoc
-      [ ("t", `String "session")
-      ; ("id", `String id)
-      ; ("ts", `Float (Unix.gettimeofday ()))
-      ; ("model", `String model) ]
+      ([ ("t", `String "session")
+       ; ("id", `String id)
+       ; ("ts", `Float (Unix.gettimeofday ()))
+       ; ("model", `String model) ]
+       (* CARD LINKAGE (borge/workstreams.borg session-is-the-run): ONE key
+          in the header names the todo-item this session is the run record
+          for. Absent for an ordinary chat session — a run is not a second
+          datum type, it is a session with a card. *)
+      @ if card = "" then [] else [ ("card", `String card) ])
   in
   let oc = open_out path in
-  output_string oc (Yojson.Safe.to_string header);
-  output_char oc '\n';
-  close_out oc;
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () ->
+      output_string oc (Yojson.Safe.to_string header);
+      output_char oc '\n');
   h
+
+let new_session ~(model : string) : handle =
+  new_session_for_card ~card:"" ~model
 
 (* Append one provider message (the LOOP boundary: called for every
    message the agent loop appends to the shared history). *)
@@ -204,19 +220,23 @@ let append_msg (h : handle) (m : Provider.message) : unit =
     [create:false] appends only when a session already exists
     (/resume, explicit /new) and stays store-silent otherwise —
     mock/pipe runs must never write the store. *)
-let on_msg ?(create = false) ~(model : unit -> string)
-    (sess : handle option ref) : Provider.message -> unit =
+let on_msg ?(create = false) ?(card = "")
+    ?(on_append : (handle -> Provider.message -> unit) option)
+    ~(model : unit -> string) (sess : handle option ref) :
+    Provider.message -> unit =
  fun m ->
   (match !sess with
    | Some h -> Some h
    | None ->
        if create then begin
-         let h = new_session ~model:(model ()) in
+         let h = new_session_for_card ~card ~model:(model ()) in
          sess := Some h;
          Some h
        end
        else None)
-  |> Option.iter (fun h -> append_msg h m)
+  |> Option.iter (fun h ->
+         append_msg h m;
+         Option.iter (fun f -> f h m) on_append)
 
 (** Register an env-independent sink ref + history in one call; hosts
     pass the same refs everywhere. *)
@@ -230,6 +250,7 @@ let sink (sess : handle option ref)
 
 let load_file (path : string) : Provider.message list =
   (try
+     let body = In_channel.with_open_bin path In_channel.input_all in
      List.filter_map
        (fun line ->
          match String.trim line with
@@ -243,7 +264,7 @@ let load_file (path : string) : Provider.message list =
                    | None -> None)
                | _ -> None
              with _ -> None))
-       (String.split_on_char '\n' (In_channel.input_all (open_in_bin path)))
+       (String.split_on_char '\n' body)
    with _ -> [])
 
 let load (id : string) : Provider.message list = load_file (file_path id)
@@ -260,7 +281,8 @@ let entry_of_path (path : string) : entry option =
   (try
      let msgs = load_file path in
      let model =
-       let first = String.split_on_char '\n' (In_channel.input_all (open_in_bin path)) in
+       let raw = In_channel.with_open_bin path In_channel.input_all in
+       let first = String.split_on_char '\n' raw in
        (match first with
         | line :: _ -> (
             try
@@ -340,6 +362,160 @@ let resume (id : string) : (handle * Provider.message list, string) Result.t
       let msgs = load_file path in
       Ok ({ id; path; count = List.length msgs }, msgs)
 
+(* ---- the session AS the run record (borge/workstreams.borg
+        session-is-the-run) ----------------------------------------------
+
+   Three facts make a transcript serve as a run record, and none of them
+   needs a second datum type:
+     1. CARD LINKAGE — the header's [card] key (written above).
+     2. STATUS — ONE terminal marker line at the tail,
+        {"t":"done","status":"succeeded|failed|parked","summary":...},
+        appended by the loop driver. "running" is exactly "no terminal
+        marker yet", which is also what a crashed run leaves behind.
+     3. RECLAIM — the claim lease names the session,
+        glochid:<session-id>@<ts>, so staleness is FEED INACTIVITY
+        evaluated from any device instead of a laptop-local pid probe. *)
+
+type run_status =
+  | Running
+  | Succeeded
+  | Failed
+  | Parked
+
+let status_string = function
+  | Running -> "running"
+  | Succeeded -> "succeeded"
+  | Failed -> "failed"
+  | Parked -> "parked"
+
+let status_of_string (s : string) : run_status =
+  match String.lowercase_ascii (String.trim s) with
+  | "succeeded" | "success" | "ok" -> Succeeded
+  | "failed" | "failure" | "error" -> Failed
+  | "parked" -> Parked
+  | _ -> Running
+
+let terminal_status_of_string (s : string) : run_status option =
+  match String.lowercase_ascii (String.trim s) with
+  | "succeeded" | "success" | "ok" -> Some Succeeded
+  | "failed" | "failure" | "error" -> Some Failed
+  | "parked" -> Some Parked
+  | _ -> None
+
+(** The claim lease for a session: [glochid:<session-id>@<ts>]. A reader
+    that only has the card's assignee field therefore still names the
+    transcript that is the run. *)
+let lease ?(ts = Unix.gettimeofday ()) (id : string) : string =
+  Printf.sprintf "glochid:%s@%d" id (int_of_float ts)
+
+(** Session id of a lease, or None when the string is some other lease
+    (executor:..., a renamed user) or carries an unsafe session id. *)
+let lease_session (lease : string) : string option =
+  let n = String.length "glochid:" in
+  if String.length lease > n && String.sub lease 0 n = "glochid:" then
+    let rest = String.sub lease n (String.length lease - n) in
+    match String.index_opt rest '@' with
+    | Some i ->
+        let sid = String.sub rest 0 i in
+        if safe_id sid then Some sid else None
+    | None -> None
+  else None
+
+(** Append the terminal marker. Idempotent-in-spirit: the loop driver
+    calls it once per run; a re-run resumes the transcript and appends
+    its own marker, so the LAST marker is the live answer. *)
+let mark_done ?(summary = "") (h : handle) (st : run_status) : unit =
+  let line =
+    `Assoc
+      ([ ("t", `String "done")
+       ; ("ts", `Float (Unix.gettimeofday ()))
+       ; ("status", `String (status_string st)) ]
+       @ if summary = "" then [] else [ ("summary", `String summary) ])
+  in
+  let oc = open_out_gen [ Open_append; Open_creat ] 0o644 h.path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () ->
+      output_string oc (Yojson.Safe.to_string line);
+      output_char oc '\n')
+
+let header_of_file (path : string) : Yojson.Safe.t option =
+  try
+    let raw = In_channel.with_open_bin path In_channel.input_all in
+    match String.split_on_char '\n' raw with
+    | line :: _ -> (
+        match Yojson.Safe.from_string (String.trim line) with
+        | `Assoc _ as j -> Some j
+        | _ -> None
+        | exception _ -> None)
+    | [] -> None
+  with _ -> None
+
+let member_string (j : Yojson.Safe.t) (k : string) : string =
+  match j with
+  | `Assoc fields -> (
+      match List.assoc_opt k fields with Some (`String s) -> s | _ -> "")
+  | _ -> ""
+
+(** The card id a session is the run record for ("" when it is an ordinary
+    chat session). *)
+let card_of (id : string) : string =
+  if not (safe_id id) then ""
+  else
+    match header_of_file (file_path id) with
+    | Some j -> member_string j "card"
+    | None -> ""
+
+let last_done_marker (id : string) : (run_status * string) =
+  if not (safe_id id) then (Running, "")
+  else
+    let path = file_path id in
+    if not (Sys.file_exists path) then (Running, "")
+    else
+      let last = ref (Running, "") in
+      (try
+         let raw = In_channel.with_open_bin path In_channel.input_all in
+         String.split_on_char '\n' raw
+         |> List.iter (fun line ->
+                match String.trim line with
+                | "" -> ()
+                | l -> (
+                    match Yojson.Safe.from_string l with
+                    | `Assoc _ as j when member_string j "t" = "done" ->
+                        last :=
+                          ( status_of_string (member_string j "status")
+                          , member_string j "summary" )
+                    | _ -> ()
+                    | exception _ -> ()))
+       with _ -> ());
+      !last
+
+(** The session's run status: the LAST terminal marker, else Running. *)
+let status_of (id : string) : run_status = fst (last_done_marker id)
+
+(** The summary string from the LAST terminal marker, or "" when none. *)
+let summary_of (id : string) : string = snd (last_done_marker id)
+
+(** Is this run over? A terminal marker is the definitive "run over" a pid
+    probe can never give; a transcript with no marker is still being
+    written (or crashed, which reads the same and is why reclaim exists). *)
+let terminal (id : string) : bool = status_of id <> Running
+
+(** Concise single-line milestone text for turn-boundary progress comments
+    (glochid-runner: on_msg -> bridge progress comments). Returns None for
+    user turns or empty assistant placeholders. *)
+let progress_summary ?(limit = 240) (m : Provider.message) : string option =
+  match m.role with
+  | "assistant" ->
+      let txt = String.trim (display_text ~limit m) in
+      if txt = "" || txt = "(assistant turn)" then None
+      else
+        let clean =
+          String.map (fun c -> if c = '\n' || c = '\r' || c = '\t' then ' ' else c) txt
+        in
+        Some (String.trim clean)
+  | _ -> None
+
 let data_json (id : string) : string =
   (match id with
    | "" -> Some []
@@ -370,8 +546,9 @@ let register ~(rt : Runtime.t) ~(history : Provider.message list ref)
       match args with
       | [ Ast.VStr id ] -> Ast.VStr (data_json id)
       | _ -> Ast.VStr "[]");
-  Runtime.add_prim rt "session/new" (fun _ ->
-      let h = new_session ~model:(model ()) in
+  Runtime.add_prim rt "session/new" (fun args ->
+      let card = match args with [ Ast.VStr c ] -> c | _ -> "" in
+      let h = new_session_for_card ~card ~model:(model ()) in
       sess := Some h;
       history := [];
       Ast.VStr h.id);
@@ -385,6 +562,39 @@ let register ~(rt : Runtime.t) ~(history : Provider.message list ref)
               history := msgs;
               Ast.VInt (Int64.of_int h.count))
       | _ -> Ast.VStr "error: usage: (session/resume \"id\")");
+  (* session-as-run prims (borge/workstreams.borg session-is-the-run): the
+     card this session is the run record for, the run status, and the claim
+     lease that names it. Read-only except session/done, which is the loop
+     driver's ONE terminal write. *)
+  Runtime.add_prim rt "session/card" (fun args ->
+      let id =
+        match args with
+        | [ Ast.VStr id ] -> id
+        | _ -> ( match !sess with None -> "" | Some h -> h.id)
+      in
+      Ast.VStr (card_of id));
+  Runtime.add_prim rt "session/status" (fun args ->
+      let id =
+        match args with
+        | [ Ast.VStr id ] -> id
+        | _ -> ( match !sess with None -> "" | Some h -> h.id)
+      in
+      Ast.VStr (status_string (status_of id)));
+  Runtime.add_prim rt "session/lease" (fun _ ->
+      match !sess with None -> Ast.VStr "" | Some h -> Ast.VStr (lease h.id));
+  Runtime.add_prim rt "session/done" (fun args ->
+      match (!sess, args) with
+      | Some h, Ast.VStr st :: rest -> (
+          match terminal_status_of_string st with
+          | None ->
+              Ast.VStr "error: usage: (session/done \"succeeded|failed|parked\" [summary])"
+          | Some status ->
+              let summary =
+                match rest with [ Ast.VStr s ] -> s | _ -> ""
+              in
+              mark_done ~summary h status;
+              Ast.VStr (status_string status))
+      | _ -> Ast.VStr "error: usage: (session/done \"succeeded|failed|parked\" [summary])");
   (* REPL commands: the dispatcher routes /name to rt.commands; run is
      a prim application (Runtime.apply_value handles VPrim). *)
   Hashtbl.replace rt.Runtime.commands "new"

@@ -378,7 +378,8 @@
  )
  (section tree-time
   (doc "Book chapter — the generation axis on the one tree: versioned leaves keyed (branch, path, gen); history/undo/as-of reads become storage semantics. Full text inlined from borge/tree-time.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/tree-time.borg (geometry, versioned-leaves, migration-018, projections, reads-as-of-gen, consumers, gc, coexistence-plan, non-goals) implemented: 057_tree_time_projections.sql (tree_data_rows_v), PP_TREE_TIME_PROJECTIONS read switch in Store_common/Crud/Session, and 012 code_history equivalence verifier in image/lib/tree_time.ml + scripts/verify_code_history_equivalence.sh; verified by tree_time_test (offline + isolated PG 001..057), reads_as_of_gen_test, code_history_tree_test, code_restore_test, tree_version_shadow_test, tree_retention_test, verify_plugins.sh, and borge lint pp. Prod 012 table drop follows the operational soak window.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -698,7 +699,8 @@
  )
  (section songs
   (doc "Book chapter — chord charts and the layered music representation: chart DSL -> song AST (spelled pitches, explicit tick time) -> theory faces (roman numerals, key-fit, transposition), instrument voicing strips (uke first), and the note-event IR that later MIDI/engine/DAW sinks render from — Kadosh is the canonical worked example and M1 acceptance test; full text inlined from borge/songs.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All sections of borge/songs.borg (representation, program-authority, algebra, chart-dsl, model, faces, melody, voicings, analysis, rendering, non-goals, sequencing) implemented in libs/songs/lib.pp (+ engine/src/main.zig) and verified offline by image/test/songs_chapter_test.ml, libs/uke/test/uke_test.exe, nopales-check, sh scripts/verify_plugins.sh, and borge lint pp. Live browser WASM AudioWorklet and vidgen gateway smokes are offline-unrun.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -719,7 +721,8 @@
  )
  (section upsets
   (doc "Book chapter — prediction-market informed-flow analytics on the habitat: Nopales schedule-driven ingest (zero new kernel prims in v1), typed tree-row domain store, pure OCaml analytics + point-in-time simulator in spikes/upsets, parity contract between the engines, habitat control faces + paper ledger, execution signing prims gated behind paper-proof. Full text inlined from borge/upsets.borg")
-  (status in-progress)
+  (status partial)
+  (* agent note (|2026-12-06 v1 make pass EVIDENCE: borge/upsets.borg#{premise,data-model,parity-contract} implemented in libs/upsets/lib.pp and libs/upsets-ui/lib.pp (alongside ingest, analytics-bench, simulator, control-surface) and verified via dune exec --root=. image/test/upsets_v1_test.exe (5/5 Alcotest cases in Pricklypear_lisp.Eval). Section stays (status partial) because borge/upsets.borg#upsets/execution remains (status planned), explicitly gated behind >= 30 settled holdout signals with positive expectancy above the L-1 base-rate tax and zero signing prims (rsa-sign/eip712-sign/prims_sign.ml) in v1.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -837,7 +840,7 @@
         live /workstreams face, and standup v2. The habitat is the
         record + queue; the laptop is the executor. Full text inlined
         from borge/workstreams.borg.")
-  (status in-progress)
+  (status implemented)  ;; EVIDENCE: all 24 sections of borge/workstreams.borg verified via workstreams_test.exe, glochid_test.exe, verify_plugins.sh, and borge lint pp
   (execution
    (scope m1)
    (kind code))

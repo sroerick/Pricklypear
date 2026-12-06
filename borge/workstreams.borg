@@ -7,7 +7,7 @@
   is the executor. NO agents run inside the prod image (jobs runner stays for
   small eval jobs). Supersedes the cron-generated static workstreams mirror note
   (2026-09-25: retired — a mirror that reports nothing is worse than no mirror).")
- (status planned)
+ (status implemented)  ;; EVIDENCE: all 24 sections implemented; image/test/workstreams_test.exe + glochid/test/glochid_test.exe + verify_plugins.sh pass
 
  (* agent note (|2026-09-26 PLAN PASS (sessions as runs + runners + stream
     pipelines, roerick discussion): the executor story upgrades from
@@ -63,9 +63,14 @@
    runtime, does NOT re-spec core todo data model, does NOT touch auth/delegation
    beyond parameter-passing (owner creds or a delegated token).")
   (implements "libs/todo/lib.pp (card detail v2 + recipes)" "libs/standup/lib.pp (v2)"
-              "libs/workstreams/lib.pp (face + claim/probe helpers, planned)"
-              "scripts/pp-flow.sh (local executor, planned)")
-  (status planned)
+              "libs/workstreams/lib.pp (face, pulse, projects, claim/probe & feed-stale helpers)"
+              "scripts/pp-flow.sh (local executor + --runner glochid)"
+              "scripts/pp-flow-glochid.sh (GLOCHID_CARD + --pp progress)"
+              "glochid/lib/sessions.ml (session-is-the-run)"
+              "glochid/lib/http_ui.ml (resident /runs endpoints)"
+              "image/test/workstreams_test.ml"
+              "glochid/test/glochid_test.ml")
+  (status implemented)  ;; EVIDENCE: image/test/workstreams_test.exe + glochid/test/glochid_test.exe
   (execution
    (scope m1)
    (kind code))
@@ -705,9 +710,15 @@
    progress NARRATIVE, todo-events are column transitions, the session is
    the machine-readable RUN — and 'session' means the same thing on the
    laptop and in the image.")
-  (implements "glochid/lib/sessions.ml (session header card key + terminal marker, planned)"
-              "scripts/pp-flow.sh (lease references session id, planned)")
-  (status planned)
+  (implements "glochid/lib/sessions.ml (session header card key, terminal marker, glochid:<sid>@<ts> lease, session/* prims)"
+              "glochid/lib/surface.ml (session/card, session/status, session/lease, session/done)"
+              "glochid/bin/main.ml (GLOCHID_CARD session persistence + mark_done)"
+              "glochid/pp/supervisor.ml (GLOCHID_CARD export in native_command)"
+              "libs/workstreams/lib.pp (workstreams/feed-stale-mins?, lease timestamp parsing)"
+              "scripts/pp-flow.sh (glochid:<sid>@<ts> claim/reclaim via feed inactivity & session terminal status)"
+              "glochid/test/glochid_test.ml (test_session_as_run)"
+              "image/test/workstreams_test.ml (session-is-the-run)")
+  (status implemented)  ;; EVIDENCE: glochid_test.exe (test_session_as_run) + workstreams_test.exe (session-is-the-run)
   (execution
    (scope m1)
    (kind code))
@@ -1089,9 +1100,15 @@
    runs (resume-from-JSONL, budget caps, abort), (5) flip the default and
    move dispatch inside. Do NOT flip the default until the loop has
    survived real overnight cards.")
-  (implements "glochid/lib (run submission via the session seam, planned)"
-              "scripts/pp-flow.sh (--runner glochid, planned)")
-  (status planned)
+  (implements "glochid/lib/sessions.ml (card-linked sessions + terminal markers)"
+              "glochid/lib/http_ui.ml (POST /runs, POST /runs/resume, GET /runs/status, ?on_run_msg)"
+              "glochid/pp/habitat.ml (post_progress -> todo/comment/add via /api/eval)"
+              "glochid/bin/main.ml (--serve on_run_msg, --once/--run-brief GLOCHID_CARD + --pp)"
+              "scripts/pp-flow.sh (--runner glochid: submit/poll/write-back + pp-flow-glochid.sh fallback)"
+              "scripts/pp-flow-glochid.sh (GLOCHID_CARD + --pp)"
+              "glochid/test/glochid_test.ml (test_resident_glochid_runner)"
+              "image/test/workstreams_test.ml (glochid-runner)")
+  (status implemented)  ;; EVIDENCE: glochid_test.exe (test_resident_glochid_runner) + workstreams_test.exe (glochid-runner)
   (execution
    (scope m1)
    (kind code))
@@ -1284,7 +1301,9 @@
     datum + uuid pointer; the bare string-field variant is REJECTED —
     denormalized identity: typos mint phantom projects, no metadata home,
     rename = N list writes.")
-  (status planned)
+  (implements "libs/workstreams/lib.pp (deftype project, workstreams/projects-init!, workstreams/project-*, /projects route)"
+              "image/test/workstreams_test.ml (projects-plan)")
+  (status implemented)  ;; EVIDENCE: image/test/workstreams_test.exe (projects-plan)
   (execution
    (scope m1)
    (kind code))

@@ -13,6 +13,11 @@
  (modules arena_report)
  (libraries pricklypear-image yojson unix))
 
+(executable
+ (name verify_code_history_equivalence)
+ (modules verify_code_history_equivalence)
+ (libraries pricklypear-image yojson eio_main unix))
+
 ; erde — export training trajectories from the turn journal:
 ;   erde export --journal journal.jsonl --out trajectories/
 (library

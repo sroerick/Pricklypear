@@ -1281,7 +1281,9 @@ let persist_type_specs_checked (t : Store_db.t) ~(name : string)
                      ; Pgx.Value.of_string t.branch_id
                      ; Pgx.Value.of_string name ]
                    "UPDATE type_defs SET migrated = $1::boolean, schema_vers = $2::int \
-                    WHERE branch_id = $3 AND name = $4");
+                    WHERE branch_id = $3 AND name = $4 \
+                      AND (migrated IS DISTINCT FROM $1::boolean \
+                           OR schema_vers IS DISTINCT FROM $2::int)");
               Ok ()
     with exn -> Store_db.reraise ~op:"persist_type" exn)
 
