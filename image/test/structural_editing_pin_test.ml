@@ -15,9 +15,8 @@
           tree ops — the substrate both surfaces share.
       E4. The outline wire (libs/notes/lib.pp) still defines notes/node-op and
           serves it at the op-protocol route.
-      E5. ast-structure-view stays planned: the chapter cannot claim the AST
-          structure view until the /edit Text|Structure toggle ships, so the
-          statuses are pinned (flipping one without the code fails here).
+      E5. ast-structure-view is implemented: the chapter's /edit Text|Structure
+          toggle and AST structure view shipped and are pinned implemented.
 
     Needles are built by concatenation where they would otherwise match this
     file's own text. *)
@@ -67,9 +66,9 @@ let test_book_section () =
   let body = read_file (path_of book) in
   Alcotest.(check bool) "the book declares the section" true
     (contains body ("(section " ^ section));
-  Alcotest.(check bool) "the section stays in-progress while ast-view is planned"
+  Alcotest.(check bool) "the section is implemented alongside ast-view"
     true
-    (contains body ("(status in-" ^ "progress)"));
+    (contains body ("(status " ^ "implemented)"));
   Alcotest.(check bool) "the section declares scope m1" true
     (contains body ("(scope " ^ "m1)"));
   Alcotest.(check bool) "the section declares kind code" true
@@ -121,12 +120,14 @@ let test_outline_wire () =
   Alcotest.(check bool) (outline ^ " serves the op-protocol route") true
     (contains body route)
 
-(* E5: the chapter does not claim the AST structure view early. *)
-let test_ast_view_stays_planned () =
+(* E5: ast-structure-view is implemented and pinned as implemented. *)
+let test_ast_view_implemented () =
   let body = read_file (path_of chapter) in
-  Alcotest.(check bool) (chapter ^ " keeps ast-structure-view planned") true
+  Alcotest.(check bool) (chapter ^ " includes ast-structure-view") true
     (contains body ("(subsection ast-structure-view"));
-  Alcotest.(check bool) (chapter ^ " marks it planned, not implemented") true
+  Alcotest.(check bool) (chapter ^ " marks it implemented, not planned") true
+    (contains body ("(status " ^ "implemented)"));
+  Alcotest.(check bool) (chapter ^ " has no planned subsection left") false
     (contains body ("(status " ^ "planned)"))
 
 let () =
@@ -138,7 +139,7 @@ let () =
           Alcotest.test_case "E2 chapter shape" `Quick test_chapter_shape;
           Alcotest.test_case "E3 algebra ops" `Quick test_algebra_ops;
           Alcotest.test_case "E4 outline wire" `Quick test_outline_wire;
-          Alcotest.test_case "E5 ast view planned" `Quick
-            test_ast_view_stays_planned;
+          Alcotest.test_case "E5 ast view implemented" `Quick
+            test_ast_view_implemented;
         ] );
     ]

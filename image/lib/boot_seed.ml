@@ -401,7 +401,7 @@ let seed_agents_note ~(ops : ops) (t : t) : unit =
           | None -> ()  (* malformed row: keep full eval *)
           | Some body ->
               Hashtbl.replace tbl name
-                (Pricklypear_lisp.Reader.pp_expr body ^ "\\x00"
+                (Pricklypear_lisp.Reader.pp_expr body ^ "\x00"
                  ^ (match doc with Some d -> d | None -> "")))
         (Store.list_function_names_for_load t.store);
       let prev_skip = t.eval_state.load_skip_names in

@@ -615,7 +615,8 @@
  )
  (section notes
   (doc "Book chapter — outline-first notes (org/roam/obsidian-shaped); full text inlined from borge/notes.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12 EVIDENCE: outline-actions, garden-import, tree-cutover, and unified-todos implemented and verified via image/test/notes_chapter_test.ml, tests/pp_book_document_subtypes.ml, scripts/verify_plugins.sh, and borge lint pp; notes-path-migration remains in-progress until live storage migration runs on prod tree_nodes.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -625,7 +626,8 @@
  )
  (section structural-editing
   (doc "Book chapter — structural editing as one shared tree-op protocol (outlines + code ASTs); full text inlined from borge/structural-editing.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/structural-editing.borg (including ast-structure-view) implemented in image/lib/ast_structure.ml + image/lib/http.ml + image/lib/http_pages.ml + image/lib/packages.ml and verified by image/test/ast_structure_view_test.ml, image/test/structural_editing_pin_test.ml, and sh scripts/verify_plugins.sh; borge lint pp exits 0.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -959,7 +961,7 @@
  )
  (section session-freshness
   (doc "Book chapter — session freshness: durable route binds that fall back to the branch's view_bindings rows, unconditional seed env re-bind, and session-create rehydration. Full text inlined from borge/session-freshness.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

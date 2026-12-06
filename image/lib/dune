@@ -26,7 +26,7 @@
           habitat_drift
           ops_log ops_stats ops_incidents
           timing
-          ast_html db_cost analyze http_analyze
+          ast_html ast_structure db_cost analyze http_analyze
           http_core http_code http_data http_branches http_agent http_pages http_ops
           http_multipart http_media http_tree
           agent_discovery http
