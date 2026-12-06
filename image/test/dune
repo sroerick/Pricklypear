@@ -267,6 +267,16 @@
  (modules branch_status_test)
  (libraries pricklypear-image pricklypear-lisp alcotest eio_main yojson pgx unix))
 
+; borge/branching.borg chapter tests (wyo-pp-branching-chapter-w22): the four
+; subsections that were still open — schema-authority (additive planner),
+; ast-nodes (path addressing + edit script + merge3), branch-ops' remaining
+; faces (tree/delete/rename) and file-bridge (projection + ops batch). Pure:
+; no DB. Each group ends with a book pin, so a status flip back fails here.
+(test
+ (name branching_chapter_test)
+ (modules branching_chapter_test)
+ (libraries pricklypear-image pricklypear-lisp pricklypear-common alcotest eio_main yojson unix))
+
 (test
  (name branch_ops_test)
  (modules branch_ops_test)

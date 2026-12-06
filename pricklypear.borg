@@ -398,6 +398,7 @@
      back to in-progress without losing the chapter is a test failure.|) *)
   (doc "Book chapter — full text inlined from borge/branching.borg")
   (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/branching.borg (incl. schema-authority, ast-nodes, branch-ops tree/delete/rename/land, and file-bridge) implemented and verified by image/test/branching_chapter_test.ml, authz_matrix_test, prim_classification_test, verify_plugins.sh, and borge lint pp.|) *)
   (execution
    (scope m1)
    (kind code))

@@ -121,7 +121,8 @@ let list_branches_page (session : Session.t) (reqd : Httpun.Reqd.t)
        [ HTML.p [HTML.class_ "muted"]
            [ txt "On: "
            ; HTML.strong [] [txt "%s" current]
-           ; txt " — code branches (functions/types/routes); data is not versioned by branch."
+           ; txt " — code branches (functions/types/routes); data is not versioned by branch. "
+           ; HTML.a [HTML.href "/branches/tree"] [txt "Tree view"]
            ]
        ; (match branches with
           | [] -> HTML.p [] [txt "(no branches in store)"]
@@ -566,6 +567,47 @@ let branch_detail_page (session : Session.t) (reqd : Httpun.Reqd.t)
                          ]))
                ]
            ]
+           @ (if bid = Store.system_main_id then []
+              else
+                [ HTML.div [HTML.class_ "card"]
+                    [ HTML.h2 [] [txt "Manage branch (rename / delete)"]
+                    ; HTML.form
+                        [ HTML.method_ `POST
+                        ; HTML.action "/branches/rename"
+                        ; HTML.enctype `urlencoded
+                        ; HTML.class_ "inline-form"
+                        ]
+                        [ HTML.input
+                            [ HTML.type_ "hidden"
+                            ; HTML.name "ref"
+                            ; HTML.value "%s" ref_
+                            ]
+                        ; HTML.input
+                            [ HTML.type_ "text"
+                            ; HTML.name "new_name"
+                            ; HTML.placeholder "new-name"
+                            ; HTML.required
+                            ]
+                        ; HTML.button [HTML.type_ "submit"; HTML.class_ "ol-btn"]
+                            [txt "Rename"]
+                        ]
+                    ; txt " "
+                    ; HTML.form
+                        [ HTML.method_ `POST
+                        ; HTML.action "/branches/delete"
+                        ; HTML.enctype `urlencoded
+                        ; HTML.class_ "inline-form"
+                        ]
+                        [ HTML.input
+                            [ HTML.type_ "hidden"
+                            ; HTML.name "ref"
+                            ; HTML.value "%s" ref_
+                            ]
+                        ; HTML.button [HTML.type_ "submit"; HTML.class_ "ol-btn"]
+                            [txt "Delete empty branch"]
+                        ]
+                    ]
+                ])
            @ diff_block)
       in
       html_response reqd ~session body;
@@ -577,6 +619,60 @@ let branches_page (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
   | Some ref_ when String.trim ref_ <> "" ->
       branch_detail_page session reqd ~ref_:(String.trim ref_) ()
   | _ -> list_branches_page session reqd ()
+
+(** GET /branches/tree — forest view with per-edge counts (branch-ops tree face). *)
+let branches_tree_page (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
+  let edges =
+    Store.forest_tree (Session.store session)
+    |> List.filter (fun (e : Branch_algebra.edge_counts) ->
+           let owner, _ = Session.split_branch_ref e.ed_child in
+           Session.branch_readable session owner)
+  in
+  let rows =
+    List.map
+      (fun (e : Branch_algebra.edge_counts) ->
+         HTML.tr []
+           [ HTML.td []
+               [ HTML.a [HTML.href "%s" ("/branches?ref=" ^ e.ed_child)]
+                   [txt "%s" e.ed_child] ]
+           ; HTML.td []
+               [ HTML.a [HTML.href "%s" ("/branches?ref=" ^ e.ed_parent)]
+                   [txt "%s" e.ed_parent] ]
+           ; HTML.td [] [txt "%d" e.ed_ahead]
+           ; HTML.td [] [txt "%d" e.ed_ahead_new]
+           ; HTML.td [HTML.class_ "muted"] [txt "%d" e.ed_synced]
+           ; HTML.td [HTML.class_ "muted"] [txt "%d" e.ed_clean]
+           ])
+      edges
+  in
+  let body =
+    chrome ~session ~title:"Branch Tree"
+      [ HTML.p []
+          [ HTML.a [HTML.href "/branches"] [txt "← all branches"]
+          ; txt " · forest edges (per-edge ahead / ahead-new / synced / clean counts)"
+          ]
+      ; (if rows = [] then
+           HTML.p [HTML.class_ "muted"] [txt "(no child branches)"]
+         else
+           HTML.div [HTML.class_ "br-table-wrap"]
+             [ HTML.table [HTML.class_ "br-table"]
+                 [ HTML.thead []
+                     [ HTML.tr []
+                         [ HTML.th [] [txt "branch"]
+                         ; HTML.th [] [txt "parent"]
+                         ; HTML.th [] [txt "ahead"]
+                         ; HTML.th [] [txt "ahead-new"]
+                         ; HTML.th [] [txt "synced"]
+                         ; HTML.th [] [txt "clean"]
+                         ]
+                     ]
+                 ; HTML.tbody [] rows
+                 ]
+             ])
+      ]
+  in
+  html_response reqd ~session body;
+  ()
 
 (** GET /changes[?ref=owner/name] — branch change set (branching.change-set). *)
 let changes_page (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
@@ -787,6 +883,31 @@ let branches_promote (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
             "promoted %d function(s) → system/main · soft: %s" n soft
       in
       branch_detail_page session reqd ~ref_ ~msg ()
+
+let branches_delete (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
+  let body = read_body reqd in
+  let ref_ = Option.value (form_field body "ref") ~default:"" |> String.trim in
+  if ref_ = "" then list_branches_page session reqd ~err:"ref required" ()
+  else
+    match Session.delete_branch_ref session ref_ with
+    | Error e -> branch_detail_page session reqd ~ref_ ~err:e ()
+    | Ok () ->
+        list_branches_page session reqd ~msg:("deleted " ^ ref_) ()
+
+let branches_rename (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
+  let body = read_body reqd in
+  let ref_ = Option.value (form_field body "ref") ~default:"" |> String.trim in
+  let new_name =
+    Option.value (form_field body "new_name") ~default:"" |> String.trim
+  in
+  if ref_ = "" || new_name = "" then
+    list_branches_page session reqd ~err:"ref and new_name required" ()
+  else
+    match Session.rename_branch_ref session ~branch_ref:ref_ ~new_name with
+    | Error e -> branch_detail_page session reqd ~ref_ ~err:e ()
+    | Ok new_ref ->
+        branch_detail_page session reqd ~ref_:new_ref
+          ~msg:("renamed " ^ ref_ ^ " → " ^ new_ref) ()
 
 
 (* ---- Branch diff page (branching.diff / lisp-interpreter.ast-diff) ---- *)

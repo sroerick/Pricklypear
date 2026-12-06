@@ -1918,3 +1918,256 @@ let diff_branches (t : Store_db.t) ~(from_id : string) ~(to_id : string)
             ; read_kind DiffRoute ]
     with exn -> Store_db.reraise ~op:"diff_branches" exn)
 
+(* ---- branch-ops: tree face, delete, rename, land (branching-ast-ergonomics) ---- *)
+
+(** Pure projection from [Branch.t list] + per-branch own fn bodies onto
+    [Branch_algebra.forest_face]. *)
+let forest_tree_of_rows ~(branches : Pricklypear_common.Branch.t list)
+    ~(own_defs : Branch_algebra.defs) : Branch_algebra.edge_counts list =
+  let id_to_ref = Hashtbl.create 16 in
+  List.iter
+    (fun (b : Pricklypear_common.Branch.t) ->
+       Hashtbl.replace id_to_ref b.id (b.owner ^ "/" ^ b.name))
+    branches;
+  let forest : Branch_algebra.forest =
+    List.map
+      (fun (b : Pricklypear_common.Branch.t) ->
+         let ref_ = b.owner ^ "/" ^ b.name in
+         let parent_ref =
+           Option.bind b.parent_id (Hashtbl.find_opt id_to_ref)
+         in
+         (ref_, parent_ref))
+      branches
+  in
+  Branch_algebra.forest_face forest own_defs
+
+(** Tree face: per-edge (ahead / ahead-new / synced / clean) counts across
+    the branch forest, using [Branch_algebra.forest_face]. *)
+let forest_tree (t : Store_db.t) : Branch_algebra.edge_counts list =
+  match t.conn with
+  | None -> []
+  | Some conn ->
+      (try
+         let branches = list_branches t in
+         let sql =
+           "SELECT b.owner || '/' || b.name, fd.name, fd.body::text "
+           ^ "FROM branches b JOIN " ^ Store_common.fn_rel ()
+           ^ " fd ON fd.branch_id = b.id "
+           ^ "ORDER BY b.owner, b.name, fd.name"
+         in
+         let rows = Store_db.exec conn sql in
+         let tbl : (string, (string * string) list) Hashtbl.t =
+           Hashtbl.create 16
+         in
+         List.iter
+           (function
+             | [ ref_c; name_c; body_c ] -> (
+                 match
+                   ( Pgx.Value.to_string ref_c,
+                     Pgx.Value.to_string name_c,
+                     Pgx.Value.to_string body_c )
+                 with
+                 | Some r, Some n, Some b ->
+                     let cur =
+                       match Hashtbl.find_opt tbl r with
+                       | Some xs -> xs
+                       | None -> []
+                     in
+                     Hashtbl.replace tbl r ((n, b) :: cur)
+                 | _ -> ())
+             | _ -> ())
+           rows;
+         let own_defs =
+           Hashtbl.fold (fun k v acc -> (k, List.rev v) :: acc) tbl []
+         in
+         forest_tree_of_rows ~branches ~own_defs
+       with exn -> Store_db.reraise ~op:"forest_tree" exn)
+
+(** Checked branch delete (branch-ops delete row): refuses system/main,
+    roots, branches with children, and branches owning any code row
+    (unbind first via [Branch_algebra.deletable]). *)
+let delete_branch (t : Store_db.t) ~(branch_id : string)
+    : (unit, string) result =
+  if branch_id = system_main_id then Error "cannot delete system/main"
+  else
+    match t.conn with
+    | None -> Error "no database"
+    | Some _ -> (
+        try
+          Store_db.with_transaction t (function
+            | None -> Error "no database"
+            | Some conn -> (
+                let root_rows =
+                  Store_db.exec conn
+                    ~params:[ Pgx.Value.of_string branch_id ]
+                    "SELECT (parent_id IS NULL)::bool FROM branches WHERE id = $1::uuid"
+                in
+                match root_rows with
+                | [] -> Error "no such branch"
+                | [ [ root_c ] ] ->
+                    let is_root =
+                      Option.value ~default:false (Pgx.Value.to_bool root_c)
+                    in
+                    if is_root then Error "cannot delete root branch"
+                    else
+                      let scalar_int sql =
+                        match
+                          Store_db.exec conn
+                            ~params:[ Pgx.Value.of_string branch_id ]
+                            sql
+                        with
+                        | [ [ c ] ] -> (
+                            match Pgx.Value.to_int32 c with
+                            | Some n -> Int32.to_int n
+                            | None -> (
+                                match Pgx.Value.to_int64 c with
+                                | Some n -> Int64.to_int n
+                                | None -> 0))
+                        | _ -> 0
+                      in
+                      let children =
+                        scalar_int
+                          "SELECT count(*)::int FROM branches WHERE parent_id = $1::uuid"
+                      in
+                      let own_code =
+                        scalar_int
+                          ("SELECT ((SELECT count(*)::int FROM "
+                           ^ Store_common.fn_rel ()
+                           ^ " WHERE branch_id = $1::uuid)"
+                           ^ " + (SELECT count(*)::int FROM "
+                           ^ Store_common.ty_rel ()
+                           ^ " WHERE branch_id = $1::uuid)"
+                           ^ " + (SELECT count(*)::int FROM "
+                           ^ Store_common.rt_rel ()
+                           ^ " WHERE branch_id = $1::uuid))::int")
+                      in
+                      (match Branch_algebra.deletable ~own_code ~children with
+                       | Error _ as err -> err
+                       | Ok () ->
+                           ignore
+                             (Store_db.exec conn
+                                ~params:[ Pgx.Value.of_string branch_id ]
+                                "DELETE FROM sessions WHERE branch_id = $1::uuid");
+                           ignore
+                             (Store_db.exec conn
+                                ~params:[ Pgx.Value.of_string branch_id ]
+                                "DELETE FROM branches WHERE id = $1::uuid");
+                           Hashtbl.clear bs_cache;
+                           Ok ())
+                | _ -> Error "no such branch"))
+        with exn -> Store_db.reraise ~op:"delete_branch" exn)
+
+(** Checked branch rename (branch-ops rename row): delegates name and
+    collision checks to [Branch_algebra.rename_ok] within the branch's
+    owner namespace. Returns [Ok "owner/new_name"]. *)
+let rename_branch (t : Store_db.t) ~(branch_id : string) ~(new_name : string)
+    : (string, string) result =
+  match t.conn with
+  | None -> Error "no database"
+  | Some _ -> (
+      try
+        Store_db.with_transaction t (function
+          | None -> Error "no database"
+          | Some conn -> (
+              let rows =
+                Store_db.exec conn
+                  ~params:[ Pgx.Value.of_string branch_id ]
+                  "SELECT owner, name, (parent_id IS NULL)::bool FROM branches WHERE id = $1::uuid"
+              in
+              match rows with
+              | [ [ owner_c; _name_c; root_c ] ] -> (
+                  match Pgx.Value.to_string owner_c with
+                  | None -> Error "no such branch"
+                  | Some owner ->
+                      let is_root =
+                        branch_id = system_main_id
+                        || Option.value ~default:false
+                             (Pgx.Value.to_bool root_c)
+                      in
+                      let sib_rows =
+                        Store_db.exec conn
+                          ~params:
+                            [ Pgx.Value.of_string owner
+                            ; Pgx.Value.of_string branch_id
+                            ]
+                          "SELECT name FROM branches WHERE owner = $1 AND id <> $2::uuid"
+                      in
+                      let siblings =
+                        List.filter_map
+                          (function
+                            | [ c ] -> Pgx.Value.to_string c
+                            | _ -> None)
+                          sib_rows
+                      in
+                      match
+                        Branch_algebra.rename_ok ~new_name ~is_root ~siblings
+                      with
+                      | Error _ as err -> err
+                      | Ok () ->
+                          ignore
+                            (Store_db.exec conn
+                               ~params:
+                                 [ Pgx.Value.of_string branch_id
+                                 ; Pgx.Value.of_string new_name
+                                 ]
+                               "UPDATE branches SET name = $2 WHERE id = $1::uuid");
+                          Hashtbl.clear bs_cache;
+                          Ok (owner ^ "/" ^ new_name))
+              | _ -> Error "no such branch"))
+      with exn -> Store_db.reraise ~op:"rename_branch" exn)
+
+(** Apply opaque vault def bodies onto live [system/main] inside one
+    SERIALIZABLE transaction stamped [origin='land'] (branch-ops land row). *)
+let land_vault_defs (t : Store_db.t) ~(pkg : string) ~(author : string)
+    (defs : (string * string * string option) list) : (string list, string) result
+    =
+  if defs = [] then Ok []
+  else
+    match t.conn with
+    | None -> Error "no database"
+    | Some _ -> (
+        try
+          Store_db.with_transaction t (function
+            | None -> Error "no database"
+            | Some conn ->
+                Fun.protect
+                  (fun () ->
+                     ignore
+                       (Store_db.exec conn ~params:[]
+                          "SELECT set_config('pp.origin', 'land', true)");
+                     ignore
+                       (Store_db.exec conn
+                          ~params:[ Pgx.Value.of_string ("vault:" ^ pkg) ]
+                          "SELECT set_config('pp.origin_detail', $1, true)");
+                     let rec go acc = function
+                       | [] ->
+                           Tree_store.recompute_head_hash conn
+                             ~branch_id:system_main_id;
+                           List.iter
+                             (fun name ->
+                                Def_journal.record_upsert
+                                  ~branch_id:system_main_id ~name)
+                             acc;
+                           Ok (List.rev acc)
+                       | (name, body_json, doc) :: rest -> (
+                           match
+                             Tree_store.upsert_fn ~package:pkg conn
+                               ~branch_id:system_main_id ~name ~body_json
+                               ~author ~doc
+                           with
+                           | Ok _ -> go (name :: acc) rest
+                           | Error why ->
+                               Error
+                                 (Printf.sprintf "land %s failed: %s" name why))
+                     in
+                     go [] defs)
+                  ~finally:(fun () ->
+                     ignore
+                       (Store_db.exec conn ~params:[]
+                          "SELECT set_config('pp.origin', 'eval', true)");
+                     ignore
+                       (Store_db.exec conn ~params:[]
+                          "SELECT set_config('pp.origin_detail', '', true)")))
+        with exn -> Store_db.reraise ~op:"land_vault_defs" exn)
+
+
