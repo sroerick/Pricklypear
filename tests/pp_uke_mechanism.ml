@@ -74,11 +74,29 @@ let () =
   check "libs/uke/lib.pp" uke "define uke/self-loop?";
   (* the graph is pure: no DB, request, session, or clock inside a shape walk. *)
   check "libs/uke/lib.pp" uke "define uke/neighbors-text";
+  (* M6: styles, corpus, faces, and sole permitted deftype ukepractice *)
+  check "libs/uke/lib.pp" uke "define uke/move-names";
+  check "libs/uke/lib.pp" uke "define uke/validate-profile";
+  check "libs/uke/lib.pp" uke "define uke/compose-profiles";
+  check "libs/uke/lib.pp" uke "define uke/next-styled";
+  check "libs/uke/lib.pp" uke "define uke/reharmonize";
+  check "libs/uke/lib.pp" uke "define uke/corpus-stats";
+  check "libs/uke/lib.pp" uke "define uke/next-with-corpus";
+  check "libs/uke/lib.pp" uke "define uke/render-explorer";
+  check "libs/uke/lib.pp" uke "define uke/page";
+  check "libs/uke/lib.pp" uke {|(route "/uke" "uke/page")|};
+  check "libs/uke/lib.pp" uke {|(deftype (quote ukepractice)|};
   (* (b) the chapter's own sections must claim what the package defines. *)
   let borg = read "../borge/ukulele.borg" in
   check "borge/ukulele.borg" borg "the slide edge from a dim7 shape at frets f to f+3 is a self-loop in pc-set space and a different name in spelling space";
-  check "borge/ukulele.borg" borg "(section neighborhood";
+  List.iter
+    (fun sec -> check "borge/ukulele.borg" borg ("(section " ^ sec))
+    [ "thesis"; "geometry"; "shape-space"; "naming"; "neighborhood"; "moves"
+    ; "styles"; "proximity"; "solo-arrangement"; "drills"; "local-first"
+    ; "corpus"; "faces"; "non-goals"; "sequencing" ];
   check "borge/ukulele.borg" borg "(status implemented)";
   check "borge/ukulele.borg" borg
     "every neighborhood edge reports the finger delta and the resulting name set in one value; no edge is a hidden retune";
+  let req = read "../pricklypear.borg" in
+  check "pricklypear.borg" req "(inline borge/ukulele.borg)";
   if !failures > 0 then exit 1
