@@ -97,6 +97,56 @@ let register ?(rehydrate_fn : t -> unit = fun _ -> ()) (t : t) (tbl : Primitives
                        ("gen-diff",
                         "need path gen-a gen-b", "bad-args")))));
 
+  (* (spec/drift pkg) -> alist of unreviewed-code & unimplemented-intent
+     sections comparing spec/<pkg> section gens against owned binding gens
+     on the current branch chain (habitat-workflow.gen-drift). ReadDb. *)
+  Primitives.register tbl "spec/drift"
+    (fun args ->
+      if (actor ()) = "anonymous" then deny_anon "spec/drift"
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr pkg ]
+        | [ Pricklypear_lisp.Ast.VSymbol pkg ] ->
+            let pkg = String.trim pkg in
+            if pkg = "" then
+              raise
+                (Pricklypear_lisp.Ast.Interp_error
+                   (Pricklypear_lisp.Ast.Prim_error
+                      ("spec/drift", "pkg name must be non-empty", "bad-args")))
+            else
+              let drift = Habitat_drift.pkg_drift_from_store t.store ~pkg in
+              Habitat_drift.drift_to_lisp_value drift
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("spec/drift", "need pkg", "bad-args"))));
+
+  (* (spec/log-gens pkg) -> alist ((heading-id gen) ...) of tree_versions gens
+     for log/ child headings under spec/<pkg> (habitat-workflow.temporal-log).
+     ReadDb, anon-denied. *)
+  Primitives.register tbl "spec/log-gens"
+    (fun args ->
+      if (actor ()) = "anonymous" then deny_anon "spec/log-gens"
+      else
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr pkg ]
+        | [ Pricklypear_lisp.Ast.VSymbol pkg ] ->
+            let pkg = String.trim pkg in
+            if pkg = "" then
+              raise
+                (Pricklypear_lisp.Ast.Interp_error
+                   (Pricklypear_lisp.Ast.Prim_error
+                      ("spec/log-gens", "pkg name must be non-empty", "bad-args")))
+            else
+              let pairs = Habitat_drift.spec_log_gens_from_store t.store ~pkg in
+              Habitat_drift.log_gens_to_lisp_value pairs
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("spec/log-gens", "need pkg", "bad-args"))));
+
   (* (undo path [n]) -> restore value at head-n as a NEW write at head+1
      (restore-by-write, so the undo itself is versioned and redoable).
      Supports datum paths (data-prefixed; the documents' first consumer is notes

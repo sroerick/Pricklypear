@@ -408,6 +408,8 @@ let prim_summary (name : string) : string =
   | "gen-now" -> "current branch generation (int) — reads-as-of-gen clock coordinate"
   | "gen-read" -> "node body at gen (absolute path, literal root claim path, or lens suffix), crossed over branch lens rules → version JSON"
   | "gen-diff" -> "node-granular diff between gen-a and gen-b (hashes first, walk on mismatch)"
+  | "spec/drift" -> "compare (branch, path, gen) of spec/<pkg> sections against owned bindings → alist of unreviewed-code and unimplemented-intent"
+  | "spec/log-gens" -> "tree_versions gen map ((heading-id gen) ...) for log/ child headings under spec/<pkg>"
   | "tree/log" -> "gens of a path (absolute, literal root claim, or lens suffix), newest-first (requires PP_READS_AS_OF_GEN)"
   | "tree/at" -> "body of a path at gen (absolute, literal root claim, or lens suffix), never head; unused gen = nil (requires PP_READS_AS_OF_GEN)"
   | "tree/diff" -> "\"same\" on hash-equal leaves, else a node-granular diff (requires PP_READS_AS_OF_GEN)"

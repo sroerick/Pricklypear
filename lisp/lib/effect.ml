@@ -213,6 +213,7 @@ let read_db_prims = [
   "job-status"; "jobs"; "schedules";  (* borge/jobs.borg ReadDb *)
   "gen-now";  (* borge/tree-time.borg reads-as-of-gen ReadDb *)
   "gen-read"; "gen-diff";  (* borge/tree-time.borg reads-as-of-gen ReadDb *)
+  "spec/drift"; "spec/log-gens";  (* borge/habitat-workflow.borg gen-drift / temporal-log ReadDb *)
   "data-history";  (* borge/tree-time.borg S3 datum history ReadDb *)
   "data-scope";  (* read-only effective data-scope probe (marcus/codex ask, 2f6dacd) *)
   (* code introspection / call graph (prims_code, prims_graph) +

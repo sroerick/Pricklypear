@@ -954,11 +954,10 @@ let register_route (t : Store_db.t) ~(route : string) ~(handler : string)
                ~handler ~visibility:vis)
     with exn -> Store_db.reraise ~op:"register_route" exn)
 
-(* List all route bindings visible to this branch (recursive-CTE walk,
-   same as list_function_names — annotations from ancestors are visible
-   via inheritance, child's definition OVERRIDES parent's). Returns
-   (route, handler, visibility) ordered with closest ancestor first. *)
-let list_routes (t : Store_db.t) : (string * string * string) list =
+(* Branch-id-parameterized variant of [list_routes]: list all route bindings
+   visible over [branch_id]'s chain WITHOUT checkout (closest ancestor first). *)
+let list_routes_at (t : Store_db.t) ~(branch_id : string)
+    : (string * string * string) list =
   match t.conn with
   | None -> []
   | Some conn ->
@@ -971,7 +970,7 @@ let list_routes (t : Store_db.t) : (string * string * string) list =
             "ORDER BY chain.depth ASC") in
           let rows =
             Store_db.exec conn
-              ~params:[ Pgx.Value.of_string t.branch_id ]
+              ~params:[ Pgx.Value.of_string branch_id ]
               sql
           in
           (List.filter_map
@@ -991,6 +990,13 @@ let list_routes (t : Store_db.t) : (string * string * string) list =
                  | _ -> None)
                rows)
     with exn -> Store_db.reraise ~op:"list_routes" exn)
+
+(* List all route bindings visible to this branch (recursive-CTE walk,
+   same as list_function_names — annotations from ancestors are visible
+   via inheritance, child's definition OVERRIDES parent's). Returns
+   (route, handler, visibility) ordered with closest ancestor first. *)
+let list_routes (t : Store_db.t) : (string * string * string) list =
+  list_routes_at t ~branch_id:t.branch_id
 
 (* ---- type_defs ----
 

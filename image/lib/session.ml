@@ -283,6 +283,37 @@ let load_defs_async (t : t) : unit =
      attach-time staleness check has a baseline. *)
   t.eval_state.load_stamp <- Store.visible_stamp t.store
 
+(** Build a fresh env pre-populated with kernel prims, HOF special forms,
+    eval/load prims, and [pi]. Shared by [rehydrate] and the gen-pinned
+    face lens ([build_at_gen_context]) so the base bindings cannot drift. *)
+let make_kernel_env (t : t) : Pricklypear_lisp.Ast.env =
+  let fresh =
+    match t.eval_state.env.parent with
+    | None -> Pricklypear_lisp.Env.create ()
+    | Some p -> Pricklypear_lisp.Env.create ~parent:(Some p) ()
+  in
+  List.iter
+    (fun (name, _) ->
+      Pricklypear_lisp.Env.define fresh name (Pricklypear_lisp.Ast.VPrim name))
+    t.kernel_catalog;
+  (* First-class HOF special forms (i-1790560913) — same env-only bind as
+     session make; checkout rehydrate must not lose them. *)
+  List.iter
+    (fun n ->
+      Pricklypear_lisp.Env.define fresh n (Pricklypear_lisp.Ast.VPrim n))
+    [ "apply"; "list/map"; "list/filter"; "list/foldl"; "list/foldr" ];
+  Pricklypear_lisp.Env.define fresh "load-string"
+    (Pricklypear_lisp.Ast.VPrim "load-string");
+  Pricklypear_lisp.Env.define fresh "eval-string"
+    (Pricklypear_lisp.Ast.VPrim "eval-string");
+  Pricklypear_lisp.Env.define fresh "load-library"
+    (Pricklypear_lisp.Ast.VPrim "load-library");
+  (* lisp-interpreter.math: pi is a bound value, not a zero-arg prim.
+     Rebind on every rehydrate so /api/eval sessions see it. *)
+  Pricklypear_lisp.Env.define fresh "pi"
+    (Pricklypear_lisp.Ast.VFloat Float.pi);
+  fresh
+
 (** Clear env + routes and reload from the store for the current branch.
     Re-binds kernel prims from [t.kernel_catalog] first so checkout does
     not lose +/define/load-library/etc. *)
@@ -295,37 +326,124 @@ let rehydrate (t : t) : unit =
      stays alive for any closure that captured it; new requests see
      the fresh env. This makes concurrent rehydrate safe to run
      alongside lock-free page work (invariant 4b). *)
-  let fresh =
-    match t.eval_state.env.parent with
-    | None -> Pricklypear_lisp.Env.create ()
-    | Some p -> Pricklypear_lisp.Env.create ~parent:(Some p) ()
-  in
-  t.eval_state.env <- fresh;
+  t.eval_state.env <- make_kernel_env t;
   Hashtbl.clear t.routes;
-  List.iter
-    (fun (name, _) ->
-      Pricklypear_lisp.Env.define t.eval_state.env name
-        (Pricklypear_lisp.Ast.VPrim name))
-    t.kernel_catalog;
-  (* First-class HOF special forms (i-1790560913) — same env-only bind as
-     session make; checkout rehydrate must not lose them. *)
-  List.iter
-    (fun n ->
-      Pricklypear_lisp.Env.define t.eval_state.env n
-        (Pricklypear_lisp.Ast.VPrim n))
-    [ "apply"; "list/map"; "list/filter"; "list/foldl"; "list/foldr" ];
-  Pricklypear_lisp.Env.define t.eval_state.env "load-string"
-    (Pricklypear_lisp.Ast.VPrim "load-string");
-  Pricklypear_lisp.Env.define t.eval_state.env "eval-string"
-    (Pricklypear_lisp.Ast.VPrim "eval-string");
-  Pricklypear_lisp.Env.define t.eval_state.env "load-library"
-    (Pricklypear_lisp.Ast.VPrim "load-library");
-  (* lisp-interpreter.math: pi is a bound value, not a zero-arg prim.
-     Rebind on every rehydrate so /api/eval sessions see it. *)
-  Pricklypear_lisp.Env.define t.eval_state.env "pi"
-    (Pricklypear_lisp.Ast.VFloat Float.pi);
   load_defs t;
   t.eval_state.load_stamp <- Store.visible_stamp t.store
+
+(** Extract optional "author" string from a captured tree_versions pin
+    payload envelope (Store_checkpoints.pin_row.p_payload). *)
+let pin_payload_author (payload : string) : string =
+  match Yojson.Safe.from_string payload with
+  | `Assoc kv -> (
+      match List.assoc_opt "author" kv with
+      | Some (`String a) -> a
+      | _ -> "")
+  | _ -> ""
+  | exception _ -> ""
+
+(** Build an IMMUTABLE per-request context pinned to a checkpoint's gen
+    (auth.branch-faces ?at=<cp-name>): pure read overlay of [cp_pins]
+    (the branch's pins at gen <= cp_gen) on top of [parent_defs] /
+    [parent_routes] (the ancestor chain). NEVER mutates [t.eval_state.env],
+    [t.routes], or Postgres. Kernel-prim shadowing is blocked identically
+    to [load_defs]. *)
+let build_at_gen_context (t : t)
+    ~(parent_defs : (string * string * string) list)
+    ~(parent_routes : (string * string * string) list)
+    ~(cp_pins : Store_checkpoints.pin_row list)
+    ~(source_ip : string option) () : Request_context.t =
+  let env = make_kernel_env t in
+  let routes : (string, string * string) Hashtbl.t = Hashtbl.create 32 in
+  let is_kernel_prim name =
+    List.exists (fun (n, _) -> n = name) t.kernel_catalog
+  in
+  let bind_fn ~name ~body_json ~author =
+    if is_kernel_prim name then ()
+    else
+      match Pricklypear_lisp.Ast.expr_of_body_json body_json with
+      | None -> ()
+      | Some body -> (
+          if author <> "" then Pricklypear_lisp.Env.set_author env name author;
+          match body with
+          | Pricklypear_lisp.Ast.App
+              (Pricklypear_lisp.Ast.Var "__macro__",
+               [ params_expr; body_expr ]) ->
+              let params =
+                match params_expr with
+                | Pricklypear_lisp.Ast.Lit Pricklypear_lisp.Ast.VNil -> []
+                | Pricklypear_lisp.Ast.App (Pricklypear_lisp.Ast.Var p, rest) ->
+                    p
+                    :: List.filter_map
+                         (function
+                           | Pricklypear_lisp.Ast.Var s -> Some s
+                           | _ -> None)
+                         rest
+                | _ -> []
+              in
+              Pricklypear_lisp.Env.define env name
+                (Pricklypear_lisp.Ast.VMacro (params, body_expr, env))
+          | _ ->
+              let force _env' expr' = force_thunk_body t expr' in
+              Pricklypear_lisp.Env.define_thunk env name ~force body)
+  in
+  (* 1. Parent chain defs & routes (closest-wins already deduped by caller;
+     parent_routes is closest-first, so keep first seen). *)
+  List.iter
+    (fun (name, body_json, author) -> bind_fn ~name ~body_json ~author)
+    parent_defs;
+  let seen_r = Hashtbl.create 16 in
+  List.iter
+    (fun (route, handler, visibility) ->
+      if not (Hashtbl.mem seen_r route) then begin
+        Hashtbl.replace seen_r route ();
+        Hashtbl.replace routes route (handler, visibility)
+      end)
+    parent_routes;
+  (* 2. Overlay the branch's pins captured at gen <= cp_gen. Pins added
+     after cp_gen are absent from [cp_pins] and therefore invisible here;
+     pins removed after cp_gen remain present in [cp_pins]. *)
+  List.iter
+    (fun (pin : Store_checkpoints.pin_row) ->
+      match pin.p_kind with
+      | "fn" ->
+          let body_opt, _doc =
+            Store_checkpoints.payload_fields pin.p_payload
+          in
+          let author = pin_payload_author pin.p_payload in
+          (match body_opt with
+           | Some body_json ->
+               bind_fn ~name:pin.p_name ~body_json ~author
+           | None -> ())
+      | "route" -> (
+          match Store_checkpoints.route_fields pin.p_payload with
+          | Some (handler, visibility) ->
+              Hashtbl.replace routes pin.p_name (handler, visibility)
+          | None -> ())
+      | _ -> ())
+    cp_pins;
+  Request_context.make_pinned ~manifest:t.manifest ~env ~is_admin:t.is_admin
+    ~routes ~source_ip
+
+(** DB-backed wrapper around [build_at_gen_context] for ?at=<cp-name>
+    face rendering: reads the branch's parent chain (inheritance) plus
+    [Store.pins_at_gen ~branch_id ~cutoff:cp_gen], returning a pure
+    read-only [Request_context.t] without touching head or the live session. *)
+let build_checkpoint_context (t : t) ~(branch_id : string) ~(cp_gen : int64)
+    ~(source_ip : string option) () : Request_context.t =
+  let parent_defs, parent_routes =
+    match Store.branch_parent_id t.store ~branch_id with
+    | None -> ([], [])
+    | Some pid ->
+        let defs =
+          Store.list_function_names_meta_at t.store ~branch_id:pid
+          |> List.map (fun (n, b, a, _) -> (n, b, a))
+        in
+        let routes = Store.list_routes_at t.store ~branch_id:pid in
+        (defs, routes)
+  in
+  let cp_pins = Store.pins_at_gen t.store ~branch_id ~cutoff:cp_gen in
+  build_at_gen_context t ~parent_defs ~parent_routes ~cp_pins ~source_ip ()
 
 (** tmp/eval-fast-path: incremental rehydrate — drain the process-global
     Def_journal (all in-process def writes funnel through it) and rebind
@@ -735,19 +853,28 @@ let take_notices ?(request_quiet : bool option) (t : t) :
    generate + buffer the notices for one interactive top-level define.
    Gated on BULK LOAD/SEED windows via the existing
    [suppress_refresh_on_define] flag — load_string/load_library and the
-   boot seed set it for their whole window, and per-define notices there
-   would be pure noise (a library load is not a coaching moment). The
-   per-session taper drops tip-kinds that already fired; the ≤2
-   response budget is enforced at drain ([take_notices]). All of this is
-   pure AST work + session state — no tree/notes reads, so nothing here
-   touches the notes-tree eval path before /health serves (2026-09-14
-   promote incident invariant). *)
-let notice_define (t : t) ~(name : string)
-    ~(body : Pricklypear_lisp.Ast.expr) ~(doc : string option) : unit =
+   boot seed set it for their whole window, so boot/seed never touches
+   notes/tree_versions before /health serves (2026-09-14 promote incident
+   invariant). On interactive [pkg/fn] defines when not quiet, [notice_define]
+   also runs [Habitat_drift.check_define_staleness] (one targeted tree_versions
+   lookup for [name] only; zero N+1) and prioritizes any drift warning ahead
+   of docstring tips inside the <=2 response budget. *)
+let notice_define_with_staleness (t : t) ~(name : string)
+    ~(body : Pricklypear_lisp.Ast.expr) ~(doc : string option)
+    ~(staleness : Pricklypear_lisp.Effect.define_notice option) : unit =
   if t.ui_shell.suppress_refresh_on_define then ()
   else
     let candidates =
       Pricklypear_lisp.Effect.define_notices ~name ~doc body
+    in
+    (* habitat-workflow.gen-drift: when a staleness warning fires (code
+       newer than spec section), insert it ahead of docstring tips so the
+       notice_budget=2 cap never drops an active drift warning behind a tip. *)
+    let candidates =
+      match (staleness, candidates) with
+      | None, xs -> xs
+      | Some w, first :: rest -> first :: w :: rest
+      | Some w, [] -> [ w ]
     in
     let kept, fired =
       Pricklypear_lisp.Effect.taper_tips ~fired:t.fired_tip_kinds candidates
@@ -758,6 +885,16 @@ let notice_define (t : t) ~(name : string)
         effects = n.effects; text = n.text }
     in
     t.pending_notices <- t.pending_notices @ List.map to_wire kept
+
+let notice_define (t : t) ~(name : string)
+    ~(body : Pricklypear_lisp.Ast.expr) ~(doc : string option) : unit =
+  if t.ui_shell.suppress_refresh_on_define then ()
+  else
+    let staleness =
+      if t.durable_quiet then None
+      else Habitat_drift.check_define_staleness t.store ~name
+    in
+    notice_define_with_staleness t ~name ~body ~doc ~staleness
 
 (* ---- bumpers M6: (agent-profile 'quiet) durable quiet preference -----
    (borge/bumpers.borg notices-envelope quiet tiers)
@@ -2473,9 +2610,14 @@ let heal_miss_cache : (string * string, unit) Hashtbl.t = Hashtbl.create 16
 
 let heal_unbound_binding (t : t) (env : Pricklypear_lisp.Ast.env)
     (name : string) : bool =
+  let pinned =
+    match Request_context.get () with
+    | Some ctx -> Request_context.is_pinned ctx
+    | None -> false
+  in
   let kernel = List.exists (fun (n, _) -> n = name) t.kernel_catalog in
   let bound = Pricklypear_lisp.Env.bound_raw env name in
-  if kernel || bound then false
+  if pinned || kernel || bound then false
   else
     let rebind body =
       let force _env' expr' = force_thunk_body t expr' in
@@ -2557,18 +2699,22 @@ let call_handler (t : t) ?request (handler_name : string)
   match Pricklypear_lisp.Env.lookup env handler_name with
   | None -> Handler_unbound
   | Some fn when callable_value fn ->
-      (* i-1788669761 (TOCTOU): the publish-time gate is not enough —
-         (define h …) AFTER (route "/x" "h" 'public) re-points the route
-         with zero re-gate, and boot rehydrate loads stored routes
-         unchecked. Re-run the public-route effect gate here at every
-         dispatch of a handler currently bound to a public route. No
-         cache: define swaps the body under the same name, so a cached
-         verdict would be stale by construction. *)
+      (* i-1788669761 (TOCTOU) + auth.branch-faces (?at=<cp-name>):
+         re-run the public-route effect gate at every dispatch of a handler
+         bound to a public route in the ACTIVE route table — using the
+         per-request Request_context snapshot when bound (so checkpoint-public
+         routes that became private/removed at HEAD are still gated!),
+         falling back to live [t.routes] outside HTTP dispatch. *)
       let is_public_handler () =
+        let routes =
+          match Request_context.get () with
+          | Some ctx -> Request_context.routes ctx
+          | None -> t.routes
+        in
         Hashtbl.fold
           (fun _route (h, vis) acc ->
             acc || (vis = "public" && h = handler_name))
-          t.routes false
+          routes false
       in
       let public_gate_result = ref (Ok ()) in
         let run () =
@@ -2593,13 +2739,19 @@ let call_handler (t : t) ?request (handler_name : string)
                 Store_db.is_invalid_input_syntax exn
                 || Store_db.is_syntax_error exn
               in
+              let is_pinned =
+                match Request_context.get () with
+                | Some ctx -> Request_context.is_pinned ctx
+                | None -> false
+              in
               Ops_incidents.emit_and_maybe_file t
                 ~level:(if client_fault then Ops_log.Info else Ops_log.Error)
                 ~component:"handler"
                 ~file:
-                  (not
-                     (client_fault
-                     || Ops_incidents.is_expected_runtime_error exn))
+                  (Option.is_some (Store.current_conn t.store) && (not is_pinned)
+                  && not
+                       (client_fault
+                       || Ops_incidents.is_expected_runtime_error exn))
                 ~context:[ ("handler", handler_name) ] msg;
               (* i-1787971008: the CLIENT-facing message must not carry raw
                  exception text. Controlled surface (Interp_error / Reader
@@ -2626,12 +2778,16 @@ let call_handler (t : t) ?request (handler_name : string)
            with
            | Pricklypear_lisp.Ast.Interp_error
                (Pricklypear_lisp.Ast.Unbound_var miss) as exn ->
-               (* card b851a9a0 ("[ops] handler: unbound: stream/drop-n"):
-                  a lost package binding heals from the cached body
-                  registry / the branch chain and the handler retries
-                  ONCE. A name the store does not know stays on the same
-                  precise error path — no loop, no masking. *)
-               if heal_unbound_binding t env miss then begin
+               (* card b851a9a0 + auth.branch-faces (?at=<cp-name>):
+                  a lost package binding heals from the cached body registry /
+                  the branch chain ONLY for non-pinned contexts; a gen-pinned
+                  checkpoint lens MUST NOT leak HEAD bindings. *)
+               let is_pinned =
+                 match Request_context.get () with
+                 | Some ctx -> Request_context.is_pinned ctx
+                 | None -> false
+               in
+               if (not is_pinned) && heal_unbound_binding t env miss then begin
                  Ops_incidents.emit_and_maybe_file t
                    ~level:Ops_log.Warn ~component:"handler" ~file:false
                    ~context:[("handler", handler_name); ("rebound", miss)]

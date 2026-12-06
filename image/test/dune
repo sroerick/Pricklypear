@@ -286,7 +286,7 @@
 (test
   (name face_hosts_test)
   (modules face_hosts_test)
-  (libraries pricklypear-image alcotest unix))
+  (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson unix))
 
 (test
  (name ast_merge_store_test)
@@ -603,3 +603,22 @@
  (name bumpers_test)
  (modules bumpers_test)
  (libraries pricklypear-image pricklypear-common pricklypear-lisp pricklypear-pure-prims alcotest))
+
+; No-DB cryptographic SSH REPL door tests (borge/auth.borg#auth/user-ssh-repl):
+; OpenSSH key canonicalization, PP_SSH_PORT opt-in parsing, full in-memory
+; Awa.Client <-> Ssh_repl.Conn Ed25519 auth, shell REPL, exec, rejection paths,
+; and multi-user session isolation.
+(test
+ (name ssh_repl_test)
+ (modules ssh_repl_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest awa mtime mirage-crypto-rng.unix eio_main unix))
+
+; No-DB habitat-workflow tests (borge/habitat-workflow.borg#{gen-drift,temporal-log}):
+; gen-drift Direction A/B classification, bumpers staleness notice & quiet mode,
+; (spec/drift pkg) prim classification & anon gate, and live Nopales libs/spec
+; rendering for /book (log/ omitted), ?view=log (ascending gen), and /spec health.
+(test
+ (name habitat_workflow_test)
+ (modules habitat_workflow_test)
+ (deps ../../libs/std/lib.pp ../../libs/html/lib.pp ../../libs/outline/lib.pp ../../libs/spec/lib.pp)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp pricklypear-pure-prims alcotest eio_main unix))
