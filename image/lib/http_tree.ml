@@ -442,6 +442,20 @@ let tree_edit (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
               (chrome ~session ~title:"tree"
                  [HTML.p [HTML.class_ "err"] [txt "no node at %s" path]])
         | Some n ->
+            if
+              Document_subtype.classify_path path
+              = Some Document_subtype.Borge_subtype
+            then
+              html_response reqd ~session ~status:`Forbidden
+                (chrome ~session ~title:"tree"
+                   [
+                     HTML.p [HTML.class_ "err"]
+                       [
+                         txt
+                           "Borge/book/spec projections are read-only (habitat-book/document-subtypes)";
+                       ];
+                   ])
+            else
             let editable_kind = T.is_hier_kind n.kind || n.kind = "datum" in
             if not (editable_kind && path_visible session path) then
               html_response reqd ~session ~status:`Forbidden

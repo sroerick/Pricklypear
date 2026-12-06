@@ -407,7 +407,7 @@
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -541,7 +541,7 @@
   (doc "Book chapter — multipart/mixed streaming responses (one
         response, many targeted htmx swaps) + the advanced REPL built
         on it. Full text inlined from borge/multipart.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -908,11 +908,26 @@
   (inline borge/doasq.borg)
  )
  (section habitat-book
+  (* agent note (|2026-12-05 document-subtypes runtime wiring:
+     image/lib/document_subtype.ml defines the tagged union
+     (Note of note_doc | Borge of borge_doc), recursive shared view projection
+     (preserving nested Borge status, Git provenance, and capabilities),
+     runtime path/kind/body refusal guards, and edit_borge + borge_cli_parse
+     (calling real `borge parse --json`). Generic notes save refusal is wired
+     into libs/notes/lib.pp (notes/do-save, notes/doc/upsert,
+     notes/doc/upsert-in), image/lib/primitives.ml (doc/classify,
+     doc/assert-note-writable, doc/view; classified pure in
+     lisp/lib/effect.ml), image/lib/crud.ml, image/lib/tree_store.ml, and
+     image/lib/http_tree.ml; shared read projection is wired in
+     image/lib/http.ml (project_document_view) and libs/book/lib.pp
+     (book/doc-view). Verified offline in tests/pp_book_document_subtypes.ml
+     against real libs/notes, libs/book, Crud, and the real `borge` CLI; live
+     Postgres/v2 Borge editing authority remains gated (surfaces READ-ONLY).|) *)
   (doc "Book chapter — the spec IS the book: borg chapters rendered
         to paper (borge) and to the habitat (Nopales `book` package),
         with live evaluable code examples and course compositions.
         Full text inlined from borge/habitat-book.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

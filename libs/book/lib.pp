@@ -883,6 +883,16 @@
             (html/pre (html-escape (as-str raw))))))))
   "BOTH registers: the raw fallback is a drift hole, never stripped.")
 
+(define book/doc-view
+  (lambda
+    (row-json &optional path kind)
+    (let
+      ((raw (if (string? row-json) row-json (json-emit row-json)))
+        (p (if (null? path) "" (as-str path)))
+        (k (if (null? kind) "" (as-str kind))))
+      (json-parse (doc/view raw p k))))
+  "Project a NoteDocument or BorgeDocument row through the shared OCaml Document_subtype.view read model without dropping status, provenance, capabilities, or nested children.")
+
 (define book/row
   (lambda
     (path)

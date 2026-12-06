@@ -159,8 +159,8 @@
 
   (subsection live-streaming
    (doc "Token-level streaming: LLM deltas and long-running evals appear incrementally in the transcript, not as one final part")
-   (implements image/lib/http_core.ml pure/prims_pure.ml libs/repl/lib.pp libs/ai/lib.pp)
-   (status planned)
+   (implements image/lib/http_core.ml image/lib/http_agent.ml image/lib/primitives.ml pure/prims_mime.ml pure/prims_pure.ml lisp/lib/effect.ml libs/repl/lib.pp libs/ai/lib.pp image/test/multipart_live_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -172,30 +172,29 @@
     (smoke "peer disconnect mid-stream is a non-event (http-robustness invariant 1)"))
    (details
     (doc (|
-         RECONCILE (BORGE-1786263466): LLM live-streaming is SHIPPED
-         via a DEDICATED OCaml route — /repl-v2/llm (repl_llm in
-         image/lib/http_agent.ml) — which reuses the proven /api/agent
-         SSE queue/drain pattern, NOT the general Nopales
-         (multipart-stream (lambda (emit) ...)) mechanism spec'd
-         below. Rationale (recorded choice): the /api/agent SSE
-         queue/drain is battle-tested and lower risk; calling Nopales
-         emit callbacks from OCaml on_event fibers needs
-         effects/run_lwt coordination that cannot be runtime-verified
-         without a live LLM in one session. Eval/slash stay on the
-         Nopales /repl-v2/send route (eager); LLM input is routed
-         client-side to /repl-v2/llm via an htmx configRequest hook.
-         The GENERAL (multipart-stream ...) mechanism below remains
-         FUTURE WORK — this stanza stays planned but must describe
-         reality until then.
-
-         (The shipped shape below is the still-planned general
-         mechanism, superseded for LLM streaming by /repl-v2/llm.)
-         Current repl-v2 is EAGER: the handler computes all parts,
-         then multipart frames them. For LLM answers this means the
-         user waits for the full completion before seeing anything.
-         The fix is live streaming: the handler yields parts as they
-         are ready, and the kernel flushes each part over the wire
-         immediately.
+         IMPLEMENTED (2026-12-06): BOTH streaming paths are now live:
+         1. Dedicated LLM streaming route /repl-v2/llm (image/lib/http_agent.ml
+            repl_llm) streams token-level deltas via Http_core.multipart_frame
+            and Http_agent.stream_events.
+         2. General Nopales streaming surface:
+              (multipart-stream [:target t] [:swap s] (lambda (emit) ...))
+            defined in pure/prims_mime.ml + pure/prims_pure.ml, wired into
+            Http_core.respond_handler_value -> stream_multipart_response /
+            run_multipart_stream via a fiber-local Eio emit binding
+            (Primitives.with_multipart_emit / __multipart_emit__). Each emit
+            call frames one RFC 2046 MIME part (shared with eager multipart
+            and repl_llm via Http_core.multipart_frame), checks for boundary
+            collision, writes and flushes immediately over chunked
+            transfer-encoding. Errors mid-stream emit a styled HTML-escaped
+            .repl-error part (sanitizing raw internal exceptions) followed by
+            the terminating boundary. Peer disconnects abort the producer
+            immediately (even across Nopales guard) and close quietly without
+            crashing the image (http-robustness invariant 1).
+            Verified by image/test/multipart_live_test.ml (prim surface,
+            Effect.infer, RFC 2046 framing & headers, strict per-emit flush
+            ordering, multi-value eval streaming, mid-stream error + boundary
+            collision, peer disconnect, concurrent fiber isolation, and real
+            Httpun_eio loopback chunked multipart streaming).
 
          KERNEL CHANGE: respond_handler_value gains a streaming
          branch. Instead of evaluating to a list of parts then
@@ -211,20 +210,7 @@
          body runs to completion; each emit call pushes a part to the
          client. Errors inside the lambda emit an error part and close
          the stream cleanly.
-
-         AI INTEGRATION: libs/ai/ai/ask gains a streaming variant
-         (ai/ask-stream on-event) where on-event receives deltas.
-         repl-v2's LLM branch uses it: each delta emits a part
-         targeted at the transcript, building up the answer token by
-         token. The final delta emits a completion part that styles
-         the bubble as done.
-
-         SCOPE: only LLM streaming in repl-v2 v1. Eval streaming
-         (multiple values over time) is a follow-up. The prim name
-         collision bug (BORGE-1786262466: agent-session-new vs
-         Agent_tools.agent-session-new) must be fixed first — the
-         LLM path is broken without it.
-   |))
+    |))
    )
   )
 
