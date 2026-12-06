@@ -84,8 +84,13 @@ let persist_budget_stats (t : t) ~(budget : Pricklypear_lisp.Eval.budget)
    evaluates in an explicit env — call_handler passes the per-request
    snapshot env so the handler lookup and the eval cannot diverge when a
    concurrent rehydrate swaps t.eval_state.env mid-request. *)
-let eval_string_rim_budgeted (t : t) ?env (input : string)
-    (budget : Pricklypear_lisp.Eval.budget) : Pricklypear_lisp.Ast.value =
+let eval_string_rim_budgeted ?(apply_default_caps = true) (t : t) ?env
+    (input : string) (budget : Pricklypear_lisp.Eval.budget) :
+    Pricklypear_lisp.Ast.value =
+  let budget =
+    Security_mid.apply_eval_caps ~apply_default_caps
+      ~taint_enforce:(Security_mid.taint_enforce_for_session t) budget
+  in
   (* Publish this request's eval budget to the /timing fiber slot
      (i-1788670103-5) BEFORE the eval so a failed handler still samples
      its partial DB accumulators. *)
@@ -137,9 +142,14 @@ let example_eval_engine (t : t) (src : string) : Pricklypear_lisp.Ast.value =
   in
   Example_eval.eval_source ~env:t.eval_state.env ~full_prims:t.eval_state.prims ~known_fn src
 
-let eval_expr_rim (t : t) (expr : Pricklypear_lisp.Ast.expr)
+let eval_expr_rim ?(wall_cap_s : float option) ?(max_db_ms : float option)
+    (t : t) (expr : Pricklypear_lisp.Ast.expr)
   : Pricklypear_lisp.Ast.value =
-  let budget = Pricklypear_lisp.Eval.make_budget () in
+  let budget =
+    Security_mid.apply_eval_caps ?wall_cap_s ?max_db_ms
+      ~taint_enforce:(Security_mid.taint_enforce_for_session t)
+      (Pricklypear_lisp.Eval.make_budget ())
+  in
   Pricklypear_lisp.Eval.last_budget := Some budget;
   Timing.note_eval_budget budget;
   eval_under_rim t (fun () ->
@@ -148,6 +158,17 @@ let eval_expr_rim (t : t) (expr : Pricklypear_lisp.Ast.expr)
       Pricklypear_lisp.Eval.with_scope (Some budget) (fun () ->
           Pricklypear_lisp.Eval.eval
             ~budget ~prims:Pricklypear_lisp.Eval.empty_prims t.eval_state.env expr))
+
+(** Run [f] with eval taint enforcement active on the calling fiber. *)
+let with_taint_guard ?(enforce = true) (f : unit -> 'a) : 'a =
+  Security_mid.with_taint_guard ~enforce f
+
+(** Run [f] with [t.untrusted_ingest] armed (structural lethal-trifecta
+    guard: revokes [Net_egress] for the dynamic extent of [f]). *)
+let with_untrusted_ingest (t : t) (f : unit -> 'a) : 'a =
+  let prev = t.untrusted_ingest in
+  t.untrusted_ingest <- true;
+  Fun.protect ~finally:(fun () -> t.untrusted_ingest <- prev) f
 
 (* card d189fa94 ("[ops] handler: unbound: stream/page-size"): the env a
    lazy thunk body resolves against when FORCED. image.lazy-env-load binds
@@ -1990,6 +2011,7 @@ let make ?(rehydrate_on_create = true) ~(manifest : Pricklypear_common.Manifest.
           thunk_bodies = Hashtbl.create 512 };
       seed_boot = false;
       agent_branch_lock = false;
+      untrusted_ingest = false;
       public_dispatch = false;
       delegated = false;  (* spec_delegation: set true by attach_identity
                              when the request carried a delegated on-behalf-of
@@ -2569,6 +2591,7 @@ let attach_anonymous (t : t) : unit =
     };
   t.is_admin <- false;
   t.delegated <- false;
+  t.untrusted_ingest <- false;
   t.runner_gate <- None;
   t.auth_token <- None;
   (* Prefer system/main for package defaults. *)

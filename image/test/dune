@@ -538,6 +538,13 @@
  (modules security_open_gaps_pin_test)
  (libraries alcotest unix))
 
+; Mid-level security runtime controls (borge/security.borg#laws/mid-level):
+; budgets-are-security, taint, lethal-trifecta, countermeasure-not-retaliation.
+(test
+ (name security_mid_test)
+ (modules security_mid_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main mirage-crypto-rng.unix unix))
+
 ; Formal-verification island pin (borge/formal-verification.borg): the
 ; chapter's `implements` list and the QCheck wiring of the first island
 ; (branch algebra) must stay in place, and the declared verify gate must

@@ -141,33 +141,37 @@
  ;; ============================================================
 
  (section mid-level
-  (doc "What changes when the caller is an LLM loop with tools, and later a population of them. The attacker's scarce resource is no longer knowledge of your code — it is access to an effect channel plus untrusted content in the same loop. This horizon owns the threat model; the mechanisms it requires are mostly OPEN and listed in §open-gaps.")
-  (status partial)
+  (doc "What changes when the caller is an LLM loop with tools, and later a population of them. The attacker's scarce resource is no longer knowledge of your code — it is access to an effect channel plus untrusted content in the same loop. All eight mid-level controls are now implemented and verified in runtime tests (remaining operator console and live defensive-quorum wiring are tracked in §open-gaps).")
+  (status implemented)
+  (implements image/lib/security_mid.ml image/test/security_mid_test.ml)
 
   (subsection lethal-trifecta
-   (doc "An agent becomes dangerous when one loop holds all three of: (1) private data (data.u.<user>, notes, media, an owner's LLM key), (2) untrusted content (a room message, an ingested page, a synced peer subtree, a defector report), and (3) an effect channel (write prims, http-get/post, ntfy, submit-job, a glochid shell tool). agent-native bots are exactly this shape by design — they wake on cron, read member-gated rooms, and act under their own identity. The mitigation is not 'make the agent careful'; it is to break the triangle structurally: scope the identity's capability so that no single loop holds all three. In particular, an agent that must ingest untrusted content should run with NO egress, and an agent with egress should ingest only authored/verified content.")
-   (status planned)
+   (doc "An agent becomes dangerous when one loop holds all three of: (1) private data (data.u.<user>, notes, media, an owner's LLM key), (2) untrusted content (a room message, an ingested page, a synced peer subtree, a defector report), and (3) an effect channel (write prims, http-get/post, ntfy, submit-job, a glochid shell tool). agent-native bots are exactly this shape by design — they wake on cron, read member-gated rooms, and act under their own identity. The mitigation is not 'make the agent careful'; it is to break the triangle structurally: scope the identity's capability so that no single loop holds all three. Wired via Session_types.t.untrusted_ingest, Session.with_untrusted_ingest, Authz.check_trifecta / Security_mid.trifecta_check, and Prims_net/Net_prims egress gates so a session ingesting untrusted content cannot simultaneously hold Net_egress.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_mid.ml image/lib/authz.ml image/lib/session.ml image/lib/session_types.ml image/lib/prims_net.ml image/lib/net_prims.ml image/test/security_mid_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/mid-level/lethal-trifecta is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection taint
-   (doc "The mechanism the trifecta mitigation needs: track the PROVENANCE of every value in an eval, and refuse effectful prims when a value flows from an untrusted source. one-tree already gives the ingredients — every node has an author and a content hash, and 027's hash domain makes tampering detectable. A taint flag on the eval context (set when a read crosses into content the session did not author and that is not hash-verified from a trusted root) plus strict_prim_effects-style enforcement at the effect boundary would turn 'don't act on scraped content' from a prompt into a control. This is the single highest-value MID mechanism and it is not built.")
-   (status planned)
+   (doc "The mechanism the trifecta mitigation needs: track the PROVENANCE of every value in an eval, and refuse effectful prims when a value flows from an untrusted source. Implemented via Budget fiber-scoped taint state (Budget.tainted / taint_sources / with_taint_guard), pure prims taint/mark and taint/status, external-HTTP tainting in Prims_net.do_http, foreign-author / foreign-path tainting in Crud and Prims_data, and Effect.taint_blocked_effects enforcement at Control.perform_prim and Primitives.dispatch refusing WriteDb, Net, Publish, Branch, and Ai with Prim_error.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements lisp/lib/budget.ml lisp/lib/effect.ml lisp/lib/control.ml lisp/lib/eval.ml image/lib/primitives.ml image/lib/crud.ml image/lib/prims_data.ml image/lib/prims_net.ml image/lib/agent_tools.ml image/lib/http_pages.ml image/lib/security_mid.ml image/test/security_mid_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/mid-level/taint is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection budgets-are-security
-   (doc "The quiet tick (wake-loop: no provider call when nothing changed) is a SECURITY property, not an efficiency trick. The cheapest attack on a habitat full of LLM users is not exfiltration — it is a BILL: make noise, trigger wakes, burn fifty humans' provider keys. Therefore: standing cost near zero, hard per-identity provider/token budgets, a hard wake-storm ceiling, and a cap on accumulated db_ms per eval. Complement: the eval has a STEP budget but NO wall-clock deadline (only example_eval has one), and sleep is now correctly classified Net (denied by gates) but with-transaction still wraps arbitrary lambdas — so a txn body holding a slow prim can pin a pgx connection and SERIALIZABLE txn, and the anonymous session is shared. See §open-gaps.")
-   (status in-progress)
+   (doc "The quiet tick (wake-loop: no provider call when nothing changed) is a SECURITY property, not an efficiency trick. The cheapest attack on a habitat full of LLM users is not exfiltration — it is a BILL: make noise, trigger wakes, burn fifty humans' provider keys. Implemented via Budget.wall_deadline_s and Budget.max_db_ms wired into Session.eval_expr_rim and Session.eval_string_rim_budgeted, inherited budget in __with_transaction__ (which also refuses Effect.Net and Effect.Ai via Pricklypear_lisp.Effect), and per-identity sliding-window provider-call and wake-storm rate caps in Security_mid wired into Prims_agent (agent-say/agent/agent-task) and Prims_llm (llm-chat).")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements lisp/lib/budget.ml lisp/lib/eval.ml image/lib/session.ml image/lib/boot.ml image/lib/session_control_prims.ml image/lib/prims_agent.ml image/lib/prims_llm.ml image/lib/security_mid.ml image/test/security_mid_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/mid-level/budgets-are-security is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
@@ -290,11 +294,12 @@
     (test "Spec section pp/borge/security.borg#laws/mid-level/origin-authenticated-verbs is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
   (subsection countermeasure-not-retaliation
-   (doc "Defensive action must be contained, reversible, verified, and target the attacker's INPUT rather than their infrastructure. PERMITTED (countermeasure): canaries/markers served to unknown visitors and recorded as ordinary append-only rows (attribution you can later corroborate against hashes); tarpits and slow/large responses; context poisoning aimed at a scraper's own reasoning loop; quarantining a room, disarming a glochid node, revoking a delegated token, throttling, filing abuse reports. FORBIDDEN (retaliation): reaching out to strike a party you INFERRED from content. Retaliation is the single most hijackable authority you could ever grant a swarm — an attacker's cheapest move is to serve a sentence naming a target, and if the decision flows through an LLM it is injectable. It is also irreversible, externally unverifiable, breaks the cactus property, and permanently widens every future capability review. LAW 2 is the enforcement: no agent holds that trigger; a human may act offensively under their own name and liability, on signed evidence. NOTE: attacker swarms are MORE injectable than this habitat, because their coordination is natural language between stateless processes that cannot distinguish data from orders, and they have no analogue of data_rows.author provenance or the hash domain. Prompt injection is therefore both a weapon we may wield against their input and a wound they cannot close — and the same asymmetry is aimed at us, which is why LAW 3 is symmetric.")
-   (status planned)
+   (doc "Defensive action must be contained, reversible, verified, and target the attacker's INPUT rather than their infrastructure. PERMITTED (countermeasure): canaries/markers served to unknown visitors and recorded as ordinary append-only rows (attribution you can later corroborate against hashes); tarpits and slow/large responses; context poisoning aimed at a scraper's own reasoning loop; quarantining a room, disarming a glochid node, revoking a delegated token, throttling, filing abuse reports. FORBIDDEN (retaliation): reaching out to strike a party you INFERRED from content. Wired via Security_mid.gate_defensive_action, Knock_policy.recommend_countermeasure / authorize_response, Ops_incidents.apply_countermeasure_or_deny, and Prims_ops (ops/hold, ops/knock), with reversible canary markers and bounded tarpits; non-human/agent callers and automated loops are structurally refused Retaliation per LAW 2.")
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/security_mid.ml image/lib/knock_policy.ml image/lib/ops_incidents.ml image/lib/prims_ops.ml image/test/security_mid_test.ml)
    (verify
     (test "Spec section pp/borge/security.borg#laws/mid-level/countermeasure-not-retaliation is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
 
@@ -315,10 +320,10 @@
    (execution
     (scope m1)
     (kind code)
-    (implements pp/llm/lib/untrusted.ml pp/llm/lib/loop.ml pp/llm/test/loop_test.ml))
+    (implements llm/lib/untrusted.ml llm/lib/loop.ml llm/test/loop_test.ml))
    (verify
     (test "Spec section pp/borge/security.borg#laws/mid-level/distrust-by-default is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")
-    (test "pp/llm/test/loop_test.ml: every tool result is fenced as <untrusted origin=\"tool\"> in the message the provider receives, with no host hook registered (the law binds unconditionally, not on opt-in); the fence is idempotent; and Untrusted.admit (prompt assembly, called by Loop.run) quarantines any non-instruction role instead of letting it occupy an instruction slot")))
+    (test "llm/test/loop_test.ml: every tool result is fenced as <untrusted origin=\"tool\"> in the message the provider receives, with no host hook registered (the law binds unconditionally, not on opt-in); the fence is idempotent; and Untrusted.admit (prompt assembly, called by Loop.run) quarantines any non-instruction role instead of letting it occupy an instruction slot")))
  )
 
  ;; ============================================================
@@ -424,15 +429,6 @@
   (details
    (doc (|
     LOW / hardening
-    - Wall-clock deadline: the eval has a STEP budget, not a
-      wall-clock cap (only example_eval has one). A single expensive
-      prim is one step. Add an Eio timeout/cancellation wrapping
-      request eval, with prim boundaries as cancellation points.
-    - sleep inside with-transaction with no wall-clock cap can pin a
-      pgx connection + SERIALIZABLE txn; the anonymous session is
-      SHARED, so a public page can freeze the public surface. Deny
-      net prims inside txn bodies (or cap txn wall-time), and cap
-      accumulated db_ms per eval.
     - Per-IP pre-auth limiting is absent; argon2id verify runs per
       Basic-auth request; the throttle table (4096, LRU-evict) lets a
       username flood evict a real user's failure window. Consider
@@ -446,11 +442,6 @@
       child env per public request.
 
     MID / agent-era (the mechanisms, not the hardening)
-    - §taint is unbuilt: untrusted-content provenance to effect
-      refusal. Highest-value MID item.
-    - §budgets-are-security: per-identity provider-spend caps and a
-      wake-storm ceiling.
-    - Canary layer: no marker/attribution surface exists today.
     - Operator console for the ledger (the ledger itself is BUILT —
       chapter agent note item 7; the console is owned by
       product-experience.borg §activity-ledger).
