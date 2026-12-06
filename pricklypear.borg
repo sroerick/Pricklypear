@@ -816,10 +816,12 @@
         (kanban cards, note todos, filed issues) into a ranked, owned,
         flowing board; the triage CONVENTION and the issue-board
         bridge. Full text inlined from borge/work-triage.borg.")
-  (status in-progress)
+  (implements "libs/triage/lib.pp" "borge/work-triage.borg" "image/test/work_triage_test.ml")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
+  (* agent note (|2026-12-06 EVIDENCE: libs/triage/lib.pp (package triage) implements triage-pass, issue-board-bridge, shared-ledger, and unification-handoff; verified by dune exec --root=. image/test/work_triage_test.exe, sh scripts/verify_plugins.sh, and borge lint pp.|) *)
   (verify
    (test "Spec section pp/pricklypear.borg#work-triage is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
   (inline borge/work-triage.borg)
