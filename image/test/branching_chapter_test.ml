@@ -541,6 +541,35 @@ let test_runtime_branch_ops_prims () =
         stale_admin "branch/land" [ VStr "std" ];
       assert_prim_error ~substr:"nonexistent" "branch/land real admin passes gate"
         real_admin "branch/land" [ VStr "nonexistent_pkg_xyz" ];
+      (* Session.delete_branch_ref / rename_branch_ref enforce Branch_move +
+         agent_branch_lock + owner namespace (HTTP UI funnel). *)
+      let check_session_denied ~substr label = function
+        | Ok _ -> Alcotest.failf "%s: expected Error containing %S" label substr
+        | Error msg ->
+            Alcotest.(check bool)
+              (Printf.sprintf "%s error mentions %S (got: %s)" label substr msg)
+              true
+              (contains (String.lowercase_ascii msg)
+                 (String.lowercase_ascii substr))
+      in
+      check_session_denied ~substr:"factory" "Session.delete_branch_ref factory"
+        (S.delete_branch_ref factory "pp-build/dev");
+      check_session_denied ~substr:"locked" "Session.delete_branch_ref locked"
+        (S.delete_branch_ref locked "alice/dev");
+      check_session_denied ~substr:"anonymous" "Session.delete_branch_ref anon"
+        (S.delete_branch_ref anon "alice/dev");
+      check_session_denied ~substr:"owned by bob"
+        "Session.delete_branch_ref cross-owner"
+        (S.delete_branch_ref alice "bob/dev");
+      check_session_denied ~substr:"factory" "Session.rename_branch_ref factory"
+        (S.rename_branch_ref factory ~branch_ref:"pp-build/dev" ~new_name:"x");
+      check_session_denied ~substr:"locked" "Session.rename_branch_ref locked"
+        (S.rename_branch_ref locked ~branch_ref:"alice/dev" ~new_name:"x");
+      check_session_denied ~substr:"anonymous" "Session.rename_branch_ref anon"
+        (S.rename_branch_ref anon ~branch_ref:"alice/dev" ~new_name:"x");
+      check_session_denied ~substr:"owned by bob"
+        "Session.rename_branch_ref cross-owner"
+        (S.rename_branch_ref alice ~branch_ref:"bob/dev" ~new_name:"x");
       (* HTTP routes wired in http.ml *)
       let http_src = read_rel "image/lib/http.ml" in
       List.iter

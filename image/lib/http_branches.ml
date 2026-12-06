@@ -890,7 +890,7 @@ let branches_delete (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
   if ref_ = "" then list_branches_page session reqd ~err:"ref required" ()
   else
     match Session.delete_branch_ref session ref_ with
-    | Error e -> branch_detail_page session reqd ~ref_ ~err:e ()
+    | Error e -> list_branches_page session reqd ~err:e ()
     | Ok () ->
         list_branches_page session reqd ~msg:("deleted " ^ ref_) ()
 
@@ -904,7 +904,7 @@ let branches_rename (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
     list_branches_page session reqd ~err:"ref and new_name required" ()
   else
     match Session.rename_branch_ref session ~branch_ref:ref_ ~new_name with
-    | Error e -> branch_detail_page session reqd ~ref_ ~err:e ()
+    | Error e -> list_branches_page session reqd ~err:e ()
     | Ok new_ref ->
         branch_detail_page session reqd ~ref_:new_ref
           ~msg:("renamed " ^ ref_ ^ " → " ^ new_ref) ()

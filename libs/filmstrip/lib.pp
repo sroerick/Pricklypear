@@ -11,6 +11,11 @@
     filmstrip/ws-fields
     filmstrip/browse
     filmstrip/scene
+    filmstrip/scene-tree
+    filmstrip/scene-html
+    filmstrip/ansi
+    filmstrip/twin-pane
+    filmstrip/twin-verify
     filmstrip/native-state
     filmstrip/native-open
     filmstrip/native-close
@@ -3023,6 +3028,37 @@ the dict -- every field added to the ws row must be carried HERE
 through every write path (phase 2: the app copy's redefinition
 retires; this framework body is the one residence).")
 
+(define filmstrip/scene-tree
+  (lambda
+    (cascade panes focus)
+    (filmstrip/scene-tree-br
+      (filmstrip/browse cascade)
+      cascade
+      panes
+      focus))
+  "The shared workspace PAD TREE (roadmap-tiers (1)): ONE tree built from
+the workspace state (crumb path, pane records, focus). Every lowering
+consumes THIS value -- pads/render-html (web), pads/render-scene (native
+kiosk) and pads/render-ansi (terminal beside pp-eval) -- so a host seam
+change or a scene tweak lands in all three at once. Pure data: no eval on
+any lowering path.")
+
+(define filmstrip/scene-tree-br
+  (lambda
+    (br cascade panes focus)
+    (pad
+      (quote column)
+      (list (cons (quote gap) "4") (cons (quote padding) "8"))
+      (filmstrip/scene-cascade (car br) cascade)
+      (pad
+        (quote text)
+        (list (cons (quote dim) "1"))
+        "kiosk view -- edit at /filmstrip")
+      (filmstrip/scene-strip panes focus)))
+  "scene-tree with the cascade walk already done (br = the browse answer):
+the shell column = cascade strip over a dim launcher hint over the content
+strip.")
+
 (define filmstrip/scene
   (lambda
     ()
@@ -3030,19 +3066,58 @@ retires; this framework body is the one residence).")
       ((row (filmstrip/row))
         (cascade (nth row 0))
         (panes (nth row 1))
-        (focus (nth row 2))
-        (br (filmstrip/browse cascade)))
+        (focus (nth row 2)))
       (pads/render-scene
-        (pad
-          (quote column)
-          (list (cons (quote gap) "4") (cons (quote padding) "8"))
-          (filmstrip/scene-cascade (car br) cascade)
-          (pad
-            (quote text)
-            (list (cons (quote dim) "1"))
-            "kiosk view -- edit at /filmstrip")
-          (filmstrip/scene-strip panes focus)))))
+        (filmstrip/scene-tree cascade panes focus))))
   "SCENE v0 kiosk render of the workspace (soil M-A): cascade strip\n(Miller columns, selected entry wears sel) over a dim launcher hint over\nthe content strip (pane columns at niri weights, focused pane wears\nsel). Pure data: pads/render-scene output; eval-only (no route), the\nnative shim consumes it via loopback eval --eval \"(filmstrip/scene)\".")
+
+(define filmstrip/scene-html
+  (lambda
+    ()
+    (let*
+      ((row (filmstrip/row))
+        (cascade (nth row 0))
+        (panes (nth row 1))
+        (focus (nth row 2)))
+      (pads/render-html
+        (filmstrip/scene-tree cascade panes focus))))
+  "HTML lowering of the shared workspace pad tree (roadmap-tiers (1)):
+renders the SAME (filmstrip/scene-tree) value through pads/render-html.")
+
+(define filmstrip/ansi
+  (lambda
+    (&optional width)
+    (let*
+      ((row (filmstrip/row))
+        (cascade (nth row 0))
+        (panes (nth row 1))
+        (focus (nth row 2))
+        (tree (filmstrip/scene-tree cascade panes focus)))
+      (if (and (number? width) (> width 0))
+        (pads/render-ansi tree width)
+        (pads/render-ansi tree))))
+  "TERMINAL ANSI lowering of the workspace (roadmap-tiers (1)): lowers
+the SAME shared workspace pad tree (filmstrip/scene-tree) via
+pads/render-ansi so a terminal desktop beside pp-eval consumes the
+exact workspace (cascade crumbs + focus/selection + pane columns)
+with Tier 3 web transport attrs and CSS classes quarantined.")
+
+(define filmstrip/twin-pane
+  (lambda
+    (route legacy-html pad-tree)
+    (pads/render-twin-pane route legacy-html pad-tree))
+  "Twin-pane mode pad tree for route-by-route pads migration
+(roadmap-tiers (1)): delegates to pads/render-twin-pane so a route's
+legacy HTML and pad lowering render side by side with the soup/diff
+badge.")
+
+(define filmstrip/twin-verify
+  (lambda
+    (bindings)
+    (pads/verify-all bindings))
+  "Route-by-route twin-pane verification loop (roadmap-tiers (1)):
+runs pads/verify-all across ((route legacy pad-tree) ...) bindings
+and returns the aggregate red/green drift report.")
 
 (define filmstrip/scene-cascade
   (lambda
@@ -3158,42 +3233,50 @@ retires; this framework body is the one residence).")
 (define filmstrip/scene-pane-body
   (lambda
     (route)
-    (cond
-      ((string-starts-with? route "/todos")
-        (filmstrip/scene-lines
-          (list/map
-            (lambda
-              (row)
-              (string-append
-                (as-str (dict-get (cdr row) "title"))
-                " ("
-                (as-str (filmstrip/scene-todo-count (as-str (car row))))
-                ")"))
-            (todo/list/all))))
-      ((string-starts-with? route "/notes")
-        (filmstrip/scene-lines
-          (list/map
-            (lambda (r) (as-str (nth r 2)))
-            (notes/list-light))))
-      ((string-starts-with? route "/calendar")
-        (list
-          (pad
-            (quote text)
-            (list)
-            (string-append "today: " (calendar/today)))
-          (pad
-            (quote text)
-            (list)
-            (string-append
-              (as-str (length (calendar/all-events)))
-              " events"))))
-      (#t
+    (guard
+      (lambda
+        (e)
         (list
           (pad
             (quote text)
             (list (cons (quote dim) "1"))
-            "open in browser /filmstrip")))))
-  "Text summary lines for a pane route (D4: summaries from existing\nprims — the shell is the M-A subject, not live pane interiors).")
+            "open in browser /filmstrip")))
+      (cond
+        ((string-starts-with? route "/todos")
+          (filmstrip/scene-lines
+            (list/map
+              (lambda
+                (row)
+                (string-append
+                  (as-str (dict-get (cdr row) "title"))
+                  " ("
+                  (as-str (filmstrip/scene-todo-count (as-str (car row))))
+                  ")"))
+              (todo/list/all))))
+        ((string-starts-with? route "/notes")
+          (filmstrip/scene-lines
+            (list/map
+              (lambda (r) (as-str (nth r 2)))
+              (notes/list-light))))
+        ((string-starts-with? route "/calendar")
+          (list
+            (pad
+              (quote text)
+              (list)
+              (string-append "today: " (calendar/today)))
+            (pad
+              (quote text)
+              (list)
+              (string-append
+                (as-str (length (calendar/all-events)))
+                " events"))))
+        (#t
+          (list
+            (pad
+              (quote text)
+              (list (cons (quote dim) "1"))
+              "open in browser /filmstrip"))))))
+  "Text summary lines for a pane route (D4: summaries from existing\nprims — the shell is the M-A subject, not live pane interiors). Fails\nsoft via guard when an app package (todo/notes/calendar) is absent.")
 
 (define filmstrip/scene-strip
   (lambda

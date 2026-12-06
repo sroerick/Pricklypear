@@ -28,6 +28,7 @@ open Session_types
 type hooks = {
   rehydrate : t -> unit;
   checkout_to : t -> branch_id:string -> branch_ref:string -> unit;
+  lookup_route_store : t -> route:string -> (string * string) option;
 }
 
 let split_branch_ref (s : string) : string * string =
@@ -341,7 +342,9 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
           (* spec_delegation: delegated sessions register in-memory only -
              the view_bindings row is a code write, and delegation is for
              data, never for code. Seeded package loads keep their routes
-             working in-session; nothing outlives the session. *)
+             working in-session; nothing outlives the session. Session binds
+             also live in [t.routes] as immediate overrides over store rows. *)
+          Hashtbl.replace t.routes route_path (handler, visibility);
             let _ =
               if Session_types.restricted t then ()
                 (* branching.seed-policy MIRROR (2026-10-22): the boot
@@ -384,7 +387,10 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
             let vis =
               match Hashtbl.find_opt t.routes route_path with
               | Some (_, v) -> v
-              | None -> "private"
+              | None ->
+                  (match hooks.lookup_route_store t ~route:route_path with
+                   | Some (_, v) -> v
+                   | None -> "private")
             in
             (* handler-only: pass_vis_to_store=false so DB keeps visibility
                on UPDATE; memory keeps prior or private for new. *)
@@ -400,7 +406,10 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
               let vis =
                 match Hashtbl.find_opt t.routes route_path with
                 | Some (_, v) -> v
-                | None -> "private"
+                | None ->
+                    (match hooks.lookup_route_store t ~route:route_path with
+                     | Some (_, v) -> v
+                     | None -> "private")
               in
               register_route_checked ~route_path ~handler ~visibility:vis
                 ~pass_vis_to_store:false ~standalone:true
@@ -454,9 +463,28 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
     (fun args ->
       match args with
       | [ Pricklypear_lisp.Ast.VStr route_path ] ->
-          (match Hashtbl.find_opt t.routes route_path with
-           | Some (_, vis) ->
-               (Pricklypear_lisp.Ast.VStr vis)
+          let live_or_store () =
+            match Hashtbl.find_opt t.routes route_path with
+            | Some (_, vis) -> Some vis
+            | None -> (
+                match hooks.lookup_route_store t ~route:route_path with
+                | Some (_, vis) -> Some vis
+                | None -> None)
+          in
+          let vis_opt =
+            match Request_context.get () with
+            | Some ctx when Request_context.is_pinned ctx -> (
+                match Request_context.lookup_route_meta ctx route_path with
+                | Some (_, vis) -> Some vis
+                | None -> None)
+            | Some ctx -> (
+                match Request_context.lookup_route_meta ctx route_path with
+                | Some (_, vis) -> Some vis
+                | None -> live_or_store ())
+            | None -> live_or_store ()
+          in
+          (match vis_opt with
+           | Some vis -> Pricklypear_lisp.Ast.VStr vis
            | None -> Pricklypear_lisp.Ast.VNil)
       | _ -> Pricklypear_lisp.Ast.VNil);
 
