@@ -165,7 +165,7 @@
         (if
           (string-eq
             (as-str (dict-get (cdr (car xs)) "from"))
-            agent/bot)
+            (agent/identity))
           acc
           (cons (car xs) acc)))))
   "Rows not authored by this bot (accumulates reversed).")
@@ -484,16 +484,17 @@
 (define agent/addressed-to-me
   (lambda
     (xs)
-    (filter
-      (lambda
-        (r)
-        (let
-          ((f (cdr r))
-            (to (as-str (dict-get (cdr r) "to"))))
-          (and
-            (agent/addressed? r)
-            (or (string-eq to agent/bot) (string-eq to "room")))))
-      xs))
+    (let ((me (agent/identity)))
+      (filter
+        (lambda
+          (r)
+          (let
+            ((f (cdr r))
+              (to (as-str (dict-get (cdr r) "to"))))
+            (and
+              (agent/addressed? r)
+              (or (string-eq to me) (string-eq to "room")))))
+        xs)))
   "Rows in xs addressed to this agent (or to the whole room).")
 
 (define agent/addressed-room?
@@ -580,7 +581,9 @@
                               transcript))
                           (prompt
                             (string-append
-                              "You are agent-prickle, resident agent of room "
+                              "You are "
+                              (agent/identity)
+                              ", resident agent of room "
                               room
                               " in this Pricklypear habitat. Messages since you last looked:\n"
                               body
@@ -647,7 +650,7 @@
                                         "room_id"
                                         room
                                         "from"
-                                        agent/bot
+                                        (agent/identity)
                                         "body"
                                         (agent/clamp reply 3900)
                                         "created_at"
@@ -711,19 +714,21 @@
           (lbl (if (blank? (as-str label)) "agent" (string-trim (as-str label)))))
       (if (blank? p)
         (error "agent/provision: parent username required")
-        (let* ((uid (as-str (create-agent p)))
-               (tok (as-str (issue-token uid lbl)))
-               (uname (string-append p "/agent"))
-               (branch (string-append uname "/personal")))
-          (dict-set*
-            "{}"
-            (list
-              "user_id" uid
-              "username" uname
-              "branch" branch
-              "label" lbl
-              "token" tok))))))
-  "One-step bot provisioning (admin only via create-agent + issue-token): creates <parent>/agent, issues a token, and names its personal branch.")
+        (let ((uid (as-str (create-agent p))))
+          (if (or (blank? uid) (string-starts-with? uid "create-agent:"))
+            (error "failed" uid)
+            (let* ((tok (as-str (issue-token uid lbl)))
+                   (uname (string-append p "/agent"))
+                   (branch (string-append uname "/personal")))
+              (dict-set*
+                "{}"
+                (list
+                  "user_id" uid
+                  "username" uname
+                  "branch" branch
+                  "label" lbl
+                  "token" tok))))))))
+  "One-step bot provisioning (admin only via create-agent + issue-token): creates <parent>/agent, validates create-agent return string before issuing a token, and names its personal branch.")
 
 (define agent/rotate-token
   (lambda
@@ -777,16 +782,8 @@
 (define agent/room-msgs-author
   (lambda
     (room)
-    (guard
-      (lambda (_e)
-        (list/map
-          (lambda (r)
-            (list (as-str (car r))
-                  (as-str (dict-get (cdr r) "from"))
-                  (cdr r)))
-          (agent/room-msgs room)))
-      (find-rows-author (quote chat-message) "room_id" room)))
-  "All chat-message rows for room as [id author fields] triples with verified DB author.")
+    (find-rows-author (quote chat-message) "room_id" room))
+  "All chat-message rows for room as [id author fields] triples with verified DB author (fail-closed: never falls back to caller-written from).")
 
 (define agent/after-author
   (lambda
@@ -940,28 +937,62 @@
           (string-contains? p ".env")
           (string-contains? p "secret")
           (string-contains? p "id_rsa")
+          (string-contains? p "id_ed25519")
+          (string-contains? p ".ssh/")
+          (string-contains? p "/etc/shadow")
           (string-contains? p "credentials"))))
   "True when a path looks secret or traverses parent directories (denied on fs.read).")
 
-(define agent/prefix-match?
+(define agent/shell-metachar?
+  (lambda
+    (cmd)
+    (let ((s (as-str cmd)))
+      (or (string-contains? s ";")
+          (string-contains? s "&")
+          (string-contains? s "|")
+          (string-contains? s "$")
+          (string-contains? s "`")
+          (string-contains? s ">")
+          (string-contains? s "<")
+          (string-contains? s "(")
+          (string-contains? s ")")
+          (string-contains? s "\n")
+          (string-contains? s "\r"))))
+  "True when cmd contains any shell metacharacter or newline injection.")
+
+(define agent/prefix-match-loop
   (lambda
     (cmd prefixes)
     (cond
       ((null? prefixes) #f)
-      ((string-starts-with? cmd (car prefixes)) #t)
-      (else (agent/prefix-match? cmd (cdr prefixes)))))
-  "True when cmd starts with any allowlisted prefix.")
+      ((let ((p (string-trim (as-str (car prefixes)))))
+         (and (not (blank? p))
+              (or (string-eq cmd p)
+                  (string-starts-with? cmd (string-append p " ")))))
+       #t)
+      (else (agent/prefix-match-loop cmd (cdr prefixes)))))
+  "Exact command match or word-boundary prefix match against allowlist.")
+
+(define agent/prefix-match?
+  (lambda
+    (cmd prefixes)
+    (let ((c (string-trim (as-str cmd))))
+      (if (or (blank? c) (agent/shell-metachar? c))
+        #f
+        (agent/prefix-match-loop c prefixes))))
+  "True when cmd contains no shell metacharacters and matches an allowlisted command exactly or on a space boundary.")
 
 (define agent/glochid-allowed?
   (lambda
-    (verified-author tool target owners shell-prefixes)
+    (verified-author tool target owners agents shell-prefixes)
     (let ((a (string-trim (as-str verified-author)))
           (t (string-trim (as-str tool)))
           (arg (string-trim (as-str target))))
       (cond
         ((blank? a) #f)
         ((member a owners) #t)
+        ((not (member a agents)) #f)
         ((string-eq t "fs.read") (not (agent/glochid-secret-path? arg)))
         ((string-eq t "shell") (agent/prefix-match? arg shell-prefixes))
         (else #f))))
-  "Default-deny glochid ACL bound to the VERIFIED DB author (never caller-written from): owners full; non-owners restricted to non-secret fs.read and allowlisted shell prefixes.")
+  "Strictly default-deny glochid ACL bound to the VERIFIED DB author (never caller-written from): owners full; listed agents restricted to non-secret fs.read and metacharacter-free allowlisted shell prefixes; any unlisted caller denied.")

@@ -120,6 +120,7 @@ type harness = {
   http_handler : (http_call -> value) ref;
   users : (string * string * string * string option) list ref;
   tokens : token_rec list ref;
+  fail_find_rows_author : bool ref;
 }
 
 let json_field (fields_json : string) (k : string) : string =
@@ -162,6 +163,7 @@ let make_harness () : harness =
       ]
   in
   let tokens : token_rec list ref = ref [] in
+  let fail_find_rows_author = ref false in
   let tok_seq = ref 0 in
   let reg name fn = Hashtbl.replace prims name fn in
 
@@ -217,14 +219,17 @@ let make_harness () : harness =
       | _ -> raise (Interp_error (Prim_error ("find-rows", "bad args", "bad-args"))));
 
   reg "find-rows-author" (fun args ->
-      match args with
-      | [ ty; VStr field; VStr value ] ->
-          let rs = filter_rows (visible_rows (str_of_atom ty)) field value in
-          VList
-            (List.map
-               (fun r -> VList [ VStr r.id; VStr r.author; VStr r.fields ])
-               rs)
-      | _ -> raise (Interp_error (Prim_error ("find-rows-author", "bad args", "bad-args"))));
+      if !fail_find_rows_author then
+        raise (Interp_error (Prim_error ("find-rows-author", "db unavailable", "transient")))
+      else
+        match args with
+        | [ ty; VStr field; VStr value ] ->
+            let rs = filter_rows (visible_rows (str_of_atom ty)) field value in
+            VList
+              (List.map
+                 (fun r -> VList [ VStr r.id; VStr r.author; VStr r.fields ])
+                 rs)
+        | _ -> raise (Interp_error (Prim_error ("find-rows-author", "bad args", "bad-args"))));
 
   reg "rows-author" (fun args ->
       match args with
@@ -334,9 +339,10 @@ let make_harness () : harness =
                  let p_opt = List.find_opt (fun (_, u, _, _) -> u = parent) !users in
                  (match p_opt with
                   | None ->
-                      raise (Interp_error (Prim_error ("create-agent", "no such parent", "not-found")))
-                  | Some (pid, _, utype, _) when utype <> "human" ->
-                      raise (Interp_error (Prim_error ("create-agent", "agent cannot parent agent", "bad-args")))
+                      (* Match kernel prims_auth.ml:347-348: returns VStr "create-agent: <err>" *)
+                      VStr ("create-agent: no such parent user: " ^ parent)
+                  | Some (_, _, utype, _) when utype <> "human" ->
+                      VStr "create-agent: agent cannot be a parent of another agent"
                   | Some (pid, _, _, _) ->
                       let uid = "u-" ^ parent ^ "-agent" in
                       users := (uid, uname, "agent", Some pid) :: !users;
@@ -469,6 +475,7 @@ let make_harness () : harness =
     http_handler;
     users;
     tokens;
+    fail_find_rows_author;
   }
 
 (* ---- 1. identities ----------------------------------------------------- *)
@@ -495,6 +502,18 @@ let test_identities_provision_rotate_and_namespace () =
   (match h.eval_str {|(agent/provision "gregor" "cron")|} with
    | _ -> Alcotest.fail "expected denied for non-admin provision"
    | exception Interp_error (Prim_error ("create-agent", _, "denied")) -> ());
+  (* Admin provision with nonexistent parent matches kernel "create-agent: ..." error string
+     and raises cleanly WITHOUT minting any token *)
+  h.current_user := "admin";
+  h.is_admin := true;
+  let tok_count_before = List.length !(h.tokens) in
+  (match h.eval_str {|(agent/provision "no-such-human" "cron")|} with
+   | v -> Alcotest.failf "expected error on bad parent, got %s" (Reader.pp_value v)
+   | exception Interp_error (User_error (msg, _)) ->
+       Alcotest.(check bool) "surfaces create-agent error" true
+         (contains ~needle:"create-agent:" msg));
+  Alcotest.(check int) "no token minted on create-agent failure" tok_count_before
+    (List.length !(h.tokens));
   (* Admin one-step provision: bot user + token + personal branch *)
   h.current_user := "admin";
   h.is_admin := true;
@@ -577,7 +596,16 @@ let test_rooms_rls_isolation_and_author_scan () =
   (* Non-member bot sees NOTHING (RLS-enforced) *)
   h.current_user := "outsider-bot";
   let outsider_scan = h.eval_str {|(agent/room-scan "agent-lab" "")|} in
-  Alcotest.(check string) "non-member sees nothing" "()" (Reader.pp_value outsider_scan)
+  Alcotest.(check string) "non-member sees nothing" "()" (Reader.pp_value outsider_scan);
+  (* Fail-closed: find-rows-author error MUST propagate, NEVER silently fall back to forgeable "from" *)
+  h.current_user := "bot-two";
+  h.fail_find_rows_author := true;
+  (match h.eval_str {|(agent/room-scan "agent-lab" "")|} with
+   | v ->
+       Alcotest.failf "room-scan must fail closed when find-rows-author errors, got %s"
+         (Reader.pp_value v)
+   | exception Interp_error (Prim_error ("find-rows-author", _, "transient")) -> ());
+  h.fail_find_rows_author := false
 
 (* ---- 3. tool-loop ------------------------------------------------------ *)
 
@@ -649,7 +677,40 @@ let test_tool_loop_wake_dedupe_tier0_and_addressing () =
   h.current_user := "agent-prickle";
   Alcotest.(check string) "tier-1 addressed posts" "dm-1: posted"
     (expect_vstr "dm1" (h.eval_str "(agent/wake)"));
-  Alcotest.(check int) "provider called once for tier-1" 2 (List.length !(h.agent_say_calls))
+  Alcotest.(check int) "provider called once for tier-1" 2 (List.length !(h.agent_say_calls));
+  (* Multi-bot generalization: second bot gregor/agent wakes under its OWN identity *)
+  Hashtbl.replace h.room_protocols "team-room" "addressed";
+  ignore (h.eval_str {|(define agent/rooms (list "team-room"))|});
+  h.current_user := "admin";
+  ignore (h.eval_str {|(create 'chat-message "{\"room_id\":\"team-room\",\"from\":\"admin\",\"body\":\"open\",\"created_at\":\"2026-12-05T10:03:00Z\"}")|});
+  h.current_user := "gregor/agent";
+  Alcotest.(check string) "second bot init-quiet" "team-room: init-quiet"
+    (expect_vstr "b2-init" (h.eval_str "(agent/wake)"));
+  (* Message addressed to agent-prickle does NOT wake gregor/agent *)
+  h.current_user := "admin";
+  ignore (h.eval_str {|(create 'chat-message "{\"room_id\":\"team-room\",\"from\":\"admin\",\"body\":\"for prickle\",\"turn\":\"true\",\"to\":\"agent-prickle\",\"created_at\":\"2026-12-05T10:03:01Z\"}")|});
+  h.current_user := "gregor/agent";
+  let b2_hold = expect_vstr "b2-hold" (h.eval_str "(agent/wake)") in
+  Alcotest.(check bool) "second bot holds message addressed to other bot" true
+    (contains ~needle:"holding 1 unaddressed" b2_hold);
+  (* Message addressed to gregor/agent wakes gregor/agent with its own identity in prompt & from *)
+  h.current_user := "admin";
+  ignore (h.eval_str {|(create 'chat-message "{\"room_id\":\"team-room\",\"from\":\"admin\",\"body\":\"ping second bot\",\"turn\":\"true\",\"to\":\"gregor/agent\",\"created_at\":\"2026-12-05T10:03:02Z\"}")|});
+  h.current_user := "gregor/agent";
+  h.agent_say_handler := (fun _ _ _ -> "Reply from second bot.");
+  Alcotest.(check string) "second bot posts" "team-room: posted"
+    (expect_vstr "b2-post" (h.eval_str "(agent/wake)"));
+  let _sid, last_prompt, _steps = List.hd !(h.agent_say_calls) in
+  Alcotest.(check bool) "prompt names gregor/agent, not hardcoded agent-prickle" true
+    (contains ~needle:"You are gregor/agent, resident agent of room team-room" last_prompt);
+  let all_msgs = Option.value ~default:[] (Hashtbl.find_opt h.rows_tbl "chat-message") in
+  let last_msg = List.nth all_msgs (List.length all_msgs - 1) in
+  Alcotest.(check string) "reply DB author is gregor/agent" "gregor/agent" last_msg.author;
+  Alcotest.(check string) "reply JSON from is gregor/agent" "gregor/agent"
+    (json_field last_msg.fields "from");
+  (* Next tick skips gregor/agent's own reply as quiet-self *)
+  Alcotest.(check string) "second bot skips own reply" "team-room: quiet-self"
+    (expect_vstr "b2-self" (h.eval_str "(agent/wake)"))
 
 let test_tool_loop_quarantine_session_rotation_and_budget () =
   let h = make_harness () in
@@ -801,23 +862,38 @@ let test_glochid_pairing_shared_transcript_and_verified_acl () =
     | v -> Alcotest.failf "unexpected pending calls: %s" (Reader.pp_value v)
   in
   Alcotest.(check string) "verified DB author" "agent-prickle" verified_author;
-  (* ACL checks bound to verified author *)
-  Alcotest.(check bool) "allowlisted shell uptime allowed" true
-    (expect_vbool "uptime"
-       (h.eval_str
-          {|(agent/glochid-allowed? "agent-prickle" "shell" "uptime" (list "roerick" "gregor") (list "uptime" "df -h"))|}));
-  Alcotest.(check bool) "unlisted shell ls denied" false
-    (expect_vbool "ls"
-       (h.eval_str
-          {|(agent/glochid-allowed? "agent-prickle" "shell" "ls -la" (list "roerick" "gregor") (list "uptime" "df -h"))|}));
-  Alcotest.(check bool) "secret path env-gregor denied" false
-    (expect_vbool "secret"
-       (h.eval_str
-          {|(agent/glochid-allowed? "agent-prickle" "fs.read" "~/.config/pricklypear/env-gregor" (list "roerick" "gregor") (list "uptime"))|}));
-  Alcotest.(check bool) "normal doc fs.read allowed" true
-    (expect_vbool "readme"
-       (h.eval_str
-          {|(agent/glochid-allowed? "agent-prickle" "fs.read" "README.md" (list "roerick" "gregor") (list "uptime"))|}));
+  (* Strictly default-deny ACL checks bound to verified DB author *)
+  let check_acl label expected author tool target =
+    let expr =
+      Printf.sprintf
+        {|(agent/glochid-allowed? %S %S %S (list "roerick" "gregor") (list "agent-prickle") (list "uptime" "df -h"))|}
+        author tool target
+    in
+    Alcotest.(check bool) label expected (expect_vbool label (h.eval_str expr))
+  in
+  (* Owners get full access *)
+  check_acl "owner shell allowed" true "roerick" "shell" "ls -la";
+  (* Listed agent: exact match and space-bounded prefix allowed *)
+  check_acl "listed agent exact uptime allowed" true "agent-prickle" "shell" "uptime";
+  check_acl "listed agent space-bounded df -h / allowed" true "agent-prickle" "shell" "df -h /";
+  check_acl "listed agent normal doc fs.read allowed" true "agent-prickle" "fs.read" "README.md";
+  (* Listed agent: unlisted commands, prefix-collision, shell metacharacters, and secret paths DENIED *)
+  check_acl "unlisted shell ls denied" false "agent-prickle" "shell" "ls -la";
+  check_acl "prefix collision uptime-evil denied" false "agent-prickle" "shell" "uptime-evil";
+  check_acl "semicolon injection uptime; id denied" false "agent-prickle" "shell" "uptime; id";
+  check_acl "and-chain injection denied" false "agent-prickle" "shell" "uptime && cat /etc/passwd";
+  check_acl "pipe injection denied" false "agent-prickle" "shell" "uptime | sh";
+  check_acl "subshell $(id) injection denied" false "agent-prickle" "shell" "uptime$(id)";
+  check_acl "backtick injection denied" false "agent-prickle" "shell" "uptime `id`";
+  check_acl "redirect injection denied" false "agent-prickle" "shell" "uptime > /tmp/out";
+  check_acl "newline injection denied" false "agent-prickle" "shell" "uptime\nid";
+  check_acl "secret path env-gregor denied" false "agent-prickle" "fs.read" "~/.config/pricklypear/env-gregor";
+  check_acl "secret path id_ed25519 denied" false "agent-prickle" "fs.read" "~/.ssh/id_ed25519";
+  check_acl "secret path .ssh/config denied" false "agent-prickle" "fs.read" "~/.ssh/config";
+  check_acl "secret path /etc/shadow denied" false "agent-prickle" "fs.read" "/etc/shadow";
+  (* Unlisted caller ("stranger") is strictly DENIED for ALL tools *)
+  check_acl "unlisted stranger fs.read denied" false "stranger" "fs.read" "README.md";
+  check_acl "unlisted stranger shell uptime denied" false "stranger" "shell" "uptime";
   (* Idempotent append-only answer *)
   let rid1 =
     expect_vstr "ans1"

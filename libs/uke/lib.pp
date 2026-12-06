@@ -2531,71 +2531,97 @@ Returns records (glyph move why total-score sounding-key roman input grammar-sco
     (let ((hit (assoc k params)))
       (if (null? hit) "" (string-trim (as-str (nth hit 1)))))))
 
+(define uke/valid-frets?
+  (lambda (fv)
+    "True when fv is a 4-element list of integers within 0..uke/window."
+    (and (pair? fv)
+         (= (length fv) 4)
+         (number? (nth fv 0))
+         (number? (nth fv 1))
+         (number? (nth fv 2))
+         (number? (nth fv 3))
+         (uke/all-in? fv))))
+
+(define uke/safe-parse-frets
+  (lambda (s)
+    "Parse a fret vector safely for web inputs; return () when malformed."
+    (guard
+      (lambda (_e) ())
+      (let ((fv (uke/parse-frets s)))
+        (if (uke/valid-frets? fv) fv ())))))
+
 (define uke/render-frets-panel
   (lambda (frets-str key-str rev? reveal?)
     "Render /uke?frets=... : diagram with lowest pitch, all interpretations, ambiguity chips, ear-training."
-    (let* ((fv (uke/parse-frets frets-str))
-           (key (if (blank? key-str) () (songs/parse-key key-str)))
-           (recs (uke/classify fv key))
-           (ambig? (> (length recs) 1))
-           (hide? (and rev? (not reveal?)))
-           (cards
-             (if hide?
-               (html/div (html/attr "class" "uke-ear-hidden")
-                 (html/join
-                   (list
-                     (html/p* "" (html/text "Ear-training mode: chord names hidden."))
-                     (html/tag "a"
-                       (html/attrs
-                         (list
-                           (html/attr "href"
-                             (string-append "/uke?frets=" (url-encode frets-str)
-                                            (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
-                                            "&rev=1&reveal=1"))
-                           (html/attr "hx-get"
-                             (string-append "/uke?frets=" (url-encode frets-str)
-                                            (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
-                                            "&rev=1&reveal=1"))
-                           (html/attr "class" "uke-reveal-btn")))
-                       (html/text "Reveal names")))))
-               (html/div (html/attr "class" "uke-name-cards")
-                 (html/join
-                   (list/map
-                     (lambda (r)
-                       (let* ((nm (nth r 0))
-                              (kind (nth r 1))
-                              (sym? (nth r 7))
-                              (chord (songs/parse-chord (string-append (nth r 2) (nth r 3))))
-                              (rom (if (or (null? key) (null? chord)) "" (songs/roman chord key)))
-                              (fit (if (or (null? key) (null? chord)) "" (songs/fit chord key))))
-                         (html/div (html/attr "class" (string-append "uke-card uke-kind-" kind))
-                           (html/join
+    (let ((fv (uke/safe-parse-frets frets-str)))
+      (if (null? fv)
+        (html/div (html/attr "class" "uke-panel uke-frets-panel")
+          (html/join
+            (list
+              (html/h2 (html/text "Invalid fret vector"))
+              (html/p* "" (html/text (string-append "Unrecognized frets: " (as-str frets-str)))))))
+        (let* ((key (if (blank? key-str) () (songs/parse-key key-str)))
+               (recs (uke/classify fv key))
+               (ambig? (> (length recs) 1))
+               (hide? (and rev? (not reveal?)))
+               (cards
+                 (if hide?
+                   (html/div (html/attr "class" "uke-ear-hidden")
+                     (html/join
+                       (list
+                         (html/p* "" (html/text "Ear-training mode: chord names hidden."))
+                         (html/tag "a"
+                           (html/attrs
                              (list
-                               (html/strong (html/text nm))
-                               (html/span (html/attr "class" "uke-chip") (html/text kind))
-                               (if ambig?
-                                 (html/span (html/attr "class" "uke-chip uke-ambig") (html/text "ambiguous"))
-                                 "")
-                               (if sym?
-                                 (html/span (html/attr "class" "uke-chip uke-sym") (html/text "symmetric"))
-                                 "")
-                               (if (blank? rom)
-                                 ""
-                                 (html/span (html/attr "class" "uke-chip uke-key-fit")
-                                   (html/text (string-append rom " (" fit ")")))))))))
-                     recs))))))
-      (html/div (html/attr "class" "uke-panel uke-frets-panel")
-        (html/join
-          (list
-            (html/h2 (html/text (string-append "Shape " (uke/frets-str fv))))
-            (uke/diagram-html fv)
-            cards))))))
+                               (html/attr "href"
+                                 (string-append "/uke?frets=" (url-encode frets-str)
+                                                (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
+                                                "&rev=1&reveal=1"))
+                               (html/attr "hx-get"
+                                 (string-append "/uke?frets=" (url-encode frets-str)
+                                                (if (blank? key-str) "" (string-append "&key=" (url-encode key-str)))
+                                                "&rev=1&reveal=1"))
+                               (html/attr "class" "uke-reveal-btn")))
+                           (html/text "Reveal names")))))
+                   (html/div (html/attr "class" "uke-name-cards")
+                     (html/join
+                       (list/map
+                         (lambda (r)
+                           (let* ((nm (nth r 0))
+                                  (kind (nth r 1))
+                                  (sym? (nth r 7))
+                                  (chord (songs/parse-chord (string-append (nth r 2) (nth r 3))))
+                                  (rom (if (or (null? key) (null? chord)) "" (songs/roman chord key)))
+                                  (fit (if (or (null? key) (null? chord)) "" (songs/fit chord key))))
+                             (html/div (html/attr "class" (string-append "uke-card uke-kind-" kind))
+                               (html/join
+                                 (list
+                                   (html/strong nm)
+                                   (html/span (html/attr "class" "uke-chip") (html/text kind))
+                                   (if ambig?
+                                     (html/span (html/attr "class" "uke-chip uke-ambig") (html/text "ambiguous"))
+                                     "")
+                                   (if sym?
+                                     (html/span (html/attr "class" "uke-chip uke-sym") (html/text "symmetric"))
+                                     "")
+                                   (if (blank? rom)
+                                     ""
+                                     (html/span (html/attr "class" "uke-chip uke-key-fit")
+                                       (html/text (string-append rom " (" fit ")")))))))))
+                         recs))))))
+          (html/div (html/attr "class" "uke-panel uke-frets-panel")
+            (html/join
+              (list
+                (html/h2 (html/text (string-append "Shape " (uke/frets-str fv))))
+                (uke/diagram-html fv)
+                cards))))))))
 
 (define uke/render-arrange-panel
   (lambda (prog-str key-str target-str)
     "Render /uke?prog=...&target=... : arranged progression, one shape per chord, total movement."
     (let* ((chords0 (uke/parse-prog prog-str))
-           (from-key (if (blank? key-str) (uke/infer-key chords0) (songs/parse-key key-str)))
+           (parsed-from (if (blank? key-str) () (songs/parse-key key-str)))
+           (from-key (if (null? parsed-from) (uke/infer-key chords0) parsed-from))
            (to-key (if (blank? target-str) () (songs/parse-key target-str)))
            (chords
              (if (null? to-key)
@@ -2626,7 +2652,7 @@ Returns records (glyph move why total-score sounding-key roman input grammar-sco
                         (html/div (html/attr "class" "uke-arrange-card")
                           (html/join
                             (list
-                              (html/strong (html/text (nth r 0)))
+                              (html/strong (nth r 0))
                               (html/span (html/attr "class" "uke-delta")
                                 (html/text (string-append "+" (as-str (nth r 2)))))
                               (uke/diagram-html (nth r 1))))))
@@ -2636,8 +2662,10 @@ Returns records (glyph move why total-score sounding-key roman input grammar-sco
   (lambda (prog-str key-str style-str song-bodies)
     "Render /uke?prog=...&style=... : next-chord cards with grammar vs corpus provenance and style toggles."
     (let* ((chords (uke/parse-prog prog-str))
-           (key (if (blank? key-str) (uke/infer-key chords) (songs/parse-key key-str)))
-           (prof (uke/style style-str))
+           (parsed-key (if (blank? key-str) () (songs/parse-key key-str)))
+           (key (if (null? parsed-key) (uke/infer-key chords) parsed-key))
+           (prof (guard (lambda (_e) ()) (uke/style style-str)))
+           (active-style (if (null? prof) "" (nth prof 0)))
            (stats (uke/corpus-stats song-bodies))
            (cands (list/take (uke/next-with-corpus chords key prof stats) 16))
            (cur-shape
@@ -2659,7 +2687,7 @@ Returns records (glyph move why total-score sounding-key roman input grammar-sco
                            (list (html/attr "href" href)
                                  (html/attr "hx-get" href)
                                  (html/attr "class"
-                                   (if (string-eq (if (blank? style-str) "none" style-str) sname)
+                                   (if (string-eq (if (blank? active-style) "none" active-style) sname)
                                      "uke-toggle active"
                                      "uke-toggle"))))
                          (html/text sname))))
@@ -2682,7 +2710,7 @@ Returns records (glyph move why total-score sounding-key roman input grammar-sco
                        (html/div (html/attr "class" (string-append "uke-next-card uke-move-" mv))
                          (html/join
                            (list
-                             (html/strong (html/text glyph))
+                             (html/strong glyph)
                              (html/span (html/attr "class" "uke-chip uke-move") (html/text mv))
                              (html/span (html/attr "class" "uke-chip uke-roman") (html/text rom))
                              (html/span (html/attr "class" "uke-why")
@@ -2705,31 +2733,37 @@ Returns records (glyph move why total-score sounding-key roman input grammar-sco
               (html/text
                 (string-append "Next chords after " prog-str
                                " in " (songs/key-str key)
-                               (if (blank? style-str) "" (string-append " [" style-str "]")))))
+                               (if (blank? active-style) "" (string-append " [" active-style "]")))))
             toggles
             cards))))))
 
 (define uke/render-shape-panel
   (lambda (shape-str)
     "Render /uke?shape=... : neighborhood graph edges and resulting name sets."
-    (let* ((fv (uke/parse-frets shape-str))
-           (edges (uke/neighbors fv)))
-      (html/div (html/attr "class" "uke-panel uke-shape-panel")
-        (html/join
-          (list
-            (html/h2 (html/text (string-append "Neighborhood of " (uke/frets-str fv))))
-            (uke/diagram-html fv)
-            (html/ul ""
-              (html/join
-                (list/map
-                  (lambda (e)
-                    (html/li ""
-                      (html/text
-                        (string-append
-                          (nth e 0) " " (nth e 1) " -> " (uke/frets-str (nth e 2))
-                          (if (uke/self-loop? fv e) " [self-loop]" "")
-                          " : " (string-join (nth e 4) ", ")))))
-                  edges)))))))))
+    (let ((fv (uke/safe-parse-frets shape-str)))
+      (if (null? fv)
+        (html/div (html/attr "class" "uke-panel uke-shape-panel")
+          (html/join
+            (list
+              (html/h2 (html/text "Invalid shape"))
+              (html/p* "" (html/text (string-append "Unrecognized frets: " (as-str shape-str)))))))
+        (let ((edges (uke/neighbors fv)))
+          (html/div (html/attr "class" "uke-panel uke-shape-panel")
+            (html/join
+              (list
+                (html/h2 (html/text (string-append "Neighborhood of " (uke/frets-str fv))))
+                (uke/diagram-html fv)
+                (html/ul ""
+                  (html/join
+                    (list/map
+                      (lambda (e)
+                        (html/li ""
+                          (html/text
+                            (string-append
+                              (nth e 0) " " (nth e 1) " -> " (uke/frets-str (nth e 2))
+                              (if (uke/self-loop? fv e) " [self-loop]" "")
+                              " : " (string-join (nth e 4) ", ")))))
+                      edges)))))))))))
 
 (define uke/render-solo-panel
   (lambda (melody-str chart-str)

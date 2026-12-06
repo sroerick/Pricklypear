@@ -438,6 +438,11 @@ let test_faces_explorer_panels_and_determinism () =
   Alcotest.(check bool) "labels move family" true (contains ~needle:"uke-move-" prog_jazz);
   Alcotest.(check bool) "labels grammar vs songbook prior" true
     (contains ~needle:"grammar " prog_jazz && contains ~needle:"songbook prior (" prog_jazz);
+  (* 3b. /uke?prog=Am|Dm|Am|Esus&style=bogus falls back cleanly to unstyled ranking *)
+  h.req_params := [ ("prog", "Am|Dm|Am|Esus"); ("style", "bogus") ];
+  let prog_bogus = expect_vstr "prog bogus style" (h.eval_str "(uke/page)") in
+  Alcotest.(check string) "bogus style query falls back identically to unstyled"
+    prog_plain prog_bogus;
   (* 4. /uke?prog=C|Am|F|G&target=C -> arranged progression with total movement 10 *)
   h.req_params := [ ("prog", "C|Am|F|G"); ("target", "C") ];
   let arr_html = expect_vstr "arrange" (h.eval_str "(uke/page)") in
@@ -458,6 +463,29 @@ let test_faces_explorer_panels_and_determinism () =
   h.req_params := [ ("melody", "C5 E5 G5"); ("chart", "key C\n[A]\n| C |\n") ];
   let solo_html = expect_vstr "solo" (h.eval_str "(uke/page)") in
   Alcotest.(check bool) "solo tab rendered" true (contains ~needle:"G| " solo_html);
+  (* 8. XSS escaping across prog / frets / key query params + no double-escaping in strong *)
+  let check_no_xss label html =
+    Alcotest.(check bool) (label ^ ": no raw <script>") false
+      (contains ~needle:"<script>" html);
+    Alcotest.(check bool) (label ^ ": no raw <img") false
+      (contains ~needle:"<img " html);
+    Alcotest.(check bool) (label ^ ": no raw onerror=") false
+      (contains ~needle:"onerror=" html)
+  in
+  h.req_params := [ ("prog", "<script>alert(1)</script>|Am"); ("key", {|"><img src=x onerror=1>|}) ];
+  let xss_prog = expect_vstr "xss prog" (h.eval_str "(uke/page)") in
+  check_no_xss "xss prog+key" xss_prog;
+  Alcotest.(check bool) "escaped script text present" true
+    (contains ~needle:"&lt;script&gt;alert(1)&lt;/script&gt;" xss_prog);
+  h.req_params := [ ("frets", "<script>alert(1)</script>"); ("key", {|"><img src=x onerror=1>|}) ];
+  let xss_frets = expect_vstr "xss frets" (h.eval_str "(uke/page)") in
+  check_no_xss "xss frets+key" xss_frets;
+  h.req_params := [ ("frets", "0000"); ("key", {|"><img src=x onerror=1>|}); ("rev", "1") ];
+  let xss_rev = expect_vstr "xss rev" (h.eval_str "(uke/page)") in
+  check_no_xss "xss rev+key" xss_rev;
+  (* Zero double-escaping of html/strong (e.g. &amp;lt; never emitted) *)
+  Alcotest.(check bool) "no double-escaped ampersand in frets=0000" false
+    (contains ~needle:"&amp;" html1);
   (* Zero row writes across all explorer GET views *)
   Alcotest.(check int) "zero writes across all explorer GET views" 0 !(h.writes)
 
