@@ -1562,6 +1562,11 @@ and load_library (t : t) (name : string) : (string, string) result =
       (string, string) result =
     let pkg = String.trim pkg in
     let main_id = Store.system_main_id in
+    let gate_main () =
+      let u = String.trim (Authz.effective_username t) in
+      if (not t.delegated) && Profile.name () = None && u = "system" then Ok ()
+      else Authz.authorize ~verify_db_admin:true t ~capability:Authz.Reseed_main ()
+    in
     let resolve () =
       match branch with
       | None -> Ok (main_id, "system/main", true)
@@ -1575,42 +1580,41 @@ and load_library (t : t) (name : string) : (string, string) result =
                  let name =
                    String.sub b (i + 1) (String.length b - i - 1)
                  in
-                   (* roerick 10-21: a delegated session edits only the
-                      branches of the user it acts for - manifest.username
-                      is the OWNER under spec_delegation - never a
-                      stranger's namespace. Checked before the lookup so
-                      denial does not leak branch existence. *)
-                   if restricted t && owner <> t.manifest.username then
-                     Error
-                       (Printf.sprintf
-                          "reseed-package: '%s' is outside your namespace \
-                           (you may only reseed branches of '%s')"
-                          b t.manifest.username)
-                   else
-                     (match
-                        Store.lookup_branch_id_by_name t.store ~owner ~name
-                      with
-                      | Some id when id <> main_id -> Ok (id, b, false)
-                      | Some _ -> Ok (main_id, "system/main", true)
-                      | None -> Error ("no such branch: " ^ b))
-             | _ -> Error ("no such branch: " ^ b))
+                 (* Authz step 3: route non-main reseed through Authz.authorize
+                    BEFORE the branch lookup so anonymous, factory, and
+                    cross-namespace delegated/tenant denials never leak branch
+                    existence. *)
+                 (match
+                    Authz.authorize t ~capability:Authz.Reseed_branch ~owner ()
+                  with
+                  | Error msg -> Error msg
+                  | Ok () ->
+                      (match
+                         Store.lookup_branch_id_by_name t.store ~owner ~name
+                       with
+                       | Some id when id <> main_id -> Ok (id, b, false)
+                       | Some _ -> Ok (main_id, "system/main", true)
+                       | None -> Error ("no such branch: " ^ b)))
+             | _ ->
+                 (match
+                    Authz.decision Authz.Reseed_branch
+                      (Authz.identity_class_of_session t)
+                  with
+                  | Authz.Deny msg -> Error msg
+                  | Authz.Allow | Authz.Owner_scope _ ->
+                      Error ("no such branch: " ^ b)))
     in
     match resolve () with
     | Error e -> Error e
     | Ok (branch_id, label, is_main) ->
         if is_main then begin
-          (* spec_delegation: delegated sessions never reseed main. *)
-          if restricted t then
-            (Error "reseed-package: denied for delegated sessions and tenants")
-          else if pkg = "" then (Error "empty package name")
-          else
-            if (not (Prims_db_common.is_verified_admin ~t ()))
-               && t.manifest.username <> "admin"
-               && t.manifest.username <> "system" then
-              (Error "requires admin")
-            else reseed_onto t pkg branch_id label
+          match gate_main () with
+          | Error msg -> Error msg
+          | Ok () ->
+              if pkg = "" then Error "empty package name"
+              else reseed_onto t pkg branch_id label
         end
-        else if pkg = "" then (Error "empty package name")
+        else if pkg = "" then Error "empty package name"
         else reseed_onto t pkg branch_id label
 
   and reseed_onto (t : t) (pkg : string) (branch_id : string) (label : string) :
@@ -2162,17 +2166,19 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
      own branches (roerick 10-21). *)
   Primitives.register prim_table "reseed-package"
     (fun args ->
+      let fmt_err e =
+        if String.starts_with ~prefix:"reseed-package: " e then e
+        else "reseed-package: " ^ e
+      in
       match args with
       | [ Pricklypear_lisp.Ast.VStr pkg ] ->
           (match reseed_package !t pkg None with
            | Ok msg -> (Pricklypear_lisp.Ast.VStr msg)
-           | Error e ->
-               (Pricklypear_lisp.Ast.VStr ("reseed-package: " ^ e)))
+           | Error e -> (Pricklypear_lisp.Ast.VStr (fmt_err e)))
       | [ Pricklypear_lisp.Ast.VStr pkg; Pricklypear_lisp.Ast.VStr branch ] ->
           (match reseed_package !t pkg (Some branch) with
            | Ok msg -> (Pricklypear_lisp.Ast.VStr msg)
-           | Error e ->
-               (Pricklypear_lisp.Ast.VStr ("reseed-package: " ^ e)))
+           | Error e -> (Pricklypear_lisp.Ast.VStr (fmt_err e)))
       | _ ->
           (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("reseed-package", "need package-str [branch-str]", "bad-args")))));
   let final_prims = prim_table in
@@ -2189,6 +2195,10 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
        raise (Failure
                  ("prim classification drift (see lisp/lib/effect.ml): "
                   ^ String.concat "; " errs)));
+  (* borge/authz-matrix.borg §5: sibling boot assertion — every registered
+     prim touching a privileged surface must appear in Authz.prim_capabilities
+     or fail boot instead of quietly staying open. *)
+  Authz.assert_all_privileged_prims_mapped (List.map fst kernel_catalog);
   (* Mutate the prims field in place (rather than building a fresh
      record via { (!t) with prims = ... }). Closures captured by
      register_session_control_prims / register_crud_prims read
