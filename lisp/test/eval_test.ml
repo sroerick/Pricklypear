@@ -662,6 +662,26 @@ let macro_tests = [
                    && String.sub m 0 6 = "dotted") then
           Alcotest.failf "expected dotted rest error, got: %s" m
     | `Ok -> Alcotest.fail "expected dotted rest rejection");
+  ("defmacro supports &rest variadic params", `Quick, fun () ->
+    let prims = Eval.make_prim_table () in
+    Eval.register_prim prims "list" (fun xs -> VList xs);
+    Eval.register_prim prims "cons" (fun args ->
+      match args with
+      | [ a; VList xs ] -> VList (a :: xs)
+      | [ a; VNil ] -> VList [ a ]
+      | [ a; b ] -> VPair (a, b)
+      | _ -> failwith "cons");
+    let env = Env.create () in
+    Env.define env "list" (VPrim "list");
+    Env.define env "cons" (VPrim "cons");
+    ignore
+      (Eval.eval_string ~prims env
+         "(defmacro collect (tag &rest items)\
+            (cons (quote list) (cons (list (quote quote) tag) items)))");
+    let got0 = Eval.eval_string ~prims env "(collect empty)" in
+    Alcotest.(check string) "0 rest args" "(empty)" (Reader.pp_value got0);
+    let got2 = Eval.eval_string ~prims env "(collect row 1 2)" in
+    Alcotest.(check string) "2 rest args" "(row 1 2)" (Reader.pp_value got2));
   ("gensym unique", `Quick, fun () ->
     let prims = Eval.make_prim_table () in
     let env = Env.create () in

@@ -407,7 +407,7 @@
  )
  (section trees
   (doc "Book chapter — tree primitives contract: the storage algebra + contracts for the node forest (notes, todos, list rows — everything addressed by path); a 15-op core set with total-function contracts, one path grammar, and a single store-rim visibility chokepoint. Full text inlined from borge/trees.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -467,8 +467,9 @@
    (inline borge/bumpers.borg)
   )
  (section agent-native
+  (* agent note (|2026-12-05 status reconcile: all six sections of borge/agent-native.borg (identities, rooms, wake-loop, tool-loop, push, glochid-pairing) are implemented and verified by libs/agent/test/agent_native_test.ml (Pricklypear_lisp evaluation suite) + tests/pp_agent_native_pins.ml.|) *)
   (doc "Book chapter — agent-native: server-resident agent identities (bot users) that wake on cron, work member-gated data.s rooms, act through the prim seam under their own identity, and push via ntfy; glochid (glochid.borg) is the local counterpart. Milestones M1-M5, M1 shipped 2026-09-03. Full text inlined from borge/agent-native.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -540,7 +541,7 @@
   (doc "Book chapter — multipart/mixed streaming responses (one
         response, many targeted htmx swaps) + the advanced REPL built
         on it. Full text inlined from borge/multipart.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -566,7 +567,8 @@
         values, four edit verbs as data, three-tier vocabulary, renderer
         dialects (html / ansi / scene) with drift-as-rendering proof.
         Full text inlined from borge/pads.borg.")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All 7 subsections of borge/pads.borg#pads-contract implemented in libs/pads/lib.pp (+ variadic &rest defmacro in lisp/lib/eval.ml) and verified by image/test/pads_contract_test.ml, lisp/test/eval_test.ml, and tests/pp_pads_contract_test.ml; borge lint pp exits 0.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -701,8 +703,9 @@
   (inline borge/songs.borg)
  )
  (section ukulele
+  (* agent note (|2026-12-05 status reconcile: all 15 sections of borge/ukulele.borg (M1-M6: thesis, geometry, shape-space, naming, neighborhood, moves, styles, proximity, solo-arrangement, drills, local-first, corpus, faces, non-goals, sequencing) are implemented in libs/uke/lib.pp and verified by libs/uke/test/uke_test.ml + tests/pp_uke_mechanism.ml.|) *)
   (doc "Book chapter — ukulele theory as a mechanism: reentrant tuning geometry, exact shape enumeration, reverse naming of a fret vector as ALL its interpretations, a finite named move grammar for next-chord suggestions, style profiles as weightings (jazz reharmonizes functions, math rock transforms shapes), string-proximity voice leading, solo chord-melody arrangement as a joint melody/harmony search with cross-key reconciliation and tab output, generated formby/fingerstyle/legato drills, and songbook-derived transition priors; companion to songs, which owns the instrument-free pitch algebra")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -904,11 +907,26 @@
   (inline borge/doasq.borg)
  )
  (section habitat-book
+  (* agent note (|2026-12-05 document-subtypes runtime wiring:
+     image/lib/document_subtype.ml defines the tagged union
+     (Note of note_doc | Borge of borge_doc), recursive shared view projection
+     (preserving nested Borge status, Git provenance, and capabilities),
+     runtime path/kind/body refusal guards, and edit_borge + borge_cli_parse
+     (calling real `borge parse --json`). Generic notes save refusal is wired
+     into libs/notes/lib.pp (notes/do-save, notes/doc/upsert,
+     notes/doc/upsert-in), image/lib/primitives.ml (doc/classify,
+     doc/assert-note-writable, doc/view; classified pure in
+     lisp/lib/effect.ml), image/lib/crud.ml, image/lib/tree_store.ml, and
+     image/lib/http_tree.ml; shared read projection is wired in
+     image/lib/http.ml (project_document_view) and libs/book/lib.pp
+     (book/doc-view). Verified offline in tests/pp_book_document_subtypes.ml
+     against real libs/notes, libs/book, Crud, and the real `borge` CLI; live
+     Postgres/v2 Borge editing authority remains gated (surfaces READ-ONLY).|) *)
   (doc "Book chapter — the spec IS the book: borg chapters rendered
         to paper (borge) and to the habitat (Nopales `book` package),
         with live evaluable code examples and course compositions.
         Full text inlined from borge/habitat-book.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -918,7 +936,7 @@
  )
  (section authz-matrix
   (doc "Book chapter — one permission model for the OCaml layer: identity classes, the per-surface enforcement matrix, the authz.ml capability-table proposal and its behavior-preserving migration order. Full text inlined from borge/authz-matrix.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

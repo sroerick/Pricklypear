@@ -10,12 +10,19 @@ let register (t : t) (tbl : Primitives.t) : unit =
   let deny_anon name = Prims_db_common.deny_anon name in
   let register_crud name fn = Prims_db_common.register_crud ~tbl name fn in
   let caller_username () = Prims_db_common.caller_username ~t () in
-  (* spec_delegation: delegated sessions carry data grants only; schema
-     authority (type_defs) is code-adjacent and stays with the owner's
-     own admin session. *)
-  let deny_delegated op =
-    raise (Pricklypear_lisp.Ast.Interp_error
-             (Pricklypear_lisp.Ast.Prim_error (op, "denied for delegated sessions and tenants (data, never for code)", "denied")))
+  (* Authz step 4: unified data-write gate. Anonymous (including blank
+     username) keeps the User_error raise contract ([deny_anon]) so (seq ...)
+     cannot silently drop a denial; factory identities are kernel-denied. *)
+  let gate_data_write op =
+    match Authz.authorize t ~capability:Authz.Data_write () with
+    | Ok () -> ()
+    | Error msg ->
+        if Authz.identity_class_of_session t = Authz.Anonymous then
+          deny_anon op
+        else
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
   in
 
   (* (garden-welcome) -> VStr note-text. The garden note (card
@@ -89,13 +96,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
      "failed" when the insert is rejected. *)
   register_crud "create"
     (fun args ->
-      let uname =
-        match Request_context.get () with
-        | Some c -> (Request_context.manifest c).username
-        | None -> t.manifest.username
-      in
-      if uname = "anonymous" then deny_anon "create"
-      else
+      gate_data_write "create";
+      let uname = actor () in
         match args with
         | [ type_v; fields_v ] ->
             (* json-values-alist: a structured fields value (alist from
@@ -117,9 +119,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
   (* (update 'type id "{fields-json}") -> VStr id | VNil *)
   register_crud "update"
     (fun args ->
+      gate_data_write "update";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "update"
-      else
         match args with
         | [ type_v; id_v; fields_v ] ->
             (* See create: structured fields serialize at the boundary. *)
@@ -138,9 +139,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
       JSON-string coercion breaking numeric-looking strings or VRef values. *)
   register_crud "update-field"
     (fun args ->
+      gate_data_write "update-field";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "update-field"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr type_name;
             Pricklypear_lisp.Ast.VStr id;
@@ -154,9 +154,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
   (* (delete 'type id) -> VStr id | VNil *)
   register_crud "delete"
     (fun args ->
+      gate_data_write "delete";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "delete"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr type_name;
             Pricklypear_lisp.Ast.VStr id ] ->
@@ -546,16 +545,11 @@ let register (t : t) (tbl : Primitives.t) : unit =
      manages members and admits types; read prims are membership-scoped.
      The non-member WRITE guard lives in Crud.create/update/update_field/
      delete (guard_space_write), so every data prim honors membership. *)
-  let kernel_admin_of uname =
-    match Auth_store.get_user_by_username t.store uname with
-    | Some u -> u.Auth_store.is_admin
-    | None -> false
-  in
+  let kernel_admin_of _uname = Authz.is_verified_admin t in
   register_crud "space-create"
     (fun args ->
+      gate_data_write "space-create";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-create"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr name ] ->
             Crud.space_create t.store ~caller:uname ~name ()
@@ -567,8 +561,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "space-exists?"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-exists?"
+      if Authz.identity_class_of_session t = Authz.Anonymous then
+        deny_anon "space-exists?"
       else
         match args with
         | [ Pricklypear_lisp.Ast.VStr name ] ->
@@ -578,9 +572,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "space-add-member"
     (fun args ->
+      gate_data_write "space-add-member";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-add-member"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr space;
             Pricklypear_lisp.Ast.VStr username ] ->
@@ -591,9 +584,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "space-remove-member"
     (fun args ->
+      gate_data_write "space-remove-member";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-remove-member"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr space;
             Pricklypear_lisp.Ast.VStr username ] ->
@@ -604,9 +596,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "space-admit"
     (fun args ->
+      gate_data_write "space-admit";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-admit"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr type_name;
             Pricklypear_lisp.Ast.VStr space ] ->
@@ -672,7 +663,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
   register_crud "space-list"
     (fun _args ->
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-list"
+      if Authz.identity_class_of_session t = Authz.Anonymous then
+        deny_anon "space-list"
       else
         Crud.space_list t.store ~caller:uname
           ~kernel_admin:(kernel_admin_of uname));
@@ -687,7 +679,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
   register_crud "data-scope"
     (fun _args ->
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "data-scope"
+      if Authz.identity_class_of_session t = Authz.Anonymous then
+        deny_anon "data-scope"
       else
         let strings (v : Pricklypear_lisp.Ast.value) : string list =
           match v with
@@ -721,7 +714,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
   register_crud "space-members"
     (fun args ->
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "space-members"
+      if Authz.identity_class_of_session t = Authz.Anonymous then
+        deny_anon "space-members"
       else
         match args with
         | [ Pricklypear_lisp.Ast.VStr space ] ->
@@ -746,9 +740,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
            ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("data-history", "need type id", "bad-args")))))));
   register_crud "tree/upsert"
     (fun args ->
+      gate_data_write "tree/upsert";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/upsert"
-      else
         (* json-values-alist: the documented mutation idiom is
            tree/get + dict-set* + tree/upsert, and dict-set* over a
            parsed body returns an ALIST, not a JSON string. Accept a
@@ -781,9 +774,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
      as tree/upsert (structured alist accepted). *)
   register_crud "tree/put"
     (fun args ->
+      gate_data_write "tree/put";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/put"
-      else
         match args with
         | [ path_v; body_v ] ->
             let path = Prims_common.coerce_str ~ctx:"tree/put path" path_v in
@@ -817,9 +809,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
      would be ambiguous with the importer's kind/type form. *)
   register_crud "tree/put-if"
     (fun args ->
+      gate_data_write "tree/put-if";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/put-if"
-      else
         match args with
         | [ path_v; expect_v; body_v ] ->
             let path = Prims_common.coerce_str ~ctx:"tree/put-if path" path_v in
@@ -850,9 +841,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "tree/delete"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/delete"
-      else
+      gate_data_write "tree/delete";
         match args with
         | [ Pricklypear_lisp.Ast.VStr path ] ->
             Crud.tree_delete t.store ~path ~recursive:false
@@ -866,9 +855,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "tree/move"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/move"
-      else
+      gate_data_write "tree/move";
         match args with
         | [ Pricklypear_lisp.Ast.VStr old_path
           ; Pricklypear_lisp.Ast.VStr new_path
@@ -882,9 +869,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
      last, path-ordered. Mutations deny_anon; reads open. *)
   register_crud "tree/reorder"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/reorder"
-      else
+      gate_data_write "tree/reorder";
         match args with
         | [ Pricklypear_lisp.Ast.VStr path; Pricklypear_lisp.Ast.VStr rank ] ->
             Crud.tree_reorder t.store ~path ~rank
@@ -893,9 +878,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "tree/move-before"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/move-before"
-      else
+      gate_data_write "tree/move-before";
         match args with
         | [ Pricklypear_lisp.Ast.VStr path; Pricklypear_lisp.Ast.VStr anchor ] ->
             Crud.tree_move_before t.store ~path ~anchor
@@ -904,9 +887,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "tree/move-after"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/move-after"
-      else
+      gate_data_write "tree/move-after";
         match args with
         | [ Pricklypear_lisp.Ast.VStr path; Pricklypear_lisp.Ast.VStr anchor ] ->
             Crud.tree_move_after t.store ~path ~anchor
@@ -935,9 +916,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "tree/insert-child"
     (fun args ->
+      gate_data_write "tree/insert-child";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "tree/insert-child"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr parent
           ; Pricklypear_lisp.Ast.VStr kind
@@ -963,9 +943,8 @@ let register (t : t) (tbl : Primitives.t) : unit =
      read-time act against the reader's lens). Mutations deny_anon. *)
   register_crud "link"
     (fun args ->
+      gate_data_write "link";
       let uname = actor () in
-      if uname = "anonymous" then deny_anon "link"
-      else
         match args with
         | [ Pricklypear_lisp.Ast.VStr from_p; Pricklypear_lisp.Ast.VStr to_p ] ->
             Crud.link_edge t.store ~from_path:from_p ~to_path:to_p
@@ -988,9 +967,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   register_crud "unlink"
     (fun args ->
-      let uname = actor () in
-      if uname = "anonymous" then deny_anon "unlink"
-      else
+      gate_data_write "unlink";
         match args with
         | [ Pricklypear_lisp.Ast.VStr edge_path ] ->
             Crud.unlink_edge t.store ~edge_path
@@ -1289,6 +1266,33 @@ let register (t : t) (tbl : Primitives.t) : unit =
         | _ ->
             ((raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("tree/garden-root", "[] or user", "bad-args"))))));
 
+    (* borge/trees.borg#core-ops / #ocaml-sexp / #process: direct SEXP
+       bindings over Tree_algebra.resolve_path and the rim contract table.
+       Total: bad paths return (error bad-path <reason>), never exceptions,
+       and values are built directly as AST shapes with no JSON round-trip. *)
+    register_crud "tree/resolve-path"
+      (fun args ->
+        match args with
+        | [ Pricklypear_lisp.Ast.VStr path ] ->
+            Tree_sexp.result_value Tree_sexp.resolved_value
+              (Tree_algebra.resolve_path path)
+        | _ ->
+            Tree_sexp.error_value
+              (Tree_algebra.Bad_path "tree/resolve-path needs path"));
+
+    register_crud "tree/inventory"
+      (fun args ->
+        match args with
+        | [] -> Tree_sexp.inventory_value ()
+        | [ Pricklypear_lisp.Ast.VStr name ] ->
+            Pricklypear_lisp.Ast.VStr
+              (Tree_sexp.contract_name (Tree_sexp.classify_prim name))
+        | _ ->
+            raise
+              (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error
+                    ("tree/inventory", "[] or prim-name", "bad-args"))));
+
     (* (deftype 'name 'field1 'field2 ...) -> VStr "defined type <name>".
        All args are quoted symbols (now VSymbol; coerced above). Persists
        the declaration into type_defs on the session's branch.
@@ -1304,19 +1308,24 @@ let register (t : t) (tbl : Primitives.t) : unit =
        (spec_delegation: schema is code-adjacent). *)
     register_crud "deftype"
       (fun args ->
-        let uname = caller_username () in
-        if uname = "anonymous" then deny_anon "deftype"
-        else if Session_types.restricted t then deny_delegated "deftype"
-        else
-          let cur_owner, _ =
-            Session_control_prims.split_branch_ref t.manifest.branch_name
-          in
-          if not (Session_control_prims.branch_owner_authorized t cur_owner)
-          then
-            (Pricklypear_lisp.Ast.VStr
-               (Printf.sprintf "deftype: denied: branch %s is owned by %s"
-                  t.manifest.branch_name cur_owner))
-          else Crud.deftype t.store ~args ~author:uname);
+        match Authz.authorize t ~capability:Authz.Deftype () with
+        | Error msg ->
+            if Authz.identity_class_of_session t = Authz.Anonymous then
+              deny_anon "deftype"
+            else
+              raise
+                (Pricklypear_lisp.Ast.Interp_error
+                   (Pricklypear_lisp.Ast.Prim_error ("deftype", msg, "denied")))
+        | Ok () ->
+            let uname = caller_username () in
+            let cur_owner, _ =
+              Session_control_prims.split_branch_ref t.manifest.branch_name
+            in
+            if not (Authz.authorize_owner t cur_owner) then
+              (Pricklypear_lisp.Ast.VStr
+                 (Printf.sprintf "deftype: denied: branch %s is owned by %s"
+                    t.manifest.branch_name cur_owner))
+            else Crud.deftype t.store ~args ~author:uname);
 
     (* (type-schema 'name) -> VStr JSON describing the branch's declared
        type_defs schema vs system/main's current migrated schema (fields,

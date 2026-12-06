@@ -197,10 +197,29 @@
   (subsection document-subtypes
    (doc "notes and Borge as typed subtypes of one document family: shared
          reading abstractions, distinct authorities and write surfaces")
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
+   (implements image/lib/document_subtype.ml image/lib/tree_store.ml image/lib/crud.ml image/lib/http_tree.ml image/lib/http.ml image/lib/primitives.ml lisp/lib/effect.ml libs/notes/lib.pp libs/book/lib.pp tests/pp_book_document_subtypes.ml)
+   (* agent note (|2026-12-05 document-subtypes wired at runtime:
+       image/lib/document_subtype.ml defines the tagged union
+       (Note of note_doc | Borge of borge_doc), the recursive shared read
+       projection (view / project_row_json / view_to_json preserving nested
+       status, Git provenance, and capabilities), runtime path/kind/body
+       refusal guards, and edit_borge + borge_cli_parse (invoking the real
+       `borge parse --json` CLI). Runtime refusal is enforced in
+       libs/notes/lib.pp (notes/doc/assert-note-target in notes/do-save,
+       notes/doc/upsert, notes/doc/upsert-in), image/lib/primitives.ml
+       (doc/classify, doc/assert-note-writable, doc/view; classified pure in
+       lisp/lib/effect.ml), image/lib/crud.ml (tree_upsert_outcome,
+       create_outcome, update_outcome), image/lib/tree_store.ml (upsert_hier),
+       and image/lib/http_tree.ml (POST /tree/edit 403 on Borge/book/spec
+       paths). Shared read projection is exposed via Http.project_document_view
+       and libs/book/lib.pp (book/doc-view -> doc/view). Verified offline in
+       tests/pp_book_document_subtypes.ml against real libs/notes, libs/book,
+       Crud, and the real `borge` CLI. Live Postgres/v2 Borge editing
+       authority remains gated and book/work surfaces stay READ-ONLY.|) *)
    (verify
     (smoke "a NoteDocument and a BorgeDocument both render the shared title/prose/children view without dropping Borge status or provenance")
     (smoke "the generic notes save path refuses BorgeDocument and creates no claim or projection version")

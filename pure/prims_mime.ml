@@ -97,6 +97,21 @@ let part_of_value = function
 
 let is_part (v : value) : mime_part option = part_of_value v
 
+(** Coerce any emitted or bundled value to a [mime_part]: an already-tagged
+    [(part ...)] / [(json-part ...)] passes through unchanged; bare strings
+    and raw-html values become text/html parts. Shared by eager [multipart]
+    and live [multipart-stream] so both surfaces behave identically. *)
+let coerce_part (v : value) : mime_part =
+  match part_of_value v with
+  | Some p -> p
+  | None ->
+      { body = str_or_raw v
+      ; content_type = "text/html; charset=utf-8"
+      ; target = None
+      ; swap = None
+      ; id = None
+      }
+
 let is_multipart (v : value) : mime_multipart option =
   match v with
   | VList (VSymbol t :: env_target :: env_swap :: rest) when t = multipart_tag
@@ -145,6 +160,66 @@ let prim_json_part args =
       raise
         (Interp_error
            (User_error ("json-part needs (json-part json [:id i])", "bad-args")))
+
+(* ------------------------------------------------------------------
+   LIVE STREAMING (multipart.live-streaming)
+
+   The eager (multipart p1 p2 …) below computes every part BEFORE the
+   kernel frames anything. The streaming form defers the parts to a
+   PRODUCER: the handler returns the lambda, and the kernel runs it with
+   an `emit` function, writing + flushing one MIME part per emit call so
+   the client sees each part as it is produced.
+
+   Same tagged-list discipline as [multipart], so the kernel can tell the
+   two apart and the envelope defaults read identically:
+
+     stream = ( __pp_multipart_stream__  env-target env-swap  producer )
+   ------------------------------------------------------------------ *)
+
+let multipart_stream_tag = "__pp_multipart_stream__"
+
+type mime_stream =
+  { stream_target : string option
+  ; stream_swap : string option
+  ; producer : value
+  }
+
+let is_multipart_stream (v : value) : mime_stream option =
+  match v with
+  | VList [ VSymbol t; env_target; env_swap; producer ]
+    when t = multipart_stream_tag ->
+      Some
+        { stream_target = opt_str env_target
+        ; stream_swap = opt_str env_swap
+        ; producer
+        }
+  | _ -> None
+
+(* (multipart-stream [:target t] [:swap s] (lambda (emit) …))
+   Leading or trailing kwargs are both accepted by [split_kwargs]. *)
+let prim_multipart_stream args =
+  let kws, pos = split_kwargs args in
+  match pos with
+  | [ (VLambda _ as producer) ] | [ (VPrim _ as producer) ] ->
+      let o = function None -> VNil | Some s -> VStr s in
+      VList
+        [ VSymbol multipart_stream_tag
+        ; o (kw_get kws "target")
+        ; o (kw_get kws "swap")
+        ; producer
+        ]
+  | [ _ ] ->
+      raise
+        (Interp_error
+           (User_error
+              ( "multipart-stream needs a producer function \
+                 (multipart-stream (lambda (emit) …) [:target t] [:swap s])"
+              , "bad-args" )))
+  | _ ->
+      raise
+        (Interp_error
+           (User_error
+              ("multipart-stream needs exactly one producer function", "bad-args")))
 
 (* (multipart [:target t] [:swap s] part…)
    Also accepts a single list of parts: (multipart :target "#x" parts-list) *)
