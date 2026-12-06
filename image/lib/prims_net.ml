@@ -164,6 +164,9 @@ let do_http (name : string)
     (req_hdrs : (string * string) list)
     : Pricklypear_lisp.Ast.value =
   let open Pricklypear_lisp.Ast in
+  (match Security_mid.check_taint_for_prim name with
+   | Ok () -> ()
+   | Error msg -> raise (Interp_error (Prim_error (name, msg, "tainted"))));
   validate_http_url ~prim:name url;
   let shell_quote = Llm_client.shell_quote in
   let timeout =
@@ -347,6 +350,7 @@ let do_http (name : string)
               ; ("err", `String err)
               ; ("kind", `String kind) ]
           in
+          Security_mid.mark_tainted (name ^ ":" ^ url);
           (VStr (Yojson.Safe.to_string result_json))
       with exn ->
         match exn with
@@ -429,6 +433,13 @@ let register (t : t) (tbl : Primitives.t) : unit =
       (raise (Pricklypear_lisp.Ast.Interp_error
                 (Pricklypear_lisp.Ast.Prim_error
                    (name, "denied (admin/agent/human only)", "denied"))))
+    else
+      match Authz.check_trifecta t ~capability:Authz.Net_egress () with
+      | Ok () -> ()
+      | Error msg ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error (name, msg, "denied")))
   in
   Primitives.register tbl "http-get"
     (fun args ->

@@ -31,6 +31,13 @@ let note_db_ms = Budget.note_db_ms
 let note_prim_db = Budget.note_prim_db
 let note_fn_call = Budget.note_fn_call
 let tick = Budget.tick
+let check_wall_deadline = Budget.check_wall_deadline
+let with_taint_guard = Budget.with_taint_guard
+let mark_tainted = Budget.mark_tainted
+let taint_sources = Budget.taint_sources
+let is_tainted = Budget.is_tainted
+let tainted_reason = Budget.tainted_reason
+let taint_enforced = Budget.taint_enforced
 
 (** multi-user/permissions (author-runs-as-author): the author installed
     by the App dispatch for the call currently executing, if any. Data

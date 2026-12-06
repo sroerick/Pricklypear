@@ -36,6 +36,11 @@ type budget = {
   mutable prim_calls : int;
   mutable db_hits : int;
   mutable db_ms : float;
+  wall_deadline_s : float option;
+  max_db_ms : float option;
+  mutable tainted : string option;
+  mutable taint_sources : string list;
+  taint_enforce : bool;
   fn_step_counts : (string, int) Hashtbl.t;
   (* application COUNT per fn — the self-steps table's companion. The
      step table shows WHERE steps go; this shows HOW MANY invocations
@@ -73,8 +78,18 @@ type budget = {
 let default_limit = 400_000
 
 (** Allocate a fresh [budget] with the given [limit] (default
-    [default_limit]); counters start at zero. *)
-let make_budget ?(limit = default_limit) () : budget =
+    [default_limit]) and optional [wall_deadline_s], [max_db_ms], and
+    [taint_enforce] caps; counters start at zero. *)
+let make_budget ?(limit = default_limit) ?(wall_deadline_s : float option)
+    ?(max_db_ms : float option) ?(taint_enforce : bool option) () : budget =
+  let enforce =
+    match taint_enforce with
+    | Some b -> b
+    | None -> (
+        match Sys.getenv_opt "PP_TAINT_ENFORCE" with
+        | Some ("1" | "true" | "TRUE" | "yes" | "on") -> true
+        | _ -> false)
+  in
   {
     steps = 0;
     limit;
@@ -83,6 +98,11 @@ let make_budget ?(limit = default_limit) () : budget =
     prim_calls = 0;
     db_hits = 0;
     db_ms = 0.;
+    wall_deadline_s;
+    max_db_ms;
+    tainted = None;
+    taint_sources = [];
+    taint_enforce = enforce;
     fn_step_counts = Hashtbl.create 16;
     fn_call_counts = Hashtbl.create 16;
     dbg_tree = Sys.getenv_opt "PP_PROFILE_TREE" <> None;
@@ -147,16 +167,21 @@ type _ Effect.t += Scope : budget option Effect.t
     binding becomes visible again when the inner extent exits. *)
 let with_scope (b : budget option) (f : unit -> 'a) : 'a =
   let cell = ref b in
-  let open Effect.Deep in
-  match_with f ()
-    { retc = Fun.id
-    ; exnc = raise
-    ; effc =
-        (fun (type a) (eff : a Effect.t) ->
-          match eff with
-          | Scope -> Some (fun (k : (a, _) continuation) -> continue k !cell)
-          | _ -> None)
-    }
+  let prev_fallback = !current_budget in
+  current_budget := b;
+  Fun.protect
+    ~finally:(fun () -> current_budget := prev_fallback)
+    (fun () ->
+      let open Effect.Deep in
+      match_with f ()
+        { retc = Fun.id
+        ; exnc = raise
+        ; effc =
+            (fun (type a) (eff : a Effect.t) ->
+              match eff with
+              | Scope -> Some (fun (k : (a, _) continuation) -> continue k !cell)
+              | _ -> None)
+        })
 
 (** The budget of the eval on the calling fiber: the innermost
     [with_scope] scope, falling back to the [current_budget] publish
@@ -199,18 +224,105 @@ let current_steps () : int =
   | None -> 0
   | Some b -> b.steps
 
+(** {3 Fiber-scoped taint tracking & enforcement} *)
+
+type taint_scope = {
+  enforce : bool;
+  mutable sources : string list;
+}
+
+type _ Effect.t += Taint_scope : taint_scope option Effect.t
+
+let current_taint_scope () : taint_scope option =
+  match Effect.perform Taint_scope with
+  | s -> s
+  | exception Effect.Unhandled _ -> None
+
+let with_taint_guard ?(enforce = true) (f : unit -> 'a) : 'a =
+  let inherited_sources =
+    match current_taint_scope () with Some s -> s.sources | None -> []
+  in
+  let scope = { enforce; sources = inherited_sources } in
+  let open Effect.Deep in
+  match_with f ()
+    { retc = Fun.id
+    ; exnc = raise
+    ; effc =
+        (fun (type a) (eff : a Effect.t) ->
+          match eff with
+          | Taint_scope ->
+              Some (fun (k : (a, _) continuation) -> continue k (Some scope))
+          | _ -> None)
+    }
+
+let check_wall_deadline (b : budget) : unit =
+  match b.wall_deadline_s with
+  | Some deadline when Unix.gettimeofday () >= deadline ->
+      raise (Interp_error Budget_exceeded)
+  | _ -> ()
+
+let mark_tainted (source : string) : unit =
+  let source = String.trim source in
+  if source <> "" then begin
+    (match current () with
+     | Some b ->
+         if b.tainted = None then b.tainted <- Some source;
+         if not (List.mem source b.taint_sources) then
+           b.taint_sources <- b.taint_sources @ [ source ]
+     | None -> ());
+    match current_taint_scope () with
+    | Some ts ->
+        if not (List.mem source ts.sources) then
+          ts.sources <- ts.sources @ [ source ]
+    | None -> ()
+  end
+
+let taint_sources () : string list =
+  let b_sources =
+    match current () with Some b -> b.taint_sources | None -> []
+  in
+  let s_sources =
+    match current_taint_scope () with Some ts -> ts.sources | None -> []
+  in
+  List.fold_left
+    (fun acc x -> if List.mem x acc then acc else acc @ [ x ])
+    b_sources s_sources
+
+let is_tainted () : bool = taint_sources () <> []
+
+let tainted_reason () : string option =
+  match taint_sources () with [] -> None | x :: _ -> Some x
+
+let taint_enforced () : bool =
+  let env_on =
+    match Sys.getenv_opt "PP_TAINT_ENFORCE" with
+    | Some ("1" | "true" | "TRUE" | "yes" | "on") -> true
+    | _ -> false
+  in
+  env_on
+  || (match current () with Some b -> b.taint_enforce | None -> false)
+  || (match current_taint_scope () with Some ts -> ts.enforce | None -> false)
+
 (** Record one DB hit on the current budget, if any. Resolves through
     the fiber scope, so post-yield calls inside prim bodies charge the
     CALLING eval's budget, not whichever request published last. *)
 let note_db_hit () : unit =
   match current () with
-  | Some b -> b.db_hits <- b.db_hits + 1
+  | Some b ->
+      b.db_hits <- b.db_hits + 1;
+      check_wall_deadline b
   | None -> ()
 
-(** Add [ms] to the current budget's accumulated DB time, if any. *)
+(** Add [ms] to the current budget's accumulated DB time, if any, and
+    enforce [max_db_ms] / [wall_deadline_s] if configured. *)
 let note_db_ms (ms : float) : unit =
   match current () with
-  | Some b -> b.db_ms <- b.db_ms +. ms
+  | Some b ->
+      b.db_ms <- b.db_ms +. ms;
+      (match b.max_db_ms with
+       | Some cap when b.db_ms > cap -> raise (Interp_error Budget_exceeded)
+       | _ -> ());
+      check_wall_deadline b
   | None -> ()
 
 (** Bill one DB-prim call under [name] with [ms] of DB wall time onto
@@ -240,7 +352,8 @@ let tick (b : budget) : unit =
        let n = try Hashtbl.find b.fn_step_counts fn with Not_found -> 0 in
        Hashtbl.replace b.fn_step_counts fn (n + 1)
    | None -> ());
-  if b.steps > b.limit then raise (Interp_error Budget_exceeded)
+  if b.steps > b.limit then raise (Interp_error Budget_exceeded);
+  check_wall_deadline b
 
 (** {3 debug call tree (PP_PROFILE_TREE)} — nodes are the [dbg_node]
     record declared above. *)

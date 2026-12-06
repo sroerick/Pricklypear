@@ -235,8 +235,8 @@ let jobs_runner_loop ~(session : Session.t) : unit =
            attempts/backoff + step checkpoints + host ownership. *)
         let v =
           Request_context.with_current ctx (fun () ->
-              Session.eval_string_rim_budgeted t call_src
-                (Pricklypear_lisp.Eval.make_budget ~limit:max_int ()))
+              Session.eval_string_rim_budgeted ~apply_default_caps:false t
+                call_src (Pricklypear_lisp.Eval.make_budget ~limit:max_int ()))
         in
         let result_json =
           match v with

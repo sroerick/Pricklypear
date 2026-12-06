@@ -9,6 +9,7 @@
     [Control_rim.run] to service [Prim_call] with Lwt prim tables. *)
 
 open Ast
+module Cap_effect = Effect
 module Effect = Stdlib.Effect
 
 (** Coarse prim dispatch. Handlers (sync tests or image Lwt rim) interpret. *)
@@ -22,18 +23,45 @@ type _ Effect.t +=
 let direct_prims : (string, value list -> value) Hashtbl.t option ref =
   ref None
 
+(** Enforce wall-clock deadline and taint boundary (security.borg
+    #laws/mid-level/taint + #budgets-are-security) at every prim call. *)
+let check_prim_boundary (name : string) : unit =
+  (match Budget.current () with
+   | Some b -> Budget.check_wall_deadline b
+   | None -> ());
+  if Budget.taint_enforced () && Budget.is_tainted () then begin
+    let blocked = Cap_effect.taint_blocked_effects name in
+    if not (Cap_effect.EffSet.is_empty blocked) then
+      let sources = String.concat ", " (Budget.taint_sources ()) in
+      raise
+        (Interp_error
+           (Prim_error
+              ( name,
+                Printf.sprintf
+                  "refused: eval is tainted (%s); effect %s is blocked"
+                  sources (Cap_effect.EffSet.pp blocked),
+                "tainted" )))
+  end
+
 (** Dispatch a prim call: honors [direct_prims] when set, else escalates to
     [Effect.perform] so the active rim handler (or test handler) services it.
     Raises [Interp_error] if a direct table is set but lacks [name]. *)
 let perform_prim (name : string) (args : value list) : value =
-  match !direct_prims with
-  | Some tbl ->
-      (match Hashtbl.find_opt tbl name with
-       | Some fn -> fn args
-       | None ->
-           raise
-             (Interp_error (Prim_error (name, "unregistered primitive", "prim_error"))))
-  | None -> Effect.perform (Prim_call (name, args))
+  check_prim_boundary name;
+  let result =
+    match !direct_prims with
+    | Some tbl ->
+        (match Hashtbl.find_opt tbl name with
+         | Some fn -> fn args
+         | None ->
+             raise
+               (Interp_error (Prim_error (name, "unregistered primitive", "prim_error"))))
+    | None -> Effect.perform (Prim_call (name, args))
+  in
+  (match Budget.current () with
+   | Some b -> Budget.check_wall_deadline b
+   | None -> ());
+  result
 
 (** Sync prim table for pure lisp tests (no services). *)
 type sync_prim_fn = value list -> value

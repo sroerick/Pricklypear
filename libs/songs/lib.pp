@@ -175,9 +175,14 @@
         (let* ((f (cdr row))
                (body (as-str (dict-get f "body")))
                (title (as-str (dict-get f "title")))
-               (parsed (songs/parse body))
+               (prog? (string-eq (songs/form body) "program"))
+               (scored (if prog? (songs/score-or-error body) (songs/parse body)))
+               (prog-err (if (and prog? (pair? scored) (string? (car scored)) (string-eq (car scored) "error"))
+                           (list (list 1 "program" (string-append "could not run: " (nth scored 1))))
+                           (list)))
+               (parsed (if (null? prog-err) scored (list (list (songs/parse-key "C") (list 4 4) 100) (list))))
                (sections (car (cdr parsed)))
-               (errs (songs/validate body))
+               (errs (if prog? prog-err (songs/validate body)))
                (qkey (as-str (request-param "key")))
                (key-arg (if (songs/blank? qkey) () (songs/parse-key qkey)))
                (roman? (string-eq (as-str (request-param "roman")) "1"))
@@ -250,6 +255,7 @@
           ".song-cell.fit-chromatic{border-color:#b4553f;background:#fbeeea}"
           ".song-cell.fit-pivot{border-color:#6b5ca5;background:#f1eefb}"
           ".song-lyrics{color:#6a6258;font-style:italic;margin:.3rem 0 .6rem;white-space:pre-wrap}"
+          ".song-melody{font-family:ui-monospace,monospace;color:#3f5d4a;margin:.25rem 0 .4rem;white-space:pre-wrap}"
           ".song-hdr{display:flex;flex-wrap:wrap;gap:.8rem;align-items:baseline;color:#6a6258}"
           ".song-keylinks a{margin-right:.4rem}"
           ".song-diagrams{display:flex;flex-wrap:wrap;gap:.8rem;margin:1rem 0}"
@@ -353,8 +359,16 @@
     "Default performance directives (data, seeded); proper-list entries.
 The nested strum value is a cons-cell alist so (json-emit) writes a JSON
 object (the wire idiom; the score IR itself stays dots-free)."
-    (list (list "seed" 1) (list "dyn" 0.8) (list "artic" "")
-          (list "strum" (list (cons "dir" "down") (cons "spread_ms" 18))))))
+    (list
+      (list "seed" 1)
+      (list "tempo" ())
+      (list "tempo_scale" 1.0)
+      (list "dyn" 0.8)
+      (list "artic" "")
+      (list "strum" (list (cons "dir" "down") (cons "spread_ms" 18)))
+      (list "microtime" 0)
+      (list "patch" "uke/default")
+      (list "bake" (list)))))
 
 (define songs/distinct-acc
   (lambda (sections acc)
@@ -402,11 +416,26 @@ object (the wire idiom; the score IR itself stays dots-free)."
 (define songs/eval-program
   (lambda (body)
     "Evaluate a form program body in the read-only sandbox -> score value."
+    (songs/eval-program-window body () ())))
+
+(define songs/eval-program-raw
+  (lambda (body win-start win-end)
+    "Evaluate a form program body in the read-only sandbox -> materialized
+score value (preserving any __bake__ tags for the bake planner)."
     (songs/json-value
       (as-str (example-eval
-                (string-append "(json-emit (begin "
+                (string-append "(json-emit (songs/score-materialize (begin "
                                (songs/program-source body)
+                               ") "
+                               (if (null? win-start) "()" (as-str win-start))
+                               " "
+                               (if (null? win-end) "()" (as-str win-end))
                                "))"))))))
+
+(define songs/eval-program-window
+  (lambda (body win-start win-end)
+    "Evaluate a form program body over an optional finite bar window [win-start, win-end)."
+    (songs/strip-score-bakes (songs/eval-program-raw body win-start win-end))))
 
 (define songs/events-bars
   (lambda (chords start ticks)
@@ -490,27 +519,11 @@ object (the wire idiom; the score IR itself stays dots-free)."
         (else "chromatic")))))
 
 (define songs/flush-section
-  (lambda
-    (sec-name
-      key
-      meter
-      tempo
-      bars
-      texts
-      sections)
-    (if
-      (and (songs/blank? sec-name) (null? bars) (null? texts))
+  (lambda (sec-name key meter tempo bars texts melody sections)
+    "Cons the current section onto the accumulator when non-empty."
+    (if (and (songs/blank? sec-name) (null? bars) (null? texts) (null? melody))
       sections
-      (cons
-        (list
-          sec-name
-          key
-          meter
-          tempo
-          bars
-          (reverse texts))
-        sections)))
-  "Cons the current section onto the accumulator when non-empty.")
+      (cons (list sec-name key meter tempo bars (reverse texts) melody) sections))))
 
 (define songs/fmod
   (lambda (n m)
@@ -612,14 +625,19 @@ object (the wire idiom; the score IR itself stays dots-free)."
     (let* ((f (cdr row))
            (slug (as-str (dict-get f "slug")))
            (title (as-str (dict-get f "title")))
-           (parsed (songs/parse (as-str (dict-get f "body"))))
-           (meta (car parsed)))
+           (body (as-str (dict-get f "body")))
+           (prog? (string-eq (songs/form body) "program"))
+           (scored (if prog? (songs/score-or-error body) (songs/parse body)))
+           (err? (and prog? (pair? scored) (string? (car scored)) (string-eq (car scored) "error")))
+           (meta (if err? () (car scored)))
+           (key-txt (if err? "error" (songs/key-str (car meta))))
+           (bar-txt (if err? 0 (songs/count-bars (car (cdr scored))))))
       (html/tag "tr" ""
         (html/join
           (list
             (html/tag "td" "" (html/a (string-append "/songs?slug=" slug) (html/text title)))
-            (html/tag "td" "" (html/text (songs/key-str (car meta))))
-            (html/tag "td" "" (html/text (songs/count-bars (car (cdr parsed)))))))))))
+            (html/tag "td" "" (html/text key-txt))
+            (html/tag "td" "" (html/text bar-txt))))))))
 
 (define songs/index-table
   (lambda (rs)
@@ -705,6 +723,11 @@ object (the wire idiom; the score IR itself stays dots-free)."
       ""
       (html/div (html/attr "class" "song-lyrics") (html/text (string-join texts "\n"))))))
 
+(define songs/manifest
+  (lambda (body)
+    "A composition body -> manifest value (with default directives)."
+    (songs/manifest-value body (songs/directives-default))))
+
 (define songs/manifest-json
   (lambda (body)
     "A composition body -> manifest JSON string."
@@ -722,16 +745,70 @@ object (the wire idiom; the score IR itself stays dots-free)."
 (define songs/manifest-value
   (lambda (body dirs)
     "A composition body -> the renderer manifest value (JSON-ready); deterministic for a seeded body."
-    (list
-      (cons "form" (songs/form body))
-      (cons "nondet" (songs/nondet? body))
-      (cons "seed" (songs/dir-get dirs "seed" 1))
-      (cons "performance" (songs/perform (songs/score body) dirs))
-      (cons "bakes" (list))
-      (cons "programs"
-            (list (list (cons "voice" "chords") (cons "patch" "uke/default"))))
-      (cons "video" (list (cons "cues" (list)) (cons "curves" (list))
-                           (cons "program" ""))))))
+    (car (songs/manifest-cached body dirs "{}"))))
+
+(define songs/manifest-window
+  (lambda (body dirs win-start win-end)
+    "A composition body -> manifest value over an explicit finite bar window [win-start, win-end)."
+    (let ((wdirs (cons (list "window" (list win-start win-end)) dirs)))
+      (car (songs/manifest-cached body wdirs "{}")))))
+
+(define songs/manifest-cached
+  (lambda (body dirs cache)
+    "A composition body + directives + sha256 bake cache -> (manifest next-cache stats)."
+    (let* ((form (songs/form body))
+           (nondet? (songs/nondet? body))
+           (nondet-reason (songs/nondet-reason body))
+           (seed (songs/dir-get dirs "seed" 1))
+           (win (songs/dir-get dirs "window" ()))
+           (win-start (if (null? win) () (car win)))
+           (win-end (if (null? win) () (car (cdr win))))
+           (raw (if (string-eq form "program")
+                  (songs/eval-program-raw body win-start win-end)
+                  (if (string-eq form "chart")
+                    (songs/chart-window (songs/parse body) win-start win-end)
+                    (songs/parse-unknown-form form))))
+           (prog-bakes (if (string-eq form "program") (songs/extract-program-bakes raw) (list)))
+           (chart-bakes (if (string-eq form "chart") (songs/parse-bakes body) (list)))
+           (dir-bakes (songs/normalize-bake-targets (songs/dir-get dirs "bake" (list))))
+           (bake-targets (append prog-bakes (append chart-bakes dir-bakes)))
+           (score (songs/canonical (songs/strip-score-bakes raw)))
+           (perf (songs/perform score dirs))
+           (planned (songs/plan-bakes perf bake-targets cache))
+           (bakes (nth planned 0))
+           (next-cache (nth planned 1))
+           (stats (nth planned 2))
+           (patch-id (songs/dir-get dirs "patch" "uke/default"))
+           (patch (songs/patch-get patch-id))
+           (has-mel? (songs/perf-has-melody? perf))
+           (chords-prog
+             (if (null? patch)
+               (list (cons "voice" "chords") (cons "patch" patch-id))
+               (list (cons "voice" "chords") (cons "patch" patch-id)
+                     (cons "descriptor" (songs/patch-wire patch)))))
+           (programs
+             (if has-mel?
+               (list chords-prog (list (cons "voice" "melody") (cons "patch" "voice/melody")))
+               (list chords-prog)))
+           (total-bars (songs/count-bars (car (cdr score))))
+           (win-obj
+             (if (null? win)
+               (list (cons "start" 0) (cons "end" total-bars))
+               (list (cons "start" win-start) (cons "end" win-end))))
+           (manifest
+             (list
+               (cons "form" form)
+               (cons "nondet" nondet?)
+               (cons "nondet_reason" nondet-reason)
+               (cons "seed" seed)
+               (cons "window" win-obj)
+               (cons "performance" perf)
+               (cons "bakes" bakes)
+               (cons "bake_stats" stats)
+               (cons "programs" programs)
+               (cons "video" (list (cons "cues" (list)) (cons "curves" (list))
+                                    (cons "program" ""))))))
+      (list manifest next-cache stats))))
 
 (define songs/mark-loop
   (lambda (i fret)
@@ -853,10 +930,26 @@ pitch through the target key (same rule as chord events)."
         #f
         (string-contains? (string-trim (nth lines i)) ":nondet")))))
 
+(define songs/nondet-reason
+  (lambda (body)
+    "Recorded reason when a body's directive marks :nondet, else empty string."
+    (let* ((lines (string-split (as-str body) "\n"))
+           (i (songs/directive-index lines 0)))
+      (if (null? i)
+        ""
+        (let ((l (string-trim (nth lines i))))
+          (if (not (string-contains? l ":nondet"))
+            ""
+            (let ((parts (string-split l ":nondet")))
+              (let ((tail (if (>= (length parts) 2) (string-trim (nth parts 1)) "")))
+                (if (string-eq tail "") "explicitly marked :nondet" tail)))))))))
+
 (define songs/page
   (lambda ()
-    "GET/POST /songs — chart index, chart view, editor, manifest JSON.
-?fmt=show&slug=... serves the renderer manifest as application/json."
+    "GET/POST /songs — chart index, chart view, editor, manifest JSON, MIDI export.
+?fmt=show&slug=... serves the renderer manifest as application/json;
+?fmt=midi&slug=... serves Standard MIDI File bytes (audio/midi);
+?fmt=midi-report&slug=... serves the MIDI loss report as application/json."
     (if (string-eq (request-method) "POST")
       (songs/handle-post)
       (let ((slug (as-str (request-param "slug")))
@@ -867,6 +960,36 @@ pitch through the target key (same rule as chord events)."
              (if (null? row)
                (bytes-response "application/json" "0" (json-emit (list (cons "ok" #f) (cons "error" (string-append "no song: " slug)))))
                (songs/manifest-response (as-str (dict-get (cdr row) "body"))))))
+          ((and (string-eq fmt "midi") (not (songs/blank? slug)))
+           (let ((row (songs/by-slug slug)))
+             (if (null? row)
+               (bytes-response "application/json" "0" (json-emit (list (cons "ok" #f) (cons "error" (string-append "no song: " slug)))))
+               (guard
+                 (lambda (e)
+                   (bytes-response "application/json" "0"
+                     (json-emit (list (cons "ok" #f) (cons "error" (nth e 1))))))
+                 (let ((exp (songs/midi-export-default (as-str (dict-get (cdr row) "body")))))
+                   (bytes-response "audio/midi" "0" (cdr (assoc "bytes" exp))))))))
+          ((and (string-eq fmt "midi-report") (not (songs/blank? slug)))
+           (let ((row (songs/by-slug slug)))
+             (if (null? row)
+               (bytes-response "application/json" "0" (json-emit (list (cons "ok" #f) (cons "error" (string-append "no song: " slug)))))
+               (guard
+                 (lambda (e)
+                   (bytes-response "application/json" "0"
+                     (json-emit (list (cons "ok" #f) (cons "error" (nth e 1))))))
+                 (let ((exp (songs/midi-export-default (as-str (dict-get (cdr row) "body")))))
+                   (bytes-response "application/json" "0"
+                     (json-emit
+                       (list
+                         (cons "ok" #t)
+                         (cons "slug" slug)
+                         (cons "format" (cdr (assoc "format" exp)))
+                         (cons "ppqn" (cdr (assoc "ppqn" exp)))
+                         (cons "tracks" (cdr (assoc "tracks" exp)))
+                         (cons "byte_length" (cdr (assoc "byte_length" exp)))
+                         (cons "loss_report" (cdr (assoc "loss_report" exp)))
+                         (cons "loss_report_text" (cdr (assoc "loss_report_text" exp)))))))))))
           ((songs/blank? slug)
            (songs/index-page))
           (else
@@ -883,8 +1006,8 @@ pitch through the target key (same rule as chord events)."
     (list/map songs/pc-midi (songs/scale (songs/parallel-key key)))))
 
 (define songs/parse
-  (lambda
-    (body)
+  (lambda (body)
+    "Parse chart DSL text into (meta sections)."
     (songs/parse-lines
       (string-split (as-str body) "\n")
       (songs/parse-key "C")
@@ -894,8 +1017,8 @@ pitch through the target key (same rule as chord events)."
       (list)
       (list)
       (list)
-      1))
-  "Parse chart DSL text into (meta sections).")
+      (list)
+      1)))
 
 (define songs/parse-acc
   (lambda (s)
@@ -952,6 +1075,7 @@ pitch through the target key (same rule as chord events)."
       sec-name
       bars
       texts
+      melody
       sections
       n)
     (cond
@@ -966,128 +1090,48 @@ pitch through the target key (same rule as chord events)."
               tempo
               bars
               texts
+              melody
               sections))))
       (else
         (let
           ((line (string-trim (car lines))))
           (cond
             ((string-eq line "")
-              (songs/parse-lines
-                (cdr lines)
-                key
-                meter
-                tempo
-                sec-name
-                bars
-                texts
-                sections
-                (+ n 1)))
+              (songs/parse-lines (cdr lines) key meter tempo sec-name bars texts melody sections (+ n 1)))
             ((songs/starts-with? line ";")
-              (songs/parse-lines
-                (cdr lines)
-                key
-                meter
-                tempo
-                sec-name
-                bars
-                texts
-                sections
-                (+ n 1)))
+              (songs/parse-lines (cdr lines) key meter tempo sec-name bars texts melody sections (+ n 1)))
+            ((songs/starts-with? line "form ")
+              (songs/parse-lines (cdr lines) key meter tempo sec-name bars texts melody sections (+ n 1)))
+            ((songs/starts-with? line "bake ")
+              (songs/parse-lines (cdr lines) key meter tempo sec-name bars texts melody sections (+ n 1)))
             ((songs/starts-with? line "key ")
-              (let
-                ((k
-                  (songs/parse-key
-                    (substring line 4 (- (string-length line) 4)))))
-                (songs/parse-lines
-                  (cdr lines)
-                  (if (null? k) key k)
-                  meter
-                  tempo
-                  sec-name
-                  bars
-                  texts
-                  sections
-                  (+ n 1))))
+              (let ((k (songs/parse-key (substring line 4 (- (string-length line) 4)))))
+                (songs/parse-lines (cdr lines) (if (null? k) key k) meter tempo sec-name bars texts melody sections (+ n 1))))
             ((songs/starts-with? line "meter ")
-              (let
-                ((m
-                  (songs/parse-meter
-                    (substring line 6 (- (string-length line) 6)))))
-                (songs/parse-lines
-                  (cdr lines)
-                  key
-                  (if (null? m) meter m)
-                  tempo
-                  sec-name
-                  bars
-                  texts
-                  sections
-                  (+ n 1))))
+              (let ((m (songs/parse-meter (substring line 6 (- (string-length line) 6)))))
+                (songs/parse-lines (cdr lines) key (if (null? m) meter m) tempo sec-name bars texts melody sections (+ n 1))))
             ((songs/starts-with? line "tempo ")
-              (let
-                ((t
-                  (songs/safe-int
-                    (substring line 6 (- (string-length line) 6)))))
-                (songs/parse-lines
-                  (cdr lines)
-                  key
-                  meter
-                  (if (null? t) tempo t)
-                  sec-name
-                  bars
-                  texts
-                  sections
-                  (+ n 1))))
+              (let ((t (songs/safe-int (substring line 6 (- (string-length line) 6)))))
+                (songs/parse-lines (cdr lines) key meter (if (null? t) tempo t) sec-name bars texts melody sections (+ n 1))))
             ((songs/starts-with? line "[")
-              (let*
-                ((sections2
-                    (songs/flush-section
-                      sec-name
-                      key
-                      meter
-                      tempo
-                      bars
-                      texts
-                      sections))
-                  (sh (songs/parse-section-header line key meter tempo)))
+              (let* ((sections2 (songs/flush-section sec-name key meter tempo bars texts melody sections))
+                     (sh (songs/parse-section-header line key meter tempo)))
                 (songs/parse-lines
-                  (cdr lines)
-                  (nth sh 1)
-                  (nth sh 2)
-                  (nth sh 3)
-                  (nth sh 0)
-                  (list)
-                  (list)
-                  sections2
-                  (+ n 1))))
+                  (cdr lines) (nth sh 1) (nth sh 2) (nth sh 3)
+                  (nth sh 0) (list) (list) (list) sections2 (+ n 1))))
+            ((songs/starts-with? line "m:")
+              (let ((mp (songs/melody-parse
+                          (songs/tokens (substring line 2 (- (string-length line) 2)))
+                          (songs/melody-len melody))))
+                (songs/parse-lines (cdr lines) key meter tempo sec-name bars texts (append melody (car mp)) sections (+ n 1))))
             ((songs/starts-with? line "|")
-              (let
-                ((evs
-                  (songs/events-from-group
-                    (songs/strip-pipes line)
-                    meter
-                    (songs/bars-len bars))))
-                (songs/parse-lines
-                  (cdr lines)
-                  key
-                  meter
-                  tempo
-                  sec-name
-                  (append bars evs)
-                  texts
-                  sections
-                  (+ n 1))))
+              (let ((evs (songs/events-from-group
+                           (songs/strip-pipes line)
+                           meter
+                           (songs/bars-len bars))))
+                (songs/parse-lines (cdr lines) key meter tempo sec-name (append bars evs) texts melody sections (+ n 1))))
             (else
-              (songs/parse-lines
-                (cdr lines)
-                key
-                meter
-                tempo
-                sec-name
-                bars
-                (cons line texts)
-                sections
-                (+ n 1))))))))
+              (songs/parse-lines (cdr lines) key meter tempo sec-name bars (cons line texts) melody sections (+ n 1))))))))
   "Fold chart lines into (meta sections).")
 
 ;; ---------- L1: chart DSL ----------
@@ -1116,10 +1160,11 @@ pitch through the target key (same rule as chord events)."
 
 (define songs/parse-section-header
   (lambda (line key meter tempo)
-    "Parse [Label] or [Label key X] -> (name key meter tempo)."
+    "Parse [Label] or [Label key X] [bake] -> (name key meter tempo)."
     (let* ((n (string-length line))
            (inner (substring line 1 (if (> n 1) (- n 2) 0)))
-           (parts (songs/tokens inner)))
+           (raw-parts (songs/tokens inner))
+           (parts (list/filter (lambda (t) (not (string-eq t "bake"))) raw-parts)))
       (if (null? parts)
         (list "" key meter tempo)
         (let ((kw (songs/index-of parts "key" 0)))
@@ -1140,86 +1185,138 @@ pitch through the target key (same rule as chord events)."
     (string-append (nth songs/letters-uc (car pc)) (songs/acc-str (car (cdr pc))))))
 
 (define songs/perform
-  (lambda
-    (score dirs)
-    (let
-      ((meta (car score)) (sections (car (cdr score))))
+  (lambda (score dirs)
+    "Score + directives -> performance value; one-way enrichment, never mutates the score.
+Sections are SEQUENTIAL on one song timeline (cumulative tick offset)."
+    (let* ((meta (car score))
+           (sections (car (cdr score)))
+           (base-tempo (let ((t (songs/dir-get dirs "tempo" ()))) (if (null? t) (nth meta 2) t)))
+           (sc (songs/dir-get dirs "tempo_scale" 1.0))
+           (eff-tempo (if (= sc 1.0) base-tempo (* base-tempo sc))))
       (list
         (cons "key" (songs/key-str (car meta)))
         (cons "meter" (nth meta 1))
-        (cons "tempo" (nth meta 2))
-        (cons
-          "sections"
-          (list/map
-            (lambda (s) (songs/perform-section s dirs))
-            sections)))))
-  "Score + directives -> performance value; one-way enrichment, never mutates the score.")
+        (cons "tempo" eff-tempo)
+        (cons "sections" (songs/perform-sections sections dirs 0 0))))))
+
+(define songs/perform-events
+  (lambda (bars key dirs offset idx)
+    "Map chord events to performed events with deterministic event index."
+    (if (null? bars)
+      (list)
+      (cons (songs/performed-event-at (car bars) key dirs offset idx)
+            (songs/perform-events (cdr bars) key dirs offset (+ idx 1))))))
+
+(define songs/perform-notes
+  (lambda (notes key dirs offset idx)
+    "Map melody notes to performed notes with deterministic note index."
+    (if (null? notes)
+      (list)
+      (cons (songs/performed-note-at (car notes) key dirs offset idx)
+            (songs/perform-notes (cdr notes) key dirs offset (+ idx 1))))))
 
 (define songs/perform-section
-  (lambda
-    (sec dirs)
-    (let
-      ((name (car sec))
-        (skey (nth sec 1))
-        (meter (nth sec 2))
-        (tempo (nth sec 3))
-        (bars (nth sec 4)))
+  (lambda (sec dirs offset)
+    "One section -> performed section (JSON alist) at tick offset."
+    (songs/perform-section-idx sec dirs offset 0)))
+
+(define songs/perform-section-idx
+  (lambda (sec dirs offset sec-idx)
+    "One section + tick offset + section index -> performed section (JSON alist)."
+    (let* ((name (car sec))
+           (skey (nth sec 1))
+           (meter (nth sec 2))
+           (raw-tempo (nth sec 3))
+           (bars (nth sec 4))
+           (melody (if (>= (length sec) 7) (nth sec 6) (list)))
+           (t-map (songs/dir-get dirs "tempo_map" (list)))
+           (t-hit (assoc name t-map))
+           (base-t (if (not (null? t-hit))
+                     (nth t-hit 1)
+                     (let ((to (songs/dir-get dirs "tempo" ()))) (if (null? to) raw-tempo to))))
+           (sc (songs/dir-get dirs "tempo_scale" 1.0))
+           (sec-tempo (if (= sc 1.0) base-t (* base-t sc)))
+           (d-map (songs/dir-get dirs "dyn_map" (list)))
+           (d-hit (assoc name d-map))
+           (dirs1 (if (null? d-hit) dirs (cons (list "dyn" (nth d-hit 1)) dirs)))
+           (a-map (songs/dir-get dirs "artic_map" (list)))
+           (a-hit (assoc name a-map))
+           (dirs2 (if (null? a-hit) dirs1 (cons (list "artic" (nth a-hit 1)) dirs1)))
+           (base-idx (* sec-idx 1000)))
       (list
         (cons "name" name)
         (cons "key" (songs/key-str skey))
         (cons "meter" meter)
-        (cons "tempo" tempo)
-        (cons
-          "events"
-          (list/map
-            (lambda (ev) (songs/performed-event ev skey dirs))
-            bars)))))
-  "One section -> performed section (JSON alist).")
+        (cons "tempo" sec-tempo)
+        (cons "start" offset)
+        (cons "events" (songs/perform-events bars skey dirs2 offset base-idx))
+        (cons "melody" (songs/perform-notes (songs/melody-key-names melody skey) skey dirs2 offset base-idx))))))
 
 (define songs/perform-sections
-  (lambda (sections dirs offset)
+  (lambda (sections dirs offset sec-idx)
     "Fold sections into performed sections, advancing the tick offset by each
 section's length so the timeline is contiguous."
     (if (null? sections)
       (list)
-      (cons (songs/perform-section (car sections) dirs offset)
+      (cons (songs/perform-section-idx (car sections) dirs offset sec-idx)
             (songs/perform-sections (cdr sections) dirs
-                                    (+ offset (songs/section-end (car sections))))))))
+                                    (+ offset (songs/section-end (car sections)))
+                                    (+ sec-idx 1))))))
 
 (define songs/performed-event
-  (lambda
-    (ev key dirs)
-    (let*
-      ((chord (car ev))
-        (start (nth ev 1))
-        (dur (nth ev 2))
-        (bass (car (cdr chord))))
+  (lambda (ev key dirs offset)
+    "One score event (chord start dur) -> performed event (JSON alist)."
+    (songs/performed-event-at ev key dirs offset 0)))
+
+(define songs/performed-event-at
+  (lambda (ev key dirs offset idx)
+    "One score event (chord start dur) + event index -> performed event (JSON alist);
+carries continuous dyn, artic, microtime_ms, spelled tones, and strum model."
+    (let* ((chord (car ev))
+           (start (+ (nth ev 1) offset))
+           (dur (nth ev 2))
+           (bass (car (cdr chord)))
+           (raw-dyn (songs/dir-get dirs "dyn" 0.8))
+           (dyn (if (< raw-dyn 0.0) 0.0 (if (> raw-dyn 1.0) 1.0 raw-dyn)))
+           (artic (songs/dir-get dirs "artic" ""))
+           (strum (songs/dir-get dirs "strum" (list)))
+           (seed (songs/dir-get dirs "seed" 1))
+           (micro-amp (songs/dir-get dirs "microtime" 0))
+           (micro-ms (songs/seeded-offset seed idx micro-amp)))
       (list
         (cons "chord" (songs/chord-str chord))
         (cons "start" start)
         (cons "dur" dur)
-        (cons
-          "tones"
-          (list/map
-            (lambda (m) (songs/spell-tone key m))
-            (songs/chord-tones chord)))
+        (cons "tones" (list/map (lambda (m) (songs/spell-tone key m)) (songs/chord-tones chord)))
         (cons "bass" (if (null? bass) "" (songs/pc-str bass)))
-        (cons "dyn" (songs/dir-get dirs "dyn" 0.8))
-        (cons "artic" (songs/dir-get dirs "artic" ""))
-        (cons "strum" (songs/dir-get dirs "strum" (list))))))
-  "One score event (chord start dur) -> performed event (JSON alist); carries continuous fields, spelled tones, and a strum model.")
+        (cons "dyn" dyn)
+        (cons "artic" artic)
+        (cons "strum" strum)
+        (cons "microtime_ms" micro-ms)))))
 
 (define songs/performed-note
   (lambda (n key dirs offset)
-    "One melody note (pitch start dur) -> performed note (JSON alist); a
-mono voice carrying the same continuous fields as chord events, with the
-section offset added to its start tick."
-    (list
-      (cons "pitch" (songs/pitch-str (car n)))
-      (cons "start" (+ (nth n 1) offset))
-      (cons "dur" (nth n 2))
-      (cons "voice" "melody")
-      (cons "dyn" (songs/dir-get dirs "dyn" 0.8)))))
+    "One melody note (pitch start dur) -> performed note (JSON alist)."
+    (songs/performed-note-at n key dirs offset 0)))
+
+(define songs/performed-note-at
+  (lambda (n key dirs offset idx)
+    "One melody note (pitch start dur) + index -> performed note (JSON alist);
+carries continuous dyn, artic, microtime_ms, and section offset."
+    (let* ((raw-dyn (songs/dir-get dirs "dyn" 0.8))
+           (dyn (if (< raw-dyn 0.0) 0.0 (if (> raw-dyn 1.0) 1.0 raw-dyn)))
+           (artic (songs/dir-get dirs "artic" ""))
+           (seed (songs/dir-get dirs "seed" 1))
+           (micro-amp (songs/dir-get dirs "microtime" 0))
+           (micro-ms (songs/seeded-offset seed (+ idx 500) micro-amp)))
+      (list
+        (cons "pitch" (songs/pitch-str (car n)))
+        (cons "start" (+ (nth n 1) offset))
+        (cons "dur" (nth n 2))
+        (cons "voice" "melody")
+        (cons "dyn" dyn)
+        (cons "artic" artic)
+        (cons "microtime_ms" micro-ms)))))
 
 (define songs/pitch-midi
   (lambda (p)
@@ -1373,10 +1470,19 @@ supported by the reader (representation invariant 3).")
   (lambda (body)
     "A composition body -> canonical score value.
 chart (default) parses the DSL; program evaluates in the sandbox."
-    (songs/canonical
-      (if (string-eq (songs/form body) "program")
-        (songs/eval-program body)
-        (songs/parse body)))))
+    (songs/score-window body () ())))
+
+(define songs/score-window
+  (lambda (body win-start win-end)
+    "A composition body + finite bar window -> canonical score value."
+    (let ((form (songs/form body)))
+      (songs/canonical
+        (cond
+          ((string-eq form "program")
+           (songs/eval-program-window body win-start win-end))
+          ((string-eq form "chart")
+           (songs/chart-window (songs/parse body) win-start win-end))
+          (else (songs/parse-unknown-form form)))))))
 
 (define songs/score-or-error
   (lambda (body)
@@ -1388,35 +1494,32 @@ chart (default) parses the DSL; program evaluates in the sandbox."
 (define songs/section-end
   (lambda (sec)
     "End tick of one section: the later of its chord bars and its melody."
-    (let ((b (songs/bars-len (nth sec 4))) (m (songs/melody-len (nth sec 6))))
+    (let ((b (songs/bars-len (nth sec 4)))
+          (m (if (>= (length sec) 7) (songs/melody-len (nth sec 6)) 0)))
       (if (> b m) b m))))
 
 (define songs/section-html
-  (lambda
-    (sec target roman?)
-    (let*
-      ((name (car sec))
-        (skey (nth sec 1))
-        (bars (nth sec 4))
-        (texts (nth sec 5)))
+  (lambda (sec target roman?)
+    "HTML for one section; transposes chord display and melody when target key is set."
+    (let* ((name (car sec))
+           (skey (nth sec 1))
+           (bars (nth sec 4))
+           (texts (nth sec 5))
+           (melody (if (>= (length sec) 7) (nth sec 6) (list))))
       (html/div
         (html/attr "class" "song-sec")
         (html/join
           (list
-            (if
-              (songs/blank? name)
+            (if (songs/blank? name)
               ""
               (html/h3
                 (html/text
                   (string-append
                     name
-                    (if
-                      (null? target)
-                      ""
-                      (string-append "  ·  in " (songs/key-str target)))))))
+                    (if (null? target) "" (string-append "  ·  in " (songs/key-str target)))))))
             (songs/bars-html bars target roman? skey)
-            (songs/lyrics-html texts))))))
-  "HTML for one section; transposes chord display when target key is set.")
+            (songs/melody-html melody target skey)
+            (songs/lyrics-html texts)))))))
 
 (define songs/simple-acc?
   (lambda (p)
@@ -1522,11 +1625,10 @@ chart (default) parses the DSL; program evaluates in the sandbox."
 
 (define songs/uke-voicing
   (lambda (chord)
-    "Frets string for a chord key, or ()."
-    (let ((e (assoc (songs/chord-key chord) songs/uke-voicings)))
-      (if (null? e) () (nth e 1)))))
+    "Frets string for a chord key via the uke/default patch, or ()."
+    (songs/patch-voicing (songs/patch-get "uke/default") chord)))
 
-;; ---------- voicings ----------
+;; ---------- voicings & patch registry ----------
 
 (define songs/uke-voicings
   (list
@@ -1543,8 +1645,18 @@ Proper-list pairs; dots unsupported (representation invariant 3).")
 
 (define songs/validate
   (lambda (body)
-    "List of (line kind message) chart parse problems."
-    (songs/validate-lines (string-split (as-str body) "\n") (list) 1)))
+    "List of (line kind message) parse/program problems."
+    (let ((form (songs/form body)))
+      (cond
+        ((string-eq form "chart")
+         (songs/validate-lines (string-split (as-str body) "\n") (list) 1))
+        ((string-eq form "program")
+         (let ((res (songs/score-or-error body)))
+           (if (and (pair? res) (string? (car res)) (string-eq (car res) "error"))
+             (list (list 1 "program" (nth res 1)))
+             (list))))
+        (else
+         (list (list 1 "form" (string-append "unknown form: " form " (expected chart or program)"))))))))
 
 (define songs/validate-bar
   (lambda (toks errs n)
@@ -1607,6 +1719,14 @@ Proper-list pairs; dots unsupported (representation invariant 3).")
                       errs)
                     errs)
                   (+ n 1))))
+            ((songs/starts-with? line "m:")
+              (songs/validate-lines
+                (cdr lines)
+                (songs/validate-melody
+                  (songs/tokens (substring line 2 (- (string-length line) 2)))
+                  errs
+                  n)
+                (+ n 1)))
             ((songs/starts-with? line "|")
               (songs/validate-lines
                 (cdr lines)
@@ -1631,3 +1751,769 @@ Proper-list pairs; dots unsupported (representation invariant 3).")
               (cons (list n "melody" (string-append "unknown note: " (car toks))) errs)
               errs)
             n))))))
+
+
+;; ---------- program-authority: lazy streams, windowing, bake tags ----------
+
+(define songs/parse-unknown-form
+  (lambda (form)
+    "Raise a structured error for an unrecognised front-end form."
+    (error (string-append "unknown form: " (as-str form) " (expected chart or program)") (quote bad-form))))
+
+(define songs/seeded-offset
+  (lambda (seed idx amp)
+    "Deterministic signed millisecond microtiming offset in [-amp, +amp] from (seed, idx)."
+    (if (<= amp 0)
+      0
+      (let* ((s (songs/fmod (abs seed) 65536))
+             (h (songs/fmod (+ (* (+ s 1) 1103515245) (* (+ idx 1) 12345)) 2147483647))
+             (span (+ (* 2 amp) 1)))
+        (- (songs/fmod h span) amp)))))
+
+;; Construct a lazy bar/event stream cell without forcing tail-thunk via Env.lookup.
+(defmacro songs/stream-cons (head tail-thunk)
+  (list (quote list) "__stream__" head tail-thunk))
+
+(define songs/stream?
+  (lambda (x)
+    "True when x is a lazy __stream__ cell."
+    (and (pair? x) (string? (car x)) (string-eq (car x) "__stream__"))))
+
+(define songs/lazy-bars-from
+  (lambda (gen i)
+    "Infinite lazy bar stream generated by (gen bar-index) using delay."
+    (list "__stream__" (gen i) (delay (songs/lazy-bars-from gen (+ i 1))))))
+
+(define songs/lazy-bars
+  (lambda (gen)
+    "Infinite lazy bar stream starting at bar 0."
+    (songs/lazy-bars-from gen 0)))
+
+(define songs/stream-drop
+  (lambda (st n)
+    "Drop the first n elements from a lazy stream or list."
+    (if (or (<= n 0) (null? st))
+      st
+      (if (songs/stream? st)
+        (songs/stream-drop (force (nth st 2)) (- n 1))
+        (songs/drop-n st n)))))
+
+(define songs/stream-take
+  (lambda (st n)
+    "Materialize at most n elements from a lazy stream or list."
+    (if (or (<= n 0) (null? st))
+      (list)
+      (if (songs/stream? st)
+        (cons (nth st 1) (songs/stream-take (force (nth st 2)) (- n 1)))
+        (songs/take st n)))))
+
+(define songs/stream-window
+  (lambda (st start end)
+    "Pull only the finite window [start, end) from a lazy stream or list."
+    (let* ((s (if (null? start) 0 start))
+           (e (if (null? end) 16 end))
+           (len (if (> e s) (- e s) 0)))
+      (songs/stream-take (songs/stream-drop st s) len))))
+
+(define songs/bake
+  (lambda (id val)
+    "Tag a score subtree (section or expression) for offline/hash-addressed baking."
+    (list "__bake__" (as-str id) val)))
+
+(define songs/bake?
+  (lambda (x)
+    "True when x is a __bake__ tagged subtree."
+    (and (pair? x) (string? (car x)) (string-eq (car x) "__bake__"))))
+
+(define songs/unwrap-bake
+  (lambda (x)
+    "Unwrap any __bake__ tag around a score subtree."
+    (if (songs/bake? x) (songs/unwrap-bake (nth x 2)) x)))
+
+(define songs/strip-score-bakes
+  (lambda (raw)
+    "Strip __bake__ tags from a raw score so canonical score IR stays uniform."
+    (list (car raw) (list/map songs/unwrap-bake (car (cdr raw))))))
+
+(define songs/normalize-section
+  (lambda (sec)
+    "Ensure a section tuple has all 7 elements (trailing melody list)."
+    (if (< (length sec) 7) (append sec (list (list))) sec)))
+
+(define songs/materialize-section
+  (lambda (sec win-start win-end)
+    "Force lazy bar streams over [win-start, win-end) while preserving __bake__ tags."
+    (if (songs/bake? sec)
+      (songs/bake (nth sec 1) (songs/materialize-section (nth sec 2) win-start win-end))
+      (let* ((s (songs/normalize-section sec))
+             (bars (nth s 4)))
+        (if (or (songs/stream? bars) (not (null? win-end)))
+          (list (nth s 0) (nth s 1) (nth s 2) (nth s 3)
+                (songs/stream-window bars win-start win-end)
+                (nth s 5) (nth s 6))
+          s)))))
+
+(define songs/score-materialize
+  (lambda (raw win-start win-end)
+    "Materialize a program result (lambda window generator, lazy stream, or literal score)."
+    (let* ((ws (if (null? win-start) 0 win-start))
+           (we (if (null? win-end) 16 win-end))
+           (score (if (string-eq (type-of raw) "lambda") (raw ws we) raw)))
+      (list (car score)
+            (list/map (lambda (s) (songs/materialize-section s win-start win-end))
+                      (car (cdr score)))))))
+
+(define songs/slice-sections-window
+  (lambda (secs start end idx)
+    "Slice chart sections' bar lists to global bar range [start, end)."
+    (if (null? secs)
+      (list)
+      (let* ((sec (songs/normalize-section (car secs)))
+             (bars (nth sec 4))
+             (n (count bars))
+             (local-start (if (> start idx) (- start idx) 0))
+             (local-end (if (< end (+ idx n)) (- end idx) n))
+             (kept (if (>= local-start local-end)
+                     (list)
+                     (songs/take (songs/drop-n bars local-start) (- local-end local-start))))
+             (rest (songs/slice-sections-window (cdr secs) start end (+ idx n))))
+        (if (null? kept)
+          rest
+          (cons (list (nth sec 0) (nth sec 1) (nth sec 2) (nth sec 3)
+                      kept (nth sec 5) (nth sec 6))
+                rest))))))
+
+(define songs/chart-window
+  (lambda (parsed win-start win-end)
+    "Slice a parsed chart score to [win-start, win-end) when bounds are provided."
+    (if (and (null? win-start) (null? win-end))
+      parsed
+      (let ((s (if (null? win-start) 0 win-start))
+            (e (if (null? win-end) 16 win-end)))
+        (list (car parsed) (songs/slice-sections-window (car (cdr parsed)) s e 0))))))
+
+;; ---------- L4: bake planner & patch registry ----------
+
+(define songs/extract-program-bakes
+  (lambda (raw)
+    "Extract (bake-id section-name) targets from __bake__ wrappers in a program score."
+    (let ((secs (car (cdr raw))))
+      (list/foldl
+        (lambda (acc s)
+          (if (songs/bake? s)
+            (append acc (list (list (nth s 1) (as-str (car (songs/unwrap-bake s))))))
+            acc))
+        (list)
+        secs))))
+
+(define songs/parse-bakes
+  (lambda (body)
+    "Extract (bake-id section-name) targets from chart `bake <name>` or `[Name ... bake]`."
+    (let ((lines (string-split (as-str body) "\n")))
+      (list/foldl
+        (lambda (acc raw-line)
+          (let ((line (string-trim raw-line)))
+            (cond
+              ((songs/starts-with? line "bake ")
+               (let ((t (string-trim (substring line 5 (- (string-length line) 5)))))
+                 (if (string-eq t "") acc (append acc (list (list t t))))))
+              ((songs/starts-with? line "[")
+               (let* ((n (string-length line))
+                      (inner (substring line 1 (if (> n 1) (- n 2) 0)))
+                      (toks (songs/tokens inner)))
+                 (if (member "bake" toks)
+                   (let ((sh (songs/parse-section-header line (songs/parse-key "C") (list 4 4) 100)))
+                     (append acc (list (list (car sh) (car sh)))))
+                   acc)))
+              (else acc))))
+        (list)
+        lines))))
+
+(define songs/normalize-bake-targets
+  (lambda (xs)
+    "Normalize directive bake specs (string or (id target)) into (id target) pairs."
+    (cond
+      ((null? xs) (list))
+      ((string? xs) (list (list xs xs)))
+      (else
+        (list/map
+          (lambda (x)
+            (if (pair? x)
+              (list (as-str (nth x 0)) (as-str (nth x 1)))
+              (list (as-str x) (as-str x))))
+          xs)))))
+
+(define songs/section-relative-events
+  (lambda (evs offset)
+    "Rebase performed chord events to section-relative ticks for content hashing."
+    (list/map
+      (lambda (ev)
+        (list
+          (cons "chord" (cdr (assoc "chord" ev)))
+          (cons "start" (- (cdr (assoc "start" ev)) offset))
+          (cons "dur" (cdr (assoc "dur" ev)))
+          (cons "tones" (cdr (assoc "tones" ev)))
+          (cons "bass" (cdr (assoc "bass" ev)))
+          (cons "dyn" (cdr (assoc "dyn" ev)))
+          (cons "artic" (cdr (assoc "artic" ev)))
+          (cons "strum" (cdr (assoc "strum" ev)))
+          (cons "microtime_ms" (cdr (assoc "microtime_ms" ev)))))
+      evs)))
+
+(define songs/section-relative-melody
+  (lambda (mel offset)
+    "Rebase performed melody notes to section-relative ticks for content hashing."
+    (list/map
+      (lambda (n)
+        (list
+          (cons "pitch" (cdr (assoc "pitch" n)))
+          (cons "start" (- (cdr (assoc "start" n)) offset))
+          (cons "dur" (cdr (assoc "dur" n)))
+          (cons "voice" (cdr (assoc "voice" n)))
+          (cons "dyn" (cdr (assoc "dyn" n)))
+          (cons "artic" (cdr (assoc "artic" n)))
+          (cons "microtime_ms" (cdr (assoc "microtime_ms" n)))))
+      mel)))
+
+(define songs/perf-section-dur
+  (lambda (psec)
+    "Duration in ticks of a performed section."
+    (let* ((offset (cdr (assoc "start" psec)))
+           (evs (cdr (assoc "events" psec)))
+           (mel (cdr (assoc "melody" psec)))
+           (e1 (list/foldl (lambda (acc ev)
+                             (let ((end (- (+ (cdr (assoc "start" ev)) (cdr (assoc "dur" ev))) offset)))
+                               (if (> end acc) end acc)))
+                           0 evs))
+           (e2 (list/foldl (lambda (acc n)
+                             (let ((end (- (+ (cdr (assoc "start" n)) (cdr (assoc "dur" n))) offset)))
+                               (if (> end acc) end acc)))
+                           e1 mel)))
+      e2)))
+
+(define songs/bake-render
+  (lambda (bake-id psec cache)
+    "Render one tagged performed subtree into a sha256 content-addressed bake entry
+against cache; returns (entry next-cache hit?)."
+    (let* ((sec-name (cdr (assoc "name" psec)))
+           (sec-start (cdr (assoc "start" psec)))
+           (sec-dur (songs/perf-section-dur psec))
+           (rel-evs (songs/section-relative-events (cdr (assoc "events" psec)) sec-start))
+           (rel-mel (songs/section-relative-melody (cdr (assoc "melody" psec)) sec-start))
+           (subtree
+             (list
+               (cons "name" sec-name)
+               (cons "key" (cdr (assoc "key" psec)))
+               (cons "meter" (cdr (assoc "meter" psec)))
+               (cons "tempo" (cdr (assoc "tempo" psec)))
+               (cons "events" rel-evs)
+               (cons "melody" rel-mel)))
+           (payload (json-emit subtree))
+           (digest (sha256 payload))
+           (cached (dict-get cache digest))
+           (hit? (not (songs/blank? cached)))
+           (next-cache (if hit? cache (dict-set cache digest bake-id)))
+           (entry
+             (list
+               (cons "id" bake-id)
+               (cons "target" sec-name)
+               (cons "sha256" digest)
+               (cons "ref" (string-append "sha256:" digest))
+               (cons "byte_size" (string-length payload))
+               (cons "cache_hit" hit?)
+               (cons "start" sec-start)
+               (cons "dur" sec-dur)
+               (cons "event_count" (+ (length rel-evs) (length rel-mel)))
+               (cons "subtree" subtree))))
+      (list entry next-cache hit?))))
+
+(define songs/find-bake-match
+  (lambda (sec-name targets)
+    "Matching bake id if sec-name is tagged in targets, else ()."
+    (cond
+      ((null? targets) ())
+      ((or (string-eq (nth (car targets) 1) "*")
+           (string-eq (nth (car targets) 1) sec-name))
+       (nth (car targets) 0))
+      (else (songs/find-bake-match sec-name (cdr targets))))))
+
+(define songs/plan-bakes
+  (lambda (perf targets cache)
+    "Bake only the tagged subtrees in perf against cache; returns (bakes next-cache stats)."
+    (if (null? targets)
+      (list (list) cache (list (cons "hits" 0) (cons "misses" 0)))
+      (let* ((secs (cdr (assoc "sections" perf)))
+             (acc (list/foldl
+                    (lambda (st psec)
+                      (let* ((bakes (nth st 0))
+                             (cur-cache (nth st 1))
+                             (hits (nth st 2))
+                             (misses (nth st 3))
+                             (bid (songs/find-bake-match (cdr (assoc "name" psec)) targets)))
+                        (if (null? bid)
+                          st
+                          (let ((res (songs/bake-render bid psec cur-cache)))
+                            (list (append bakes (list (nth res 0)))
+                                  (nth res 1)
+                                  (if (nth res 2) (+ hits 1) hits)
+                                  (if (nth res 2) misses (+ misses 1)))))))
+                    (list (list) cache 0 0)
+                    secs)))
+        (list (nth acc 0)
+              (nth acc 1)
+              (list (cons "hits" (nth acc 2)) (cons "misses" (nth acc 3))))))))
+
+(define songs/perf-has-melody?
+  (lambda (perf)
+    "True when any performed section carries melody notes."
+    (let ((secs (cdr (assoc "sections" perf))))
+      (list/foldl
+        (lambda (acc psec)
+          (if acc #t (not (null? (cdr (assoc "melody" psec))))))
+        #f
+        secs))))
+
+(define songs/patch-registry
+  (list
+    (list
+      (list "id" "uke/default")
+      (list "instrument" "uke")
+      (list "family" "plucked-string")
+      (list "tuning" (list "G4" "C4" "E4" "A4"))
+      (list "strings" 4)
+      (list "envelope" (list (list "attack_ms" 8) (list "decay_ms" 1100) (list "sustain" 0.22) (list "release_ms" 60)))
+      (list "voicings" songs/uke-voicings))
+    (list
+      (list "id" "guitar/default")
+      (list "instrument" "guitar")
+      (list "family" "plucked-string")
+      (list "tuning" (list "E2" "A2" "D3" "G3" "B3" "E4"))
+      (list "strings" 6)
+      (list "envelope" (list (list "attack_ms" 10) (list "decay_ms" 1300) (list "sustain" 0.25) (list "release_ms" 80)))
+      (list "voicings" (list
+        (list "Am" "x02210") (list "A" "x02220") (list "Dm" "xx0231")
+        (list "D" "xx0232") (list "Em" "022000") (list "E" "022100")
+        (list "G" "320003") (list "C" "x32010") (list "Esus" "022200")
+        (list "Esus4" "022200"))))
+    (list
+      (list "id" "piano/default")
+      (list "instrument" "piano")
+      (list "family" "keyboard")
+      (list "tuning" (list "C3" "C4" "E4" "G4"))
+      (list "strings" 0)
+      (list "envelope" (list (list "attack_ms" 5) (list "decay_ms" 1400) (list "sustain" 0.35) (list "release_ms" 120)))
+      (list "voicings" (list))))
+  "Seed patch-registry generalizing chordsvoicing into capability descriptors
+(family, tuning, envelope, voicings) without engine-specific node graphs.")
+
+(define songs/patches
+  (lambda ()
+    "All seeded patches in the patch registry."
+    songs/patch-registry))
+
+(define songs/patch-get-in
+  (lambda (reg id)
+    "Look up a patch descriptor by id in reg, or ()."
+    (cond
+      ((null? reg) ())
+      ((string-eq (songs/dir-get (car reg) "id" "") (as-str id)) (car reg))
+      (else (songs/patch-get-in (cdr reg) id)))))
+
+(define songs/patch-get
+  (lambda (id)
+    "Look up a patch descriptor by id in the default patch registry, or ()."
+    (songs/patch-get-in songs/patch-registry id)))
+
+(define songs/patch-register
+  (lambda (reg patch)
+    "Return a new patch registry with patch registered (replacing any matching id)."
+    (let ((pid (songs/dir-get patch "id" "")))
+      (cons patch
+            (list/filter
+              (lambda (p) (not (string-eq (songs/dir-get p "id" "") pid)))
+              reg)))))
+
+(define songs/patch-from-voicings
+  (lambda (id instrument family tuning env rows)
+    "Construct a patch capability descriptor from chordsvoicing (chord frets) rows."
+    (list
+      (list "id" (as-str id))
+      (list "instrument" (as-str instrument))
+      (list "family" (as-str family))
+      (list "tuning" tuning)
+      (list "strings" (length tuning))
+      (list "envelope" env)
+      (list "voicings" rows))))
+
+(define songs/patch-voicing
+  (lambda (patch chord)
+    "Look up voicing string for chord in a patch descriptor (generalizing chordsvoicing)."
+    (if (null? patch)
+      ()
+      (let* ((voicings (songs/dir-get patch "voicings" (list)))
+             (e (assoc (songs/chord-key chord) voicings)))
+        (if (null? e) () (nth e 1))))))
+
+(define songs/patch-wire
+  (lambda (patch)
+    "Convert a patch capability descriptor into a JSON-ready cons-alist wire object."
+    (let ((env (songs/dir-get patch "envelope" (list))))
+      (list
+        (cons "id" (songs/dir-get patch "id" ""))
+        (cons "instrument" (songs/dir-get patch "instrument" ""))
+        (cons "family" (songs/dir-get patch "family" ""))
+        (cons "tuning" (songs/dir-get patch "tuning" (list)))
+        (cons "strings" (songs/dir-get patch "strings" 0))
+        (cons "envelope"
+              (list
+                (cons "attack_ms" (songs/dir-get env "attack_ms" 8))
+                (cons "decay_ms" (songs/dir-get env "decay_ms" 1100))
+                (cons "sustain" (songs/dir-get env "sustain" 0.22))
+                (cons "release_ms" (songs/dir-get env "release_ms" 60))))
+        (cons "voicing_count" (length (songs/dir-get patch "voicings" (list))))))))
+
+;; ---------- SMF / MIDI export + written loss report ----------
+
+(define songs/hex-digits
+  (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "A" "B" "C" "D" "E" "F")
+  "Uppercase hex digits.")
+
+(define songs/hex-byte
+  (lambda (n)
+    "Two-digit uppercase hex of byte n (mod 256)."
+    (let* ((b (songs/fmod n 256))
+           (hi (quotient b 16))
+           (lo (songs/fmod b 16)))
+      (string-append (nth songs/hex-digits hi) (nth songs/hex-digits lo)))))
+
+(define songs/pct-byte
+  (lambda (n)
+    "Percent-encoded single byte %XX."
+    (string-append "%" (songs/hex-byte n))))
+
+(define songs/pct-u16
+  (lambda (n)
+    "Big-endian uint16 as %XX%XX."
+    (string-append (songs/pct-byte (quotient n 256)) (songs/pct-byte (songs/fmod n 256)))))
+
+(define songs/pct-u24
+  (lambda (n)
+    "Big-endian uint24 as %XX%XX%XX."
+    (string-append
+      (songs/pct-byte (quotient n 65536))
+      (songs/pct-byte (songs/fmod (quotient n 256) 256))
+      (songs/pct-byte (songs/fmod n 256)))))
+
+(define songs/pct-u32
+  (lambda (n)
+    "Big-endian uint32 as %XX%XX%XX%XX."
+    (string-append
+      (songs/pct-byte (quotient n 16777216))
+      (songs/pct-byte (songs/fmod (quotient n 65536) 256))
+      (songs/pct-byte (songs/fmod (quotient n 256) 256))
+      (songs/pct-byte (songs/fmod n 256)))))
+
+(define songs/pad10-loop
+  (lambda (s)
+    "Left-pad s with zeros to 10 characters."
+    (if (>= (string-length s) 10)
+      s
+      (songs/pad10-loop (string-append "0" s)))))
+
+(define songs/pad10
+  (lambda (n)
+    "10-digit zero-padded string for sortable MIDI ticks."
+    (songs/pad10-loop (as-str n))))
+
+(define songs/midi-vlq-loop
+  (lambda (n acc)
+    "Encode non-negative integer n as big-endian 7-bit VLQ byte list."
+    (let* ((lo (songs/fmod n 128))
+           (hi (quotient n 128))
+           (b (if (null? acc) lo (+ lo 128))))
+      (if (= hi 0)
+        (cons b acc)
+        (songs/midi-vlq-loop hi (cons b acc))))))
+
+(define songs/midi-vlq
+  (lambda (n)
+    "SMF Variable-Length Quantity byte list for non-negative int n."
+    (songs/midi-vlq-loop (if (< n 0) 0 n) (list))))
+
+(define songs/midi-vlq-pct
+  (lambda (n)
+    "SMF VLQ bytes as %XX string + byte count: (pct-str byte-count)."
+    (let ((bs (songs/midi-vlq n)))
+      (list (string-join (list/map songs/pct-byte bs) "") (length bs)))))
+
+(define songs/midi-log2
+  (lambda (d)
+    "Log2 for SMF time-signature denominator (1->0, 2->1, 4->2, 8->3, 16->4)."
+    (cond
+      ((<= d 1) 0)
+      ((= d 2) 1)
+      ((= d 4) 2)
+      ((= d 8) 3)
+      ((= d 16) 4)
+      (else 2))))
+
+(define songs/midi-vel
+  (lambda (dyn)
+    "Lossy mapping from continuous 0..1 dyn to 7-bit MIDI velocity 1..127."
+    (let ((v (round (* dyn 127))))
+      (if (< v 1) 1 (if (> v 127) 127 v)))))
+
+(define songs/midi-note-num
+  (lambda (pitch-str)
+    "Parse spelled pitch with octave digit (e.g. Bb4, G4) to MIDI note 0..127."
+    (let* ((s (string-trim (as-str pitch-str)))
+           (n (string-length s)))
+      (if (< n 2)
+        ()
+        (let* ((oct (songs/safe-int (substring s (- n 1) 1)))
+               (pc (songs/parse-pc (substring s 0 (- n 1)))))
+          (if (or (null? oct) (null? pc))
+            ()
+            (songs/pitch-midi (list pc oct))))))))
+
+(define songs/midi-rec
+  (lambda (tick kind blen pct)
+    "Sortable SMF event record: <pad10-tick>|<kind>|<byte-len>|<pct-bytes>."
+    (string-append (songs/pad10 tick) "|" (as-str kind) "|" (as-str blen) "|" pct)))
+
+(define songs/midi-meta-recs
+  (lambda (perf)
+    "Build conductor track records (tempo + time-signature meta events per section)."
+    (let ((secs (cdr (assoc "sections" perf))))
+      (list/foldl
+        (lambda (acc sec)
+          (let* ((t (* (cdr (assoc "start" sec)) 40))
+                 (tempo (cdr (assoc "tempo" sec)))
+                 (us (round (/ 60000000.0 (if (<= tempo 0) 100 tempo))))
+                 (meter (cdr (assoc "meter" sec)))
+                 (num (car meter))
+                 (dd (songs/midi-log2 (car (cdr meter))))
+                 (t-rec (songs/midi-rec t 0 6 (string-append "%FF%51%03" (songs/pct-u24 us))))
+                 (m-rec (songs/midi-rec t 1 7
+                          (string-append "%FF%58%04" (songs/pct-byte num) (songs/pct-byte dd) "%18%08"))))
+            (append acc (list t-rec m-rec))))
+        (list)
+        secs))))
+
+(define songs/midi-chord-recs
+  (lambda (perf)
+    "Build Note On / Note Off records on MIDI channel 0 for all chord tones and slash bass."
+    (let ((secs (cdr (assoc "sections" perf))))
+      (list/foldl
+        (lambda (acc sec)
+          (let ((evs (cdr (assoc "events" sec))))
+            (list/foldl
+              (lambda (acc2 ev)
+                (let* ((s-tick (* (cdr (assoc "start" ev)) 40))
+                       (raw-d (* (cdr (assoc "dur" ev)) 40))
+                       (d-tick (if (< raw-d 40) 40 raw-d))
+                       (e-tick (+ s-tick d-tick))
+                       (vel (songs/midi-vel (cdr (assoc "dyn" ev))))
+                       (tones (cdr (assoc "tones" ev)))
+                       (bass (cdr (assoc "bass" ev)))
+                       (tone-recs
+                         (list/foldl
+                           (lambda (racc tname)
+                             (let ((pc (songs/parse-pc tname)))
+                               (if (null? pc)
+                                 racc
+                                 (let ((mn (+ 60 (songs/pc-midi pc))))
+                                   (append racc
+                                     (list
+                                       (songs/midi-rec s-tick 1 3 (string-append "%90" (songs/pct-byte mn) (songs/pct-byte vel)))
+                                       (songs/midi-rec e-tick 0 3 (string-append "%80" (songs/pct-byte mn) "%00"))))))))
+                           (list)
+                           tones))
+                       (bass-recs
+                         (if (songs/blank? bass)
+                           (list)
+                           (let ((bpc (songs/parse-pc bass)))
+                             (if (null? bpc)
+                               (list)
+                               (let ((bn (+ 48 (songs/pc-midi bpc))))
+                                 (list
+                                   (songs/midi-rec s-tick 1 3 (string-append "%90" (songs/pct-byte bn) (songs/pct-byte vel)))
+                                   (songs/midi-rec e-tick 0 3 (string-append "%80" (songs/pct-byte bn) "%00")))))))))
+                  (append acc2 (append tone-recs bass-recs))))
+              acc
+              evs)))
+        (list)
+        secs))))
+
+(define songs/midi-melody-recs
+  (lambda (perf)
+    "Build Note On / Note Off records on MIDI channel 1 for all melody notes."
+    (let ((secs (cdr (assoc "sections" perf))))
+      (list/foldl
+        (lambda (acc sec)
+          (let ((mel (cdr (assoc "melody" sec))))
+            (list/foldl
+              (lambda (acc2 n)
+                (let ((mn (songs/midi-note-num (cdr (assoc "pitch" n)))))
+                  (if (null? mn)
+                    acc2
+                    (let* ((s-tick (* (cdr (assoc "start" n)) 40))
+                           (raw-d (* (cdr (assoc "dur" n)) 40))
+                           (d-tick (if (< raw-d 40) 40 raw-d))
+                           (e-tick (+ s-tick d-tick))
+                           (vel (songs/midi-vel (cdr (assoc "dyn" n)))))
+                      (append acc2
+                        (list
+                          (songs/midi-rec s-tick 1 3 (string-append "%91" (songs/pct-byte mn) (songs/pct-byte vel)))
+                          (songs/midi-rec e-tick 0 3 (string-append "%81" (songs/pct-byte mn) "%00"))))))))
+              acc
+              mel)))
+        (list)
+        secs))))
+
+(define songs/midi-encode-recs
+  (lambda (recs)
+    "Sort records and encode delta-times + End-of-Track -> (pct-body byte-len)."
+    (let* ((sorted (if (null? recs) (list) (sort recs)))
+           (st (list/foldl
+                 (lambda (acc rec)
+                   (let* ((prev-tick (nth acc 0))
+                          (chunks (nth acc 1))
+                          (blen (nth acc 2))
+                          (parts (string-split rec "|"))
+                          (tick (parse-int (nth parts 0)))
+                          (ev-len (parse-int (nth parts 2)))
+                          (ev-pct (nth parts 3))
+                          (delta (if (> tick prev-tick) (- tick prev-tick) 0))
+                          (vlq (songs/midi-vlq-pct delta)))
+                     (list tick
+                           (cons ev-pct (cons (nth vlq 0) chunks))
+                           (+ blen (+ (nth vlq 1) ev-len)))))
+                 (list 0 (list) 0)
+                 sorted))
+           ;; Append 00 FF 2F 00 (End of Track, 4 bytes)
+           (body-pct (string-append (string-join (reverse (nth st 1)) "") "%00%FF%2F%00"))
+           (total-len (+ (nth st 2) 4)))
+      (list body-pct total-len))))
+
+(define songs/midi-chunk
+  (lambda (recs)
+    "Encode one MTrk chunk as %XX string."
+    (let ((enc (songs/midi-encode-recs recs)))
+      (string-append "%4D%54%72%6B" (songs/pct-u32 (nth enc 1)) (nth enc 0)))))
+
+(define songs/midi-loss-report
+  (lambda (perf dirs)
+    "Explicit written loss report naming every dropped or quantized feature in SMF export."
+    (let* ((secs (cdr (assoc "sections" perf)))
+           (counts
+             (list/foldl
+               (lambda (acc sec)
+                 (let ((evs (cdr (assoc "events" sec)))
+                       (mel (cdr (assoc "melody" sec))))
+                   (let ((acc1
+                           (list/foldl
+                             (lambda (a ev)
+                               (let* ((n-ev (+ (nth a 0) 1))
+                                      (st (cdr (assoc "strum" ev)))
+                                      (spread (if (null? st) 0 (let ((sp (assoc "spread_ms" st))) (if (null? sp) 0 (cdr sp)))))
+                                      (n-strum (if (> spread 0) (+ (nth a 1) 1) (nth a 1)))
+                                      (art (cdr (assoc "artic" ev)))
+                                      (n-artic (if (songs/blank? art) (nth a 2) (+ (nth a 2) 1)))
+                                      (mt (cdr (assoc "microtime_ms" ev)))
+                                      (n-micro (if (= mt 0) (nth a 3) (+ (nth a 3) 1))))
+                                 (list n-ev n-strum n-artic n-micro (nth a 4))))
+                             acc
+                             evs)))
+                     (list (nth acc1 0) (nth acc1 1) (nth acc1 2) (nth acc1 3)
+                           (+ (nth acc1 4) (length mel))))))
+               (list 0 0 0 0 0)
+               secs))
+           (n-chords (nth counts 0))
+           (n-strum (nth counts 1))
+           (n-artic (nth counts 2))
+           (n-micro (nth counts 3))
+           (n-mel (nth counts 4))
+           (total-notes (+ n-chords n-mel))
+           (patch-id (songs/dir-get dirs "patch" "uke/default"))
+           (report
+             (list
+               (cons "articulation"
+                     (list
+                       (cons "status" "dropped")
+                       (cons "affected_events" n-artic)
+                       (cons "detail" "SMF has no portable articulation tag; phrasing/articulation metadata dropped.")))
+               (cons "strum"
+                     (list
+                       (cons "status" "dropped")
+                       (cons "affected_events" n-strum)
+                       (cons "detail" "Strum direction and spread_ms flattened to simultaneous block-chord Note On ticks.")))
+               (cons "microtime"
+                     (list
+                       (cons "status" "dropped")
+                       (cons "affected_events" n-micro)
+                       (cons "detail" "Continuous millisecond microtime_ms offsets dropped; snapped to integer MIDI ticks.")))
+               (cons "dynamics"
+                     (list
+                       (cons "status" "lossy_mapping")
+                       (cons "affected_events" total-notes)
+                       (cons "detail" "Continuous 0.0..1.0 dyn float quantized to 7-bit integer MIDI velocity 1..127.")))
+               (cons "spelled_pitch"
+                     (list
+                       (cons "status" "dropped")
+                       (cons "affected_events" total-notes)
+                       (cons "detail" "Enharmonic spelling and key-fit classification erased by integer MIDI note numbers 0..127.")))
+               (cons "patch_capability"
+                     (list
+                       (cons "status" "dropped")
+                       (cons "patch" patch-id)
+                       (cons "detail" "Patch family, tuning, envelope, and ukulele voicing shapes omitted from SMF.")))))
+           (text
+             (string-join
+               (list
+                 "SMF/MIDI Loss Report (one-way lossy projection from performance IR):"
+                 (string-append "- articulation: DROPPED (" (as-str n-artic) " tagged event(s); SMF carries no articulation tags)")
+                 (string-append "- strum: DROPPED (" (as-str n-strum) " strummed chord event(s) flattened to block-chord ticks; dir/spread_ms lost)")
+                 (string-append "- microtime: DROPPED (" (as-str n-micro) " event(s) with microtime_ms snapped to integer PPQN=480 ticks)")
+                 (string-append "- dynamics: LOSSY MAPPING (" (as-str total-notes) " event(s) quantized from continuous 0..1 dyn to 7-bit MIDI velocity 1..127)")
+                 (string-append "- spelled_pitch: DROPPED (enharmonic spelling & key-fit erased into MIDI note numbers 0..127)")
+                 (string-append "- patch_capability: DROPPED (patch " (as-str patch-id) " family/tuning/envelope/voicings omitted)"))
+               "\n")))
+      (list report text))))
+
+(define songs/midi-export
+  (lambda (body dirs)
+    "Export a composition body as Standard MIDI File (SMF Format 1, PPQN=480)
+plus an explicit written loss report."
+    (let* ((score (songs/score body))
+           (perf (songs/perform score dirs))
+           (meta-recs (songs/midi-meta-recs perf))
+           (chord-recs (songs/midi-chord-recs perf))
+           (mel-recs (songs/midi-melody-recs perf))
+           (has-mel? (not (null? mel-recs)))
+           (ntrks (if has-mel? 3 2))
+           ;; MThd: "MThd", length=6, format=1, ntrks, division=480 (0x01E0)
+           (mthd (string-append "%4D%54%68%64%00%00%00%06%00%01" (songs/pct-u16 ntrks) "%01%E0"))
+           (trk0 (songs/midi-chunk meta-recs))
+           (trk1 (songs/midi-chunk chord-recs))
+           (trk2 (if has-mel? (songs/midi-chunk mel-recs) ""))
+           (smf-bytes (url-decode (string-append mthd trk0 trk1 trk2)))
+           (lr (songs/midi-loss-report perf dirs)))
+      (list
+        (cons "format" "smf-type-1")
+        (cons "ppqn" 480)
+        (cons "tracks" ntrks)
+        (cons "byte_length" (string-length smf-bytes))
+        (cons "bytes" smf-bytes)
+        (cons "loss_report" (nth lr 0))
+        (cons "loss_report_text" (nth lr 1))))))
+
+(define songs/midi-export-default
+  (lambda (body)
+    "SMF/MIDI export with default directives."
+    (songs/midi-export body (songs/directives-default))))
+
+(define songs/midi-bytes
+  (lambda (body)
+    "Raw SMF/MIDI bytes for a composition body."
+    (cdr (assoc "bytes" (songs/midi-export-default body)))))

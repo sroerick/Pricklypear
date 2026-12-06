@@ -35,7 +35,12 @@ let deny_anon t label =
     raise (Pricklypear_lisp.Ast.Interp_error
              (Pricklypear_lisp.Ast.Prim_error
                 (label, "denied for anonymous", "denied")))
-  else ()
+  else
+    match Authz.check_trifecta t ~capability:Authz.Net_egress () with
+    | Ok () -> ()
+    | Error msg ->
+        raise (Pricklypear_lisp.Ast.Interp_error
+                 (Pricklypear_lisp.Ast.Prim_error (label, msg, "denied")))
 
 let register (t : Session_types.t) (tbl : Primitives.t) : unit =
   (* (tcp-connect host port) -> handle-id VStr | error VStr *)

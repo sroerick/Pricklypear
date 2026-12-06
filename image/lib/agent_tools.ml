@@ -1137,10 +1137,14 @@ let run_smoke_route
              (Request_context.with_request req (fun () -> (try
       let v =
                          Control_rim.run ~prims:t.eval_state.prims (fun () ->
+                             let budget =
+                               Security_mid.apply_eval_caps
+                                 ~taint_enforce:(Security_mid.taint_enforce_for_session t)
+                                 (Pricklypear_lisp.Eval.make_budget ())
+                             in
                              Pricklypear_lisp.Eval.eval_string_direct
                                ~prims:Pricklypear_lisp.Eval.empty_prims t.eval_state.env
-                               ~budget:(Pricklypear_lisp.Eval.make_budget ())
-                               ("(" ^ handler ^ ")"))
+                               ~budget ("(" ^ handler ^ ")"))
                        in
                        (`Ok v)
     with exn ->
@@ -1343,9 +1347,14 @@ let run_agent_tool (t : t) ~(name : string) ~(arguments : string)
                  (try
       let v =
                         Control_rim.run ~prims:t.eval_state.prims (fun () ->
+                            let budget =
+                              Security_mid.apply_eval_caps
+                                ~taint_enforce:(Security_mid.taint_enforce_for_session t)
+                                (Pricklypear_lisp.Eval.make_budget ())
+                            in
                             Pricklypear_lisp.Eval.eval_string_direct
                               ~prims:Pricklypear_lisp.Eval.empty_prims t.eval_state.env
-                              ~budget:(Pricklypear_lisp.Eval.make_budget ()) expr)
+                              ~budget expr)
                       in
                       let s = Pricklypear_lisp.Reader.pp_value v in
                       ("ok: true\nvalue: "
@@ -1516,7 +1525,14 @@ let run_loop
                  | Ok () -> loop (step + 1))
           end
   in
-  (Fun.protect ~finally:(fun () -> t.agent_branch_lock <- false) (fun () -> loop 1))
+  let enforce_taint =
+    match Security_mid.env_taint_enforce () with
+    | Some b -> b
+    | None -> true
+  in
+  Security_mid.with_taint_guard ~enforce:enforce_taint (fun () ->
+      Fun.protect ~finally:(fun () -> t.agent_branch_lock <- false)
+        (fun () -> loop 1))
 
 let default_agent_seed (t : t) : string =
   "You are the agent for a running Pricklypear multi-user Lisp OS image " ^

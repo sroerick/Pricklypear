@@ -5,4 +5,4 @@
           recursion complexity explain ast_diff ast_path sexp_diff
            sexp_merge file_projection
           budget pattern quote_value package_manifest)
- (libraries yojson digestif))
+ (libraries yojson digestif unix))

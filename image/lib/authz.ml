@@ -332,6 +332,73 @@ let authorize_owner
 let owner_namespace_ok (t : Session_types.t) (owner : string) : bool =
   authorize_owner ~allow_admin:false ~allow_agent_tenant:false t owner
 
+(** Lethal-trifecta posture (security.borg#laws/mid-level/lethal-trifecta):
+    an agent/delegated loop becomes dangerous when one context holds all
+    three of (1) private data access, (2) untrusted content ingestion, and
+    (3) an effect/egress channel. *)
+type trifecta_legs = {
+  private_data : bool;
+  untrusted_ingest : bool;
+  effect_egress : bool;
+  lethal : bool;
+  reason : string option;
+}
+
+let is_egress_capability = function
+  | Net_egress -> true
+  | _ -> false
+
+let trifecta_legs_of_session
+    ?(verify_db_admin = false)
+    ?(user_type : string option)
+    ?(untrusted_ingest : bool option)
+    ?(capability : capability option)
+    (t : Session_types.t) : trifecta_legs =
+  let k = identity_class_of_session ~verify_db_admin ?user_type t in
+  let private_data = k <> Anonymous && decision Data_read k = Allow in
+  let ingest =
+    t.untrusted_ingest
+    || Option.value untrusted_ingest ~default:false
+    || ((Pricklypear_lisp.Budget.taint_enforced ()
+         || k = Self_agent || k = Delegated)
+        && Pricklypear_lisp.Budget.is_tainted ())
+  in
+  let effect_egress =
+    match capability with
+    | Some c -> is_egress_capability c
+    | None -> decision Net_egress k = Allow
+  in
+  let lethal = private_data && ingest && effect_egress in
+  let reason =
+    if lethal then
+      Some
+        (Printf.sprintf
+           "lethal-trifecta: %s session ingesting untrusted content cannot hold ambient egress (%s)"
+           (string_of_identity_class k)
+           (match capability with
+            | Some c -> string_of_capability c
+            | None -> "net-egress"))
+    else None
+  in
+  { private_data; untrusted_ingest = ingest; effect_egress; lethal; reason }
+
+(** Structural guard breaking the lethal trifecta at the capability gate:
+    a session ingesting untrusted content cannot simultaneously hold
+    [Net_egress]. *)
+let check_trifecta
+    ?(verify_db_admin = false)
+    ?(user_type : string option)
+    ?(untrusted_ingest : bool option)
+    (t : Session_types.t)
+    ~(capability : capability) () : (unit, string) result =
+  let legs =
+    trifecta_legs_of_session ~verify_db_admin ?user_type ?untrusted_ingest
+      ~capability t
+  in
+  if legs.lethal then
+    Error (Option.value legs.reason ~default:"lethal-trifecta denied")
+  else Ok ()
+
 (** The ONE entry point call sites route through. [owner] is the resource
     namespace owner for [Owner_scope] rows (the branch owner prefix). *)
 let authorize
@@ -343,7 +410,8 @@ let authorize
   let k = identity_class_of_session ~verify_db_admin ?user_type t in
   let u = String.trim (effective_username t) in
   match decision capability k with
-  | Allow -> Ok ()
+  | Allow ->
+      check_trifecta ~verify_db_admin ?user_type t ~capability ()
   | Deny msg -> Error msg
   | Owner_scope f -> (
       match owner with
