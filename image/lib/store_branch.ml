@@ -1047,7 +1047,7 @@ let is_handler_public (t : Store_db.t) ~(handler : string) : bool =
       (try
          let sql =
            Store_common.chain_sql
-             ("effective AS ("
+             (", effective AS ("
              ^ "SELECT DISTINCT ON (vb.route) vb.route, vb.handler, "
              ^ "COALESCE(vb.visibility, 'private') AS visibility "
              ^ "FROM " ^ Store_common.rt_rel () ^ " vb "

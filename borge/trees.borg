@@ -6,7 +6,7 @@
    DECISION (roerick 2026-10-06): the core ops may be OCaml for performance —
    system-wide primitives — but they return SEXP values (the interpreter's
    own AST shapes), never a parallel JSON universe.")
- (status planned)
+ (status implemented)
   (* agent note (|2026-11-28 impl-pp-trees: the pure core landed as
      image/lib/tree_algebra.ml — resolve_path (the one zone classifier over the
      data grammar), VIS(zone,caller), the 15-op core, the listing contract
@@ -88,8 +88,10 @@
     sugar over these or is deprecated. Listings return SHALLOW refs (path,
     kind, type, hash) by default — bodies are per-node opt-in
     (with-body #t). Fixes the 268KB-for-89-nodes listing payload.")
-  (implements "image/lib/prims_data.ml (rim over store.ml)")
-  (status planned)
+  (implements "image/lib/prims_data.ml (rim over store.ml)"
+              "image/lib/tree_sexp.ml (Tree_sexp.run: the 15 ops through ONE total SEXP dispatcher)"
+              "image/test/tree_sexp_test.ml")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -210,12 +212,14 @@
     hot path. Lisp-visible shapes match the JSON-dict shapes existing
     callers already consume, so the 107-prim callers keep working while the
     core set replaces their hot paths.")
-  (status planned)
+  (implements "image/lib/tree_sexp.ml" "image/lib/prims_data.ml" "image/test/tree_sexp_test.ml")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
   (verify
-   (test "Spec section pp/borge/trees.borg#ocaml-sexp is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
+   (test "Spec section pp/borge/trees.borg#ocaml-sexp is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")
+   (test "every core-op answer is a VStr/VSymbol/VList/VPair/VBool/VInt/VFloat value; a body with JSON braces comes back byte-identical")))
 
  (section large-tree
   (doc "Guarantees at 100k+ nodes (the live store exceeds this):
@@ -239,10 +243,12 @@
     tested against a naive reference (the branch_algebra pattern, 120+265
     lines). C the rim: prims delegate to the algebra + one visibility
     chokepoint. D fixture + benchmarks.")
-  (status planned)
+  (implements "image/lib/tree_sexp.ml (solid_prims / underspecified_prims / incident_prims / classify_prim / inventory: the rim contract table)"
+              "image/test/tree_sexp_test.ml (the inventory is read out of prims_data.ml, so a new tree/* prim cannot escape it)")
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
   (verify
-   (test "Spec section pp/borge/trees.borg#process is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")))
- (status planned))
+   (test "Spec section pp/borge/trees.borg#process is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes.")
+   (test "every register_crud \"tree/…\" name in image/lib/prims_data.ml appears exactly once in the inventory and classifies"))))

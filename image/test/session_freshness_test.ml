@@ -274,6 +274,7 @@ let test_v1_route_fallback_and_overrides () =
   in
   Hashtbl.remove (RC.routes ctx_unpinned) "/agent-bound";
   Hashtbl.remove (RC.routes ctx_unpinned) "/main-only";
+  Hashtbl.replace (RC.routes ctx_unpinned) "/ctx-only" ("ctx/fn", "public");
   RC.with_current ctx_unpinned (fun () ->
       Alcotest.(check (option string))
         "Http.lookup_route_for_request falls back when unpinned"
@@ -281,10 +282,18 @@ let test_v1_route_fallback_and_overrides () =
         (H.lookup_route_for_request live_s "/agent-bound");
       (match H.classify_for_context live_s ctx_unpinned "/main-only" with
        | `User ("main/page", "public") -> ()
-       | _ -> Alcotest.fail "Http.classify_for_context missed store public route"));
+       | _ -> Alcotest.fail "Http.classify_for_context missed store public route");
+      Alcotest.(check string)
+        "(route-visibility ...) reads unpinned ctx first"
+        "public" (eval_str live_s {|(route-visibility "/ctx-only")|});
+      Alcotest.(check string)
+        "(route-visibility ...) falls back to store when unpinned"
+        "public" (eval_str live_s {|(route-visibility "/main-only")|}));
+  let pinned_routes = Hashtbl.create 2 in
+  Hashtbl.replace pinned_routes "/cp-only" ("cp/fn", "public");
   let ctx_pinned =
     RC.make_pinned ~manifest:(S.manifest live_s) ~env:(S.env live_s)
-      ~routes:(Hashtbl.create 1) ~is_admin:false ~source_ip:None
+      ~routes:pinned_routes ~is_admin:false ~source_ip:None
   in
   RC.with_current ctx_pinned (fun () ->
       Alcotest.(check (option string))
@@ -296,7 +305,20 @@ let test_v1_route_fallback_and_overrides () =
        | _ -> Alcotest.fail "pinned context must not classify HEAD store routes");
       (match S.eval_string_rim live_s {|(route/lookup "/agent-bound")|} with
        | Ast.VNil -> ()
-       | v -> Alcotest.failf "pinned route/lookup leaked: %s" (Reader.pp_value v)));
+       | v -> Alcotest.failf "pinned route/lookup leaked: %s" (Reader.pp_value v));
+      (match S.eval_string_rim live_s {|(route-visibility "/override")|} with
+       | Ast.VNil -> ()
+       | v ->
+           Alcotest.failf "pinned route-visibility leaked live t.routes: %s"
+             (Reader.pp_value v));
+      (match S.eval_string_rim live_s {|(route-visibility "/main-only")|} with
+       | Ast.VNil -> ()
+       | v ->
+           Alcotest.failf "pinned route-visibility leaked HEAD store: %s"
+             (Reader.pp_value v));
+      Alcotest.(check string)
+        "pinned route-visibility still resolves checkpoint-pinned route"
+        "public" (eval_str live_s {|(route-visibility "/cp-only")|}));
   (* Security: a public route resolved ONLY via the store fallback STILL runs
      Route_gate.check_public_handler and sets public_dispatch=true! *)
   put_route ms ~branch_id:alice_branch_id ~route:"/pub-unsafe"

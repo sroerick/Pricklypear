@@ -142,7 +142,9 @@ let register_session_prims
 (* Re-export pure helpers used by Session / Http. *)
 let is_raw_html = Prims_pure.is_raw_html
 let is_multipart = Prims_pure.is_multipart
+let is_multipart_stream = Prims_pure.is_multipart_stream
 let is_part = Prims_pure.is_part
+let coerce_part = Prims_pure.coerce_part
 let is_redirect = Prims_pure.is_redirect
 let redirect_value = Prims_pure.redirect_value
 let is_status = Prims_pure.is_status
@@ -171,6 +173,38 @@ let prim_random_uuid (_args : value list) : value =
          hex_byte 15
        ])
 
+(* Live multipart streaming (multipart.live-streaming): fiber-local emit
+   callback bound for the duration of one (multipart-stream (lambda (emit) ...))
+   response. Isolates concurrent streaming requests with zero races even
+   across Eio yields. *)
+let multipart_emit_key : (value -> unit) Eio.Fiber.key =
+  Eio.Fiber.create_key ()
+
+let with_multipart_emit (emit : value -> unit) (f : unit -> 'a) : 'a =
+  Eio.Fiber.with_binding multipart_emit_key emit f
+
+let multipart_emit_prim_name = "__multipart_emit__"
+
+let prim_multipart_emit (args : value list) : value =
+  match args with
+  | [ part_v ] -> (
+      match Eio.Fiber.get multipart_emit_key with
+      | Some emit ->
+          emit part_v;
+          VNil
+      | None ->
+          raise
+            (Interp_error
+               (User_error
+                  ( "multipart-stream emit called outside an active stream"
+                  , "bad-args" ))))
+  | _ ->
+      raise
+        (Interp_error
+           (User_error
+              ( "multipart-stream emit expects exactly one argument (a part)"
+              , "bad-args" )))
+
 (* Register the prim set. Returns the populated table. *)
 let make_with_defaults () : t =
   let t = make () in
@@ -184,6 +218,7 @@ let make_with_defaults () : t =
       crypto-grade random-uuid shadow below (the browser client keeps
       the pure MT19937 version). *)
   Prims_pure.install t;
+  register_sync t multipart_emit_prim_name prim_multipart_emit;
   register_sync t "date-today" Prims_time.prim_date_today;
   register_sync t "now" Prims_time.prim_now;
   register_sync t "now-iso" Prims_time.prim_now_iso;
@@ -196,6 +231,77 @@ let make_with_defaults () : t =
     register_sync t "sha1" Prims_crypto.prim_sha1;
     register_sync t "sha256" Prims_crypto.prim_sha256;
   register_sync t "random-uuid" prim_random_uuid;
+  (* habitat-book/document-subtypes: shared document-family read projection
+     and generic notes-save subtype guard. *)
+  register_sync t "doc/classify" (fun args ->
+      let target, kind =
+        match args with
+        | [ VStr p ] | [ VSymbol p ] -> (p, "")
+        | [ VStr p; VStr k ] | [ VStr p; VSymbol k ]
+        | [ VSymbol p; VStr k ] | [ VSymbol p; VSymbol k ] -> (p, k)
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ("doc/classify", "need path [kind]", "bad-args")))
+      in
+      let name =
+        if Document_subtype.is_borge_kind kind then
+          Document_subtype.subtype_name Document_subtype.Borge_subtype
+        else
+          match Document_subtype.classify_path target with
+          | Some st -> Document_subtype.subtype_name st
+          | None -> "unknown"
+      in
+      VStr name);
+  register_sync t "doc/assert-note-writable" (fun args ->
+      let coerce = function
+        | VStr s | VSymbol s -> s
+        | VNil -> ""
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ( "doc/assert-note-writable",
+                      "args must be strings/symbols (path [slug] [kind])",
+                      "bad-args" )))
+      in
+      let path, slug, kind =
+        match args with
+        | [ p ] -> (coerce p, "", "")
+        | [ p; s ] -> (coerce p, coerce s, "")
+        | [ p; s; k ] -> (coerce p, coerce s, coerce k)
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ( "doc/assert-note-writable",
+                      "need path [slug] [kind]",
+                      "bad-args" )))
+      in
+      match Document_subtype.refuse_non_note_path ~slug ~kind path with
+      | Ok () -> VBool true
+      | Error msg ->
+          raise
+            (Interp_error
+               (Prim_error ("doc/assert-note-writable", msg, "wrong-subtype"))));
+  register_sync t "doc/view" (fun args ->
+      let raw, path, kind =
+        match args with
+        | [ VStr s ] -> (s, "", "")
+        | [ VStr s; VStr p ] -> (s, p, "")
+        | [ VStr s; VStr p; VStr k ] -> (s, p, k)
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ("doc/view", "need row-json [path] [kind]", "bad-args")))
+      in
+      match Document_subtype.project_row_json ~path ~kind raw with
+      | Ok v -> VStr (Yojson.Safe.to_string (Document_subtype.view_to_json v))
+      | Error msg ->
+          raise
+            (Interp_error (Prim_error ("doc/view", msg, "bad-document"))));
   t
 
 (* Short docs for the Functions browser (kernel package). *)
@@ -281,6 +387,12 @@ let prim_summary (name : string) : string =
   | "read-all-string" -> "read all top-level s-exprs from string → list"
   | "example-eval" ->
       "restricted read-time eval of a book example: (example-eval src) -> rendered value; whitelisted pure + read-only prims, no define/route/write"
+  | "doc/classify" ->
+      "classify a path/kind in the document family -> NoteDocument | BorgeDocument | unknown"
+  | "doc/assert-note-writable" ->
+      "refuse non-NoteDocument targets (data.book.*, spec.*, spec_work.*, borge) before any note write"
+  | "doc/view" ->
+      "project a NoteDocument or BorgeDocument JSON row through the shared Document_subtype.view read model"
   | "with-public-write" ->
       "(with-public-write (lambda () …)) run body with write privs for public forms"
   | "request-method" -> "HTTP method of active request"
@@ -492,6 +604,10 @@ let prim_summary (name : string) : string =
   | "ops/presence" -> "live sessions + spend rollups for the operator console (admin)"
   | "ops/hold" -> "reversible operator containment: revoke-token/sessions, cancel-job, disable-package (admin)"
   | "ops/knock" -> "deterministic knock scan + trifecta rows; files security incidents (admin)"
+  | "tree/resolve-path" -> "parse tree path under the one zone grammar; returns SEXP (ok dict) or (error bad-path reason)"
+  | "tree/inventory" -> "tree/* rim contract inventory (all rows, or classify one prim name)"
+  | "multipart-stream" -> "live multipart/mixed streaming response: (multipart-stream [:target t] [:swap s] (lambda (emit) ...))"
+  | "__multipart_emit__" -> "internal live multipart/mixed part emitter"
   | _ -> "built-in primitive"
 
 (** All registered prim names with one-line summaries, sorted. *)

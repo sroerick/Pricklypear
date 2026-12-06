@@ -463,13 +463,29 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
     (fun args ->
       match args with
       | [ Pricklypear_lisp.Ast.VStr route_path ] ->
-          (match Hashtbl.find_opt t.routes route_path with
-           | Some (_, vis) ->
-               (Pricklypear_lisp.Ast.VStr vis)
-           | None ->
-               (match hooks.lookup_route_store t ~route:route_path with
-                | Some (_, vis) -> Pricklypear_lisp.Ast.VStr vis
-                | None -> Pricklypear_lisp.Ast.VNil))
+          let live_or_store () =
+            match Hashtbl.find_opt t.routes route_path with
+            | Some (_, vis) -> Some vis
+            | None -> (
+                match hooks.lookup_route_store t ~route:route_path with
+                | Some (_, vis) -> Some vis
+                | None -> None)
+          in
+          let vis_opt =
+            match Request_context.get () with
+            | Some ctx when Request_context.is_pinned ctx -> (
+                match Request_context.lookup_route_meta ctx route_path with
+                | Some (_, vis) -> Some vis
+                | None -> None)
+            | Some ctx -> (
+                match Request_context.lookup_route_meta ctx route_path with
+                | Some (_, vis) -> Some vis
+                | None -> live_or_store ())
+            | None -> live_or_store ()
+          in
+          (match vis_opt with
+           | Some vis -> Pricklypear_lisp.Ast.VStr vis
+           | None -> Pricklypear_lisp.Ast.VNil)
       | _ -> Pricklypear_lisp.Ast.VNil);
 
   (* (checkout 'branch-ref) -> VStr "checked out" | "no such branch".

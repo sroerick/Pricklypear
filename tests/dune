@@ -94,6 +94,19 @@
  (modules pp_book_out_of_scope)
  (deps ../borge/habitat-book.borg ../image/lib/http_core.ml))
 
+; habitat-book/document-subtypes: notes and Borge are typed subtypes of one
+; read model with distinct authorities. The test exercises the tagged-union
+; model, nested view projection (OCaml + book/doc-view), real libs/notes
+; save-path refusal against a stateful mock store, OCaml Crud write guards,
+; and edit_borge against the real `borge` CLI parser.
+(test
+ (name pp_book_document_subtypes)
+ (modules pp_book_document_subtypes)
+ (libraries pricklypear_image_lib pricklypear-lisp pricklypear-common yojson
+   mirage-crypto-rng.unix)
+ (deps ../libs/notes/lib.pp ../libs/book/lib.pp ../libs/std/lib.pp
+   ../libs/outline/lib.pp))
+
 ; bumpers#chapter-boundaries (borge/bumpers.borg) names the chapter's explicit
 ; non-homes so drift has a file to point at: the notices WIRE FIELD belongs to
 ; prim-seam's shared-codec section, eval semantics to lisp-interpreter, route

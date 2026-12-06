@@ -837,23 +837,26 @@
 (define notes/do-save
   (lambda
     (slug raw)
-    (let
-      ((tree (outline/decode raw)) (prev (notes/get slug)))
+    (seq
+      (notes/doc/assert-note-target "" slug "")
       (let
-        ((title
-            (if (null? prev) (as-str slug) (notes/get-title prev)))
-          (tags (if (null? prev) "" (notes/get-tags prev)))
-          (kind (if (null? prev) "note" (notes/get-kind prev)))
-          (day (if (null? prev) "" (notes/get-day prev))))
-        (seq
-          (notes/upsert
-            (as-str slug)
-            title
-            tree
-            tags
-            kind
-            day)
-          (redirect (string-append "/notes?slug=" (as-str slug)))))))
+        ((tree (outline/decode raw)) (prev (notes/get slug)))
+        (let
+          ((title
+              (if (null? prev) (as-str slug) (notes/get-title prev)))
+            (tags (if (null? prev) "" (notes/get-tags prev)))
+            (kind (if (null? prev) "note" (notes/get-kind prev)))
+            (day (if (null? prev) "" (notes/get-day prev))))
+          (seq
+            (notes/doc/assert-note-target "" slug kind)
+            (notes/upsert
+              (as-str slug)
+              title
+              tree
+              tags
+              kind
+              day)
+            (redirect (string-append "/notes?slug=" (as-str slug))))))))
   "Save an outline (from raw JSON) into a note, then redirect to it.")
 
 (define notes/doc/append-node
@@ -1259,19 +1262,81 @@
   (lambda (n) (car (cdr (cdr n))))
   "Extract the title field from a decoded note row.")
 
+(define notes/doc/assert-note-target
+  (lambda
+    (path slug kind)
+    (let
+      ((p (string-downcase (string-trim (as-str path))))
+        (s (string-downcase (string-trim (as-str slug))))
+        (k (string-downcase (string-trim (as-str kind)))))
+      (let
+        ((borge-path?
+          (lambda (v)
+            (and
+              (not (string-eq v ""))
+              (or
+                (string-eq v "data.book")
+                (string-starts-with? v "data.book.")
+                (string-eq v "spec")
+                (string-starts-with? v "spec.")
+                (string-eq v "spec_work")
+                (string-starts-with? v "spec_work.")
+                (string-eq v "spec_origin")
+                (string-starts-with? v "spec_origin.")
+                (string-eq v "borge")
+                (string-starts-with? v "borge.")
+                (string-ends-with? v ".borg")))))
+          (borge-slug?
+            (lambda (v)
+              (and
+                (not (string-eq v ""))
+                (or
+                  (string-eq v "data.book")
+                  (string-starts-with? v "data.book.")
+                  (string-starts-with? v "spec.")
+                  (string-starts-with? v "spec_work.")
+                  (string-starts-with? v "spec_origin.")
+                  (string-starts-with? v "borge.")
+                  (string-ends-with? v ".borg")))))
+          (borge-kind?
+            (lambda (v)
+              (or
+                (string-eq v "borge")
+                (string-eq v "borgedocument")
+                (string-eq v "borge-document")
+                (string-eq v "borge_document")
+                (string-eq v "book")
+                (string-eq v "book-chapter")
+                (string-eq v "book-section")
+                (string-eq v "spec_work")
+                (string-eq v "spec-work")))))
+        (seq
+          (if
+            (or (borge-path? p) (borge-slug? s) (borge-kind? k))
+            (error
+              "wrong-subtype"
+              (string-append
+                "notes save refused: BorgeDocument / book / spec projection is read-only (habitat-book/document-subtypes): "
+                (if (not (string-eq p "")) p (if (not (string-eq s "")) s k))))
+            #t)
+          (doc/assert-note-writable p s k)))))
+  "Refuse Borge/book/spec/spec_work targets on the generic notes save path before any DB or tree write (habitat-book/document-subtypes).")
+
 (define notes/doc/upsert
   (lambda
     (slug title outline tags kind day)
-    (let
-      ((row (notes/doc/row slug)))
-      (notes/doc/upsert-in
-        slug
-        title
-        (notes/doc/coerce-outline outline)
-        tags
-        kind
-        day
-        (if (null? row) "" (notes/doc/row-folder row)))))
+    (seq
+      (notes/doc/assert-note-target "" slug kind)
+      (let
+        ((row (notes/doc/row slug)))
+        (notes/doc/upsert-in
+          slug
+          title
+          (notes/doc/coerce-outline outline)
+          tags
+          kind
+          day
+          (if (null? row) "" (notes/doc/row-folder row))))))
   "Insert or update a note, preserving its folder. Accepts the outline as a
      decoded tree or an encoded JSON string (see notes/doc/coerce-outline).")
 
@@ -1360,85 +1425,93 @@
       kind
       day
       folder)
-    (if
-      (notes/tree/enabled?)
+    (seq
+      (notes/doc/assert-note-target "" slug kind)
       (if
-        (outline/valid? outline)
-        (let
-          ((prev (notes/doc/row slug)))
+        (string-eq (as-str folder) "")
+        #t
+        (notes/doc/assert-note-target "" folder kind))
+      (if
+        (notes/tree/enabled?)
+        (if
+          (outline/valid? outline)
           (let
-              ((uuid (if (null? prev) (random-uuid) (car prev)))
-                (oldp (if (null? prev) "" (notes/doc/row-path prev))))
-              (let
-                ((path
-                    (if
-                      (string-eq oldp "")
-                      (notes/tree/note-path folder slug)
-                      oldp))
-                  (body
-                    (dict-set*
-                      "{}"
-                      (list
-                        "uuid"
-                        uuid
-                        "slug"
-                        (as-str slug)
-                        "title"
-                        (as-str title)
-                        "tags"
-                        (as-str tags)
-                        "kind"
-                        (as-str kind)
-                        "day"
-                        (as-str day)
-                        "vis"
-                        (notes/doc/next-vis prev)))))
-                (with-transaction
-                  (lambda ()
-                    (seq
-                      (notes/tree/ensure-folder (notes/tree/root) (whoami))
-                      (tree/upsert path "note" "note" body)
-                      (notes/tree/save-outline path outline)
+            ((prev (notes/doc/row slug)))
+            (let
+                ((uuid (if (null? prev) (random-uuid) (car prev)))
+                  (oldp (if (null? prev) "" (notes/doc/row-path prev))))
+                (let
+                  ((path
                       (if
-                        (and
-                          (not (null? prev))
-                          (not (string-eq oldp ""))
-                          (not
-                            (string-eq (as-str folder) (notes/doc/row-folder prev))))
-                        (notes/doc/set-folder slug folder)
-                        0)
-                      (roam/reindex (as-str slug) outline)
-                        slug))))))
-          ;; i-1790546235 item 3: RAISE, don't return a "refused: …"
-          ;; string. A returned string is silently ignorable in (seq …),
-          ;; so a multi-write handler could proceed past a refused
-          ;; outline. Callers either pre-validate with outline/valid? or
-          ;; let the error propagate; nothing reads the old return value.
-          (error
-            "bad-outline"
-            (string-append
-              "notes/doc/upsert-in: refused: outline is malformed (every node must be a 5-element list [id title body todo kids], recursively); note not changed: "
-              (as-str slug))))
-      (let
-          ((row (notes/doc/row slug))
-            (fields
-              (dict-set*
-                (notes/doc/make-fields
-                  slug
-                  title
-                  outline
-                  tags
-                  kind
-                  day
-                  folder)
-                (list "vis" (notes/doc/next-vis row)))))
-        (seq
-          (if
-            (null? row)
-            (create (quote note) fields)
-            (update (quote note) (car row) fields))
-          (roam/reindex (as-str slug) outline)
-          slug))))
+                        (string-eq oldp "")
+                        (notes/tree/note-path folder slug)
+                        oldp))
+                    (body
+                      (dict-set*
+                        "{}"
+                        (list
+                          "uuid"
+                          uuid
+                          "slug"
+                          (as-str slug)
+                          "title"
+                          (as-str title)
+                          "tags"
+                          (as-str tags)
+                          "kind"
+                          (as-str kind)
+                          "day"
+                          (as-str day)
+                          "vis"
+                          (notes/doc/next-vis prev)))))
+                  (seq
+                    (notes/doc/assert-note-target path slug kind)
+                    (with-transaction
+                      (lambda ()
+                        (seq
+                          (notes/tree/ensure-folder (notes/tree/root) (whoami))
+                          (tree/upsert path "note" "note" body)
+                          (notes/tree/save-outline path outline)
+                          (if
+                            (and
+                              (not (null? prev))
+                              (not (string-eq oldp ""))
+                              (not
+                                (string-eq (as-str folder) (notes/doc/row-folder prev))))
+                            (notes/doc/set-folder slug folder)
+                            0)
+                          (roam/reindex (as-str slug) outline)
+                            slug)))))))
+            ;; i-1790546235 item 3: RAISE, don't return a "refused: …"
+            ;; string. A returned string is silently ignorable in (seq …),
+            ;; so a multi-write handler could proceed past a refused
+            ;; outline. Callers either pre-validate with outline/valid? or
+            ;; let the error propagate; nothing reads the old return value.
+            (error
+              "bad-outline"
+              (string-append
+                "notes/doc/upsert-in: refused: outline is malformed (every node must be a 5-element list [id title body todo kids], recursively); note not changed: "
+                (as-str slug))))
+        (let
+            ((row (notes/doc/row slug))
+              (fields
+                (dict-set*
+                  (notes/doc/make-fields
+                    slug
+                    title
+                    outline
+                    tags
+                    kind
+                    day
+                    folder)
+                  (list "vis" (notes/doc/next-vis row)))))
+          (seq
+            (if
+              (null? row)
+              (create (quote note) fields)
+              (update (quote note) (car row) fields))
+            (roam/reindex (as-str slug) outline)
+            slug)))))
   "Insert or update a note into a given folder.")
 
 (define notes/edit-form

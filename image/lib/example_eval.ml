@@ -91,7 +91,7 @@ let read_extra_prims =
   [ (* pure string/token kernels (P2.2 budget prims + helpers) *)
     "string-split"; "prose-tokens"; "render-tokens"; "err/shape"
   ; "extract-links"; "render-links"; "budget-remaining"
-  ; "status-response"; "part"; "json-part"; "multipart"
+  ; "status-response"; "part"; "json-part"; "multipart"; "multipart-stream"
     (* one-tree READ surface + pure path helpers *)
   ; "tree/get"; "tree/list"; "tree/list-kind"; "tree/children-of"
   ; "tree/subtree"; "tree/search-text"; "tree/note-index"
