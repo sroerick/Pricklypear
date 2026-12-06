@@ -6,9 +6,21 @@
 open Session_types
 
 let register (t : t) (tbl : Primitives.t) : unit =
+  (* Authz step 6 (spec §3.6/§4.10): route every durable agent-session prim
+     through Authz.authorize (Agent_session — denies anonymous, delegated,
+     tenant, and factory identities before any store/LLM call). *)
+  let gate_agent op =
+    match Authz.authorize t ~capability:Authz.Agent_session () with
+    | Ok () -> ()
+    | Error msg ->
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
+  in
   (* Durable agent sessions (ai-authoring.agent-portal). *)
   Primitives.register tbl "agent-session-new"
     (fun args ->
+      gate_agent "agent-session-new";
       match args with
       | [ Pricklypear_lisp.Ast.VStr seed ] ->
           Agent_tools.agent_session_new t ~seed ~tools:true ()
@@ -19,6 +31,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "agent-say"
     (fun args ->
+      gate_agent "agent-say";
       match args with
       | [ Pricklypear_lisp.Ast.VStr sid; Pricklypear_lisp.Ast.VStr prompt ] ->
           Agent_tools.agent_say t ~session_id:sid ~prompt ()
@@ -30,6 +43,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "agent-history"
     (fun args ->
+      gate_agent "agent-history";
       match args with
       | [ Pricklypear_lisp.Ast.VStr sid ] -> Agent_tools.agent_history t ~session_id:sid
       | _ ->
@@ -37,6 +51,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "agent-sessions"
     (fun args ->
+      gate_agent "agent-sessions";
       match args with
       | [] -> Agent_tools.agent_sessions t ()
       | [ Pricklypear_lisp.Ast.VInt n ] ->
@@ -46,6 +61,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "agent-session-delete"
     (fun args ->
+      gate_agent "agent-session-delete";
       match args with
       | [ Pricklypear_lisp.Ast.VStr sid ] ->
           Agent_tools.agent_session_delete t ~session_id:sid
@@ -55,6 +71,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   (* Temporary aliases: new session + one say. Prefer agent-session-new/say. *)
   Primitives.register tbl "agent"
     (fun args ->
+      gate_agent "agent";
       match args with
       | [ Pricklypear_lisp.Ast.VStr seed;
           Pricklypear_lisp.Ast.VStr prompt ] ->
@@ -64,6 +81,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "agent-task"
     (fun args ->
+      gate_agent "agent-task";
       match args with
       | [ Pricklypear_lisp.Ast.VStr prompt ] ->
           Agent_tools.agent_task t ~prompt ()

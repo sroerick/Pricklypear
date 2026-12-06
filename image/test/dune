@@ -491,6 +491,14 @@
  (modules authz_test)
  (libraries pricklypear-image pricklypear-lisp alcotest unix))
 
+; Full authorization matrix (borge/authz-matrix.borg#spec): every identity
+; class x every capability cell asserted against the exported table, plus the
+; promotion pin for the chapter and the delegated rotate-token denial.
+(test
+ (name authz_matrix_test)
+ (modules authz_matrix_test)
+ (libraries pricklypear-image pricklypear-lisp pricklypear-common alcotest unix))
+
 (test
  (name request_context_test)
  (modules request_context_test)
