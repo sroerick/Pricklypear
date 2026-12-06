@@ -941,7 +941,7 @@
  )
  (section session-freshness
   (doc "Book chapter — session freshness: durable route binds that fall back to the branch's view_bindings rows, unconditional seed env re-bind, and session-create rehydration. Full text inlined from borge/session-freshness.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

@@ -423,7 +423,7 @@ let make_ssh_session ~(boot : Session.t) (user : Auth_store.user) : Session.t =
       ~boot_mode:boot.Session.manifest.boot_mode
       ~image_version:boot.Session.manifest.image_version ()
   in
-  let s = Session.make ~manifest ~store () in
+  let s = Session.make ~rehydrate_on_create:false ~manifest ~store () in
   Session.attach_identity s ~user_id:user.Auth_store.id
     ~username:user.Auth_store.username ~is_admin:user.Auth_store.is_admin
     ~auth_token:None ~checkout_personal_now:true

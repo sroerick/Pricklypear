@@ -1,10 +1,11 @@
 (project pricklypear-session-freshness
  (doc "Pricklypear book chapter: session freshness — durable route binds + env rehydration (migrated from specs/session-freshness.md)")
- (status partial)
+ (status implemented)
  (convention ocaml-dune)
+ (* agent note (|2026-12-06: Implemented all three session-freshness fixes: (1) Store_branch.lookup_route_visible + Store_branch.is_handler_public and Session.resolve_route_meta / lookup_route / lookup_route_meta / route_visibility / route/lookup / route-visibility / Http.{classify_for_context,lookup_route_for_request} fallback to branch view_bindings while keeping t.routes as session override and preserving Route_gate + public_dispatch + pinned-context isolation, plus restoring Hashtbl.replace t.routes in Session_control_prims.register_route_checked; (2) Boot seed unconditional env bind in Session.eval_form via seed_skip_eval_binds + bind_seed_env_binding (with Boot_seed NUL-separator alignment) while preserving persist-if-absent and kernel-prim/disabled-package guards; (3) Session.make rehydrates branch defines + routes on create via load_defs_async (Session_registry.make_user_session and Ssh_repl.make_ssh_session pass ~rehydrate_on_create:false before immediate checkout rehydrate) and Session.rehydrate clears thunk_bodies; (4) Delegation/route/roerick-only approve gates verified unchanged in session_freshness_test.ml. EVIDENCE: session_freshness_test.exe, session_split_test.exe, authz_matrix_test.exe, face_hosts_test.exe, verify_plugins.sh, borge lint pp all exit 0. UNRUN: live Postgres DB route/seed integration (offline test harness uses in-memory branch-chain store hooks).|) *)
  (section session-freshness
   (doc "The spec text, preserved unchanged from the pre-migration specs/session-freshness.md.")
-  (status planned)
+  (status implemented)
   (execution
    (scope pp1)
    (kind code))
@@ -13,6 +14,14 @@
    (test "after deploy and restart, previously-bound routes still resolve with no re-bind step")
    (test "a name with a stale store row re-binds its current source at session create")
    (test "the route prim still writes attributed rows and approve-class prims stay roerick-only"))
+  (implements image/lib/store_branch.ml)
+  (implements image/lib/session.ml)
+  (implements image/lib/session_control_prims.ml)
+  (implements image/lib/session_registry.ml)
+  (implements image/lib/ssh_repl.ml)
+  (implements image/lib/http.ml)
+  (implements image/lib/boot_seed.ml)
+  (implements image/test/session_freshness_test.ml)
   (details
    (doc (|# Ticket: session freshness — durable route binds + env rehydration
 
