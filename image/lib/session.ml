@@ -180,8 +180,46 @@ let force_thunk_body (t : t) (expr : Pricklypear_lisp.Ast.expr)
           Pricklypear_lisp.Eval.eval ~budget:b
             ~prims:Pricklypear_lisp.Eval.empty_prims (thunk_force_env t) expr))
 
+(** Late-bound store reader hooks for [load_defs] / [load_defs_async] /
+    [rehydrate]. Production uses [Store.*]; tests can substitute an in-memory
+    branch store without Postgres to verify session-create rehydration. *)
+type load_store_hooks = {
+  disabled_package_names : Store.t -> string list;
+  list_function_names_for_load :
+    Store.t ->
+    (string * string * string * string option * string option
+     * string * string) list;
+  function_package_map : Store.t -> (string, string) Hashtbl.t;
+  list_routes : Store.t -> (string * string * string) list;
+  visible_stamp : Store.t -> string;
+}
+
+let load_store_hooks : load_store_hooks ref =
+  ref
+    {
+      disabled_package_names = Store.disabled_package_names;
+      list_function_names_for_load = Store.list_function_names_for_load;
+      function_package_map = Store.function_package_map;
+      list_routes = Store.list_routes;
+      visible_stamp = Store.visible_stamp;
+    }
+
+let macro_params_of_expr (params_expr : Pricklypear_lisp.Ast.expr)
+  : string list =
+  match params_expr with
+  | Pricklypear_lisp.Ast.Lit Pricklypear_lisp.Ast.VNil -> []
+  | Pricklypear_lisp.Ast.App (Pricklypear_lisp.Ast.Var p, rest) ->
+      p
+      :: List.filter_map
+           (function
+             | Pricklypear_lisp.Ast.Var s -> Some s
+             | _ -> None)
+           rest
+  | _ -> []
+
 let load_defs (t : t) : unit =
-  let disabled = Store.disabled_package_names t.store in
+  let hooks = !load_store_hooks in
+  let disabled = hooks.disabled_package_names t.store in
   let disabled_set = Hashtbl.create 16 in
   List.iter (fun p -> Hashtbl.replace disabled_set p ()) disabled;
   (** Hide when package provenance is disabled, or (legacy untagged) when
@@ -199,7 +237,7 @@ let load_defs (t : t) : unit =
     | Some p -> Hashtbl.mem disabled_set p || name_disabled name
     | None -> name_disabled name
   in
-  let defs = Store.list_function_names_for_load t.store in
+  let defs = hooks.list_function_names_for_load t.store in
   (* Opaque-body contract (i-1788671083-c): rows carry the RAW jsonb body;
      parse here at the interpreter boundary. A malformed row is skipped,
      exactly as the store's old per-row decode guard did. *)
@@ -240,18 +278,7 @@ let load_defs (t : t) : unit =
               | Pricklypear_lisp.Ast.App
                   (Pricklypear_lisp.Ast.Var "__macro__",
                    [ params_expr; body_expr ]) ->
-                  let params =
-                    match params_expr with
-                    | Pricklypear_lisp.Ast.Lit Pricklypear_lisp.Ast.VNil -> []
-                    | Pricklypear_lisp.Ast.App (Pricklypear_lisp.Ast.Var p, rest) ->
-                        p
-                        :: List.filter_map
-                             (function
-                               | Pricklypear_lisp.Ast.Var s -> Some s
-                               | _ -> None)
-                             rest
-                    | _ -> []
-                  in
+                  let params = macro_params_of_expr params_expr in
                   Pricklypear_lisp.Env.define t.eval_state.env name
                     (Pricklypear_lisp.Ast.VMacro (params, body_expr, t.eval_state.env));
               | _ ->
@@ -283,8 +310,8 @@ let load_defs (t : t) : unit =
      the child and parent: child's wins (Hashtbl.replace on the
      first-seen only — skip further matches). Skip routes whose handler
      belongs to a disabled package. *)
-  let pkg_of_fn = Store.function_package_map t.store in
-  let routes = Store.list_routes t.store in
+  let pkg_of_fn = hooks.function_package_map t.store in
+  let routes = hooks.list_routes t.store in
   let seen_r = Hashtbl.create 16 in
   List.iter
     (fun (route, handler, visibility) ->
@@ -301,7 +328,7 @@ let load_defs_async (t : t) : unit =
   load_defs t;
   (* image.per-identity-sessions: stamp AFTER a successful load so the
      attach-time staleness check has a baseline. *)
-  t.eval_state.load_stamp <- Store.visible_stamp t.store
+  t.eval_state.load_stamp <- (!load_store_hooks).visible_stamp t.store
 
 (** Build a fresh env pre-populated with kernel prims, HOF special forms,
     eval/load prims, and [pi]. Shared by [rehydrate] and the gen-pinned
@@ -347,9 +374,10 @@ let rehydrate (t : t) : unit =
      the fresh env. This makes concurrent rehydrate safe to run
      alongside lock-free page work (invariant 4b). *)
   t.eval_state.env <- make_kernel_env t;
+  Hashtbl.clear t.eval_state.thunk_bodies;
   Hashtbl.clear t.routes;
   load_defs t;
-  t.eval_state.load_stamp <- Store.visible_stamp t.store
+  t.eval_state.load_stamp <- (!load_store_hooks).visible_stamp t.store
 
 (** Extract optional "author" string from a captured tree_versions pin
     payload envelope (Store_checkpoints.pin_row.p_payload). *)
@@ -735,12 +763,54 @@ let branch_owner_authorized = Session_control_prims.branch_owner_authorized
 
 let branch_readable = Session_control_prims.branch_readable
 
+(* session-freshness fix 1 (borge/session-freshness.borg): DISPATCH FALLS
+   BACK TO THE STORE. The in-memory routes table is a boot/rehydrate
+   snapshot plus this session's own (route ...) binds; a route bound in
+   ANOTHER session (an agent's bind) or before a restart had a
+   view_bindings row but no entry here, so it 404'd until someone
+   re-bound by hand. On a table MISS, read the branch's binding row
+   (closest ancestor first) and serve it. Session binds remain
+   OVERRIDES: the table is consulted first and nothing is written back —
+   the store row is the branch's, not this session's memory. With no DB
+   (conn=None) the fallback returns None, so the no-DB behavior is
+   byte-identical. Bindings stay per-branch (no cross-branch sharing). *)
+(* The store-visible route reader is late-bound (the [route_dispatch_fn] /
+   [verify_route_fn] pattern): dispatch resolves through it on a
+   table miss, and tests can substitute a fake store reader to pin the
+   fallback order without a database. *)
+let route_store_lookup :
+  (Store.t -> route:string -> (string * string) option) ref =
+  ref (fun store ~route -> Store.lookup_route_visible store ~route)
+
+let resolve_route_meta (t : t) (route : string) : (string * string) option =
+  match Hashtbl.find_opt t.routes route with
+  | Some binding -> Some binding
+  | None -> !route_store_lookup t.store ~route
+
+(* Look up a route's handler name. Returns None if the route isn't
+   registered on this branch. Called by http.ml's request_handler. *)
+let lookup_route (t : t) (route : string) : string option =
+  match resolve_route_meta t route with
+  | Some (handler, _) -> Some handler
+  | None -> None
+
+let lookup_route_meta (t : t) (route : string)
+  : (string * string) option =
+  resolve_route_meta t route
+
+let route_visibility (t : t) (route : string) : string option =
+  match resolve_route_meta t route with
+  | Some (_, vis) -> Some vis
+  | None -> None
+
 (** The env-driver seam for the control prims: rehydrate + checkout_to
     are defined above (driver concern) and cannot move behind the
     module-cycle-free boundary. *)
 let control_hooks =
   { Session_control_prims.rehydrate = rehydrate;
-    Session_control_prims.checkout_to = checkout_to }
+    Session_control_prims.checkout_to = checkout_to;
+    Session_control_prims.lookup_route_store =
+      (fun t ~route -> !route_store_lookup t.store ~route) }
 
 let register_session_control_prims (t : t) (tbl : Primitives.t) : unit =
   Session_control_prims.register ~hooks:control_hooks t tbl
@@ -1031,6 +1101,80 @@ let agent_profile_json (t : t) : string =
        [ ("username", `String t.manifest.username)
        ; ("quiet", `Bool t.durable_quiet) ])
 
+(* session-freshness fix 2 (borge/session-freshness.borg) plumbing. The boot
+   seed's identical-body skip (image.load-library-skip) saves the EVAL and
+   the persist of a define whose store row is already current — but it used
+   to drop the ENV bind with it, so a name whose row already existed was
+   left unbound for the whole boot (the doasq/page-bound, doasq/items-
+   unbound case). [seed_skip_eval_binds] is the decision (seed window + skip
+   hit + a define-shaped form), and [bind_seed_env_binding] re-establishes
+   exactly the binding the skipped eval would have made, WITHOUT evaluating
+   the body: the same lazy path load_defs uses (image.lazy-env-load) —
+   VThunk for a plain body, VMacro for a __macro__ body, kernel-prim names
+   and disabled packages never shadowed. Persist is deliberately untouched
+   (persist-if-absent stays): the row matched the seeded source already. *)
+
+(** True when the skip hit a DEFINE-shaped form (plain define or defmacro). *)
+let is_seed_bindable_form (e : Pricklypear_lisp.Ast.expr) : bool =
+  match Pricklypear_lisp.Eval.parse_top_define e with
+  | Some _ -> true
+  | None -> (
+      match e with
+      | Pricklypear_lisp.Ast.App
+          (Pricklypear_lisp.Ast.Var "defmacro",
+           [ Pricklypear_lisp.Ast.Var _; _; _ ]) -> true
+      | _ -> false)
+
+(** The unconditional-env-bind rule: inside the seed window a skipped
+    define still eval-binds. *)
+let seed_skip_eval_binds ~(seed_boot : bool) ~(skip_hit : bool)
+    ~(is_define : bool) : bool =
+  seed_boot && skip_hit && is_define
+
+(** Bind [e]'s define into the session env as load_defs would (thunk or
+    macro), so the name resolves even though the form was skipped. *)
+let bind_seed_env_binding (t : t) (e : Pricklypear_lisp.Ast.expr) : unit =
+  let is_kernel_prim name =
+    List.exists (fun (n, _) -> n = name) t.kernel_catalog
+  in
+  let disabled_set = Hashtbl.create 8 in
+  List.iter
+    (fun p -> Hashtbl.replace disabled_set p ())
+    (Store.disabled_package_names t.store);
+  let name_disabled name =
+    Hashtbl.fold
+      (fun d _ acc ->
+        acc || name = d || String.starts_with ~prefix:(d ^ "/") name)
+      disabled_set false
+  in
+  let bind ~(name : string) ~(body : Pricklypear_lisp.Ast.expr) =
+    if is_kernel_prim name || name_disabled name then ()
+    else
+      match body with
+      | Pricklypear_lisp.Ast.App
+          (Pricklypear_lisp.Ast.Var "__macro__", [ params_expr; body_expr ]) ->
+          Pricklypear_lisp.Env.define t.eval_state.env name
+            (Pricklypear_lisp.Ast.VMacro
+               (macro_params_of_expr params_expr, body_expr, t.eval_state.env))
+      | _ ->
+          let force _env' expr' = force_thunk_body t expr' in
+          Pricklypear_lisp.Env.define_thunk t.eval_state.env name ~force body;
+          Hashtbl.replace t.eval_state.thunk_bodies name body
+  in
+  match Pricklypear_lisp.Eval.parse_top_define e with
+  | Some { name; body; _ } -> bind ~name ~body
+  | None -> (
+      match e with
+      | Pricklypear_lisp.Ast.App
+          (Pricklypear_lisp.Ast.Var "defmacro",
+           [ Pricklypear_lisp.Ast.Var name; params_expr; body_expr ]) ->
+          bind ~name
+            ~body:
+              (Pricklypear_lisp.Ast.App
+                 ( Pricklypear_lisp.Ast.Var "__macro__",
+                   [ params_expr; body_expr ] ))
+      | _ -> ())
+
 let rec eval_one (t : t) (input : string) : Pricklypear_lisp.Ast.value =
   (* bumpers M1 (borge/bumpers.borg notices-envelope): per-eval notice
      buffer — reset so each eval_one starts fresh; api_eval drains it
@@ -1314,7 +1458,24 @@ and eval_form (t : t) (expr : Pricklypear_lisp.Ast.expr)
               | _ -> false))
   in
   let load_skip_hit = load_skips expr in
-    if load_skip_hit then Pricklypear_lisp.Ast.VNil
+    if load_skip_hit then begin
+      (* session-freshness fix 2 (borge/session-freshness.borg): THE SEED
+         ALWAYS EVAL-BINDS. The skip above exists to save warm-boot work
+         when the STORE row is already current, but it used to drop the
+         ENV binding with it: a name present in the store (from an earlier
+         hot-patch, or from a mirror-skipped seed define) was never bound
+         in the session env, so a fresh boot had names half bound
+         (doasq/page bound, doasq/items unbound). Persist-if-absent STAYS
+         — the fingerprint matched, so there is nothing to write; only
+         the env bind is made unconditional, by evaluating the form here
+         (the persist hooks below are not reached, so no upsert runs).
+         Outside the seed window the skip keeps its old shape (load_skips
+         already requires the env to bind the name). *)
+      if seed_skip_eval_binds ~seed_boot:t.seed_boot ~skip_hit:true
+           ~is_define:(is_seed_bindable_form expr)
+      then bind_seed_env_binding t expr;
+      Pricklypear_lisp.Ast.VNil
+    end
   else
   let v = eval_expr_rim t expr in
   let pkg = t.eval_state.current_package in
@@ -1798,7 +1959,8 @@ let recipe_dabar (t : t) : (string, string) result =
 let recipe_notes (t : t) : (string, string) result =
   Boot_seed.recipe_notes ~ops:boot_ops t
 
-let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
+let make ?(rehydrate_on_create = true) ~(manifest : Pricklypear_common.Manifest.t)
+    ~(store : Store.t) () : t =
   let env = Pricklypear_lisp.Env.create () in
   let prim_table = Primitives.make_with_defaults () in
   (* Pre-allocate the session record so the DB-touching control prims
@@ -2060,13 +2222,25 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
          !route_dispatch_fn !t handler_name req
        | _ -> raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("prim", "route/dispatch needs handler method path", "bad-args"))));
   (* route/lookup: resolve a URL path to its handler name via the route
-     table. Returns VNil if no route matches. Used by libs/hyper/visit. *)
+     table, falling back to store-visible view_bindings when unpinned
+     (session-freshness fix 1). Returns VNil if no route matches. Used by
+     libs/hyper/visit. *)
   Primitives.register prim_table "route/lookup"
     (fun args ->
        match args with
        | [Pricklypear_lisp.Ast.VStr path] ->
-         (match Hashtbl.find_opt (!t).routes path with
-          | Some (handler, _) -> Pricklypear_lisp.Ast.VStr handler
+         let found =
+           match Request_context.get () with
+           | Some ctx when Request_context.is_pinned ctx ->
+               Request_context.lookup_route ctx path
+           | Some ctx ->
+               (match Request_context.lookup_route ctx path with
+                | Some _ as hit -> hit
+                | None -> lookup_route !t path)
+           | None -> lookup_route !t path
+         in
+         (match found with
+          | Some handler -> Pricklypear_lisp.Ast.VStr handler
           | None -> Pricklypear_lisp.Ast.VNil)
        | _ -> raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("prim", "route/lookup needs one path", "bad-args"))));
   (* bumpers M4 verify-route (borge/bumpers.borg verify-route): dry-run
@@ -2239,14 +2413,15 @@ let make ~(manifest : Pricklypear_common.Manifest.t) ~(store : Store.t) () : t =
   Pricklypear_lisp.Env.define env "load-library" (Pricklypear_lisp.Ast.VPrim "load-library");
   Pricklypear_lisp.Env.define env "reseed-package" (Pricklypear_lisp.Ast.VPrim "reseed-package");
   let session : t = !t in
-  (* BORGE-1788334666: [make] must be PURE CONSTRUCTION — no seed, no
-     branch movement, no shell refresh. Per-identity sessions are built
-     lazily by Session_registry on first attach; the boot-order steps
-     below (seed_stdlib especially, a full 55-package additive libs
-     pass) cost seconds-to-minutes and used to run once per identity
-     while the registry mutex was held, stalling all HTTP. Boot calls
-     [boot_personal] once on the boot session; per-identity sessions
-     get their branch via attach_identity's checkout path instead. *)
+  (* session-freshness fix 3 (borge/session-freshness.borg): Session create
+     rehydrates the branch's defines (current source rows) + routes
+     (view_bindings rows) so a new session or restart resolves
+     previously-bound routes and re-binds stale store rows with current
+     source. Callers that immediately checkout a different branch
+     (Session_registry.make_user_session, Ssh_repl.make_ssh_session) pass
+     ~rehydrate_on_create:false to avoid hydrating system/main twice before
+     their checkout rehydrate. *)
+  if rehydrate_on_create then load_defs_async session;
   session
 
 (** Process-boot personalization + the ONE-TIME additive seed.
@@ -2550,22 +2725,6 @@ let fork_ref (t : t) ~(parent_ref : string) ~(child_ref : string)
          | None -> (Error "fork failed")
          | Some id -> (Ok id))
 
-(* Look up a route's handler name. Returns None if the route isn't
-   registered on this branch. Called by http.ml's request_handler. *)
-let lookup_route (t : t) (route : string) : string option =
-  match Hashtbl.find_opt t.routes route with
-  | Some (handler, _) -> Some handler
-  | None -> None
-
-let lookup_route_meta (t : t) (route : string)
-  : (string * string) option =
-  Hashtbl.find_opt t.routes route
-
-let route_visibility (t : t) (route : string) : string option =
-  match Hashtbl.find_opt t.routes route with
-  | Some (_, vis) -> Some vis
-  | None -> None
-
 (* bumpers M3 'standalone declarations: the route annotation records the
    path in [t.standalone_routes]; http_core reads it back here to serve the
    handler's own document verbatim (no habitat chrome). Monotone within the
@@ -2739,15 +2898,37 @@ let call_handler (t : t) ?request (handler_name : string)
          routes that became private/removed at HEAD are still gated!),
          falling back to live [t.routes] outside HTTP dispatch. *)
       let is_public_handler () =
+        let is_pinned =
+          match Request_context.get () with
+          | Some ctx -> Request_context.is_pinned ctx
+          | None -> false
+        in
         let routes =
           match Request_context.get () with
           | Some ctx -> Request_context.routes ctx
           | None -> t.routes
         in
-        Hashtbl.fold
-          (fun _route (h, vis) acc ->
-            acc || (vis = "public" && h = handler_name))
-          routes false
+        let in_routes =
+          Hashtbl.fold
+            (fun _route (h, vis) acc ->
+              acc || (vis = "public" && h = handler_name))
+            routes false
+        in
+        if in_routes then true
+        else if is_pinned then false
+        else
+          let via_request_path =
+            match request with
+            | Some (req : Session_types.request)
+              when not (Hashtbl.mem routes req.path) -> (
+                match resolve_route_meta t req.path with
+                | Some (h, vis) -> vis = "public" && h = handler_name
+                | None -> false)
+            | _ -> false
+          in
+          via_request_path
+          || (request = None && Hashtbl.length routes = 0
+              && Store.is_handler_public t.store ~handler:handler_name)
       in
       let public_gate_result = ref (Ok ()) in
         let run () =

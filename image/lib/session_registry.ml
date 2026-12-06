@@ -64,9 +64,7 @@ let make_anonymous_session (t : t) : Session.t =
       ~image_version:t.boot.Session.manifest.Manifest.image_version ()
   in
   let store = fresh_store t ~branch_id:Store.system_main_id in
-  let s = Session.make ~manifest ~store () in
-  Session.rehydrate s;
-  s
+  Session.make ~manifest ~store ()
 
 let make_user_session (t : t) ~(actor : string option)
     (user : Auth_store.user) : Session.t =
@@ -87,7 +85,7 @@ let make_user_session (t : t) ~(actor : string option)
       ~actor ()
   in
   let store = fresh_store t ~branch_id:Store.system_main_id in
-  let s = Session.make ~manifest ~store () in
+  let s = Session.make ~rehydrate_on_create:false ~manifest ~store () in
   (* Fresh session: force the home-branch checkout now (personal for
      humans, <parent>/agent for agents). attach_identity handles both. *)
   Session.attach_identity s ~user_id:user.Auth_store.id
