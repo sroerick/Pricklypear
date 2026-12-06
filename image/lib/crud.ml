@@ -29,14 +29,16 @@
     branch on `(if (get 'user id) ...)`. *)
 open Pricklypear_lisp.Ast
 
-(* Reads project through tree_data_rows (the tree_nodes datum view),
-   UNCONDITIONALLY, with an explicit author/seed confinement predicate
-   (primary control) plus the RLS floor on tree_nodes (migration 013).
-   tree_data_rows is not behind the legacy PP_TREE_READS flag — the tree
-   view is the read source of truth. Writes go through Tree_store into
-   tree_nodes directly; the reverse trigger mirrors tree_nodes back into
-   the data_rows scaffolding table (residual readers / fork-copy). *)
-let data_rel () = "tree_data_rows"
+(* Reads project through Store_common.data_rel () — tree_data_rows by
+   default, or tree_data_rows_v (the head-predicate projection over
+   tree_versions, migration 057) when PP_TREE_TIME_PROJECTIONS is enabled.
+   Writes go through Tree_store into tree_nodes directly (with
+   tree_version_append shadowing to tree_versions and the reverse trigger
+   mirroring back to data_rows). FOR UPDATE locking statements use
+   [data_lock_rel ()] ("tree_data_rows") so row locks target live
+   tree_nodes rows directly without hitting DISTINCT ON restrictions. *)
+let data_rel () = Store_common.data_rel ()
+let data_lock_rel () = "tree_data_rows"
 
 (** Session username for confinement. Prefer the eval's CURRENT-AUTHOR
     (multi-user/permissions, author-runs-as-author): when a function body is
@@ -579,7 +581,7 @@ let select_for_update
     | Some conn ->
         let user = session_user () in
         let sql =
-          "SELECT fields::text FROM " ^ data_rel () ^ " " ^
+          "SELECT fields::text FROM " ^ data_lock_rel () ^ " " ^
           "WHERE type_name = $1 AND id = $2::uuid AND " ^
           visible_sql ~user_param:3 ^ " " ^
           "FOR UPDATE" in
@@ -1287,7 +1289,7 @@ let update_field_impl
           ~id:(Some id);
         let user = session_user () in
         let sql =
-          "SELECT fields::text FROM " ^ data_rel () ^ " " ^
+          "SELECT fields::text FROM " ^ data_lock_rel () ^ " " ^
           "WHERE type_name = $1 AND id = $2::uuid AND " ^
           visible_sql ~user_param:3 ^ " FOR UPDATE" in
         let rows =

@@ -228,6 +228,12 @@
  (libraries pricklypear-image pricklypear-lisp alcotest eio_main yojson pgx unix))
 
 (test
+ (name tree_time_test)
+ (modules tree_time_test)
+ (deps ../../migrations/057_tree_time_projections.sql)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main yojson pgx uri unix))
+
+(test
  (name auth_store_test)
  (modules auth_store_test)
  (libraries pricklypear-image pricklypear-lisp alcotest eio_main pgx unix))

@@ -378,7 +378,8 @@
  )
  (section tree-time
   (doc "Book chapter — the generation axis on the one tree: versioned leaves keyed (branch, path, gen); history/undo/as-of reads become storage semantics. Full text inlined from borge/tree-time.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/tree-time.borg (geometry, versioned-leaves, migration-018, projections, reads-as-of-gen, consumers, gc, coexistence-plan, non-goals) implemented: 057_tree_time_projections.sql (tree_data_rows_v), PP_TREE_TIME_PROJECTIONS read switch in Store_common/Crud/Session, and 012 code_history equivalence verifier in image/lib/tree_time.ml + scripts/verify_code_history_equivalence.sh; verified by tree_time_test (offline + isolated PG 001..057), reads_as_of_gen_test, code_history_tree_test, code_restore_test, tree_version_shadow_test, tree_retention_test, verify_plugins.sh, and borge lint pp. Prod 012 table drop follows the operational soak window.|) *)
   (execution
    (scope m1)
    (kind code))
