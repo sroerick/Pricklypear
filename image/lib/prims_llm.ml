@@ -6,12 +6,19 @@
 open Session_types
 
 let register (t : t) (tbl : Primitives.t) : unit =
-  (* Per-user LLM keys (auth.user-llm-keys) *)
+  let require_cap ~capability op =
+    match Authz.authorize t ~capability () with
+    | Ok () -> ()
+    | Error msg ->
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error (op, msg, "denied")))
+  in
+  (* Per-user LLM keys (auth.user-llm-keys): credential surface routed
+     through Authz.Token_own (blocks anonymous, delegated, and factory). *)
   Primitives.register tbl "set-llm-key"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("set-llm-key", "denied for anonymous", "denied"))))
-      else
+      require_cap ~capability:Authz.Token_own "set-llm-key";
         match args with
         | [ Pricklypear_lisp.Ast.VStr key ] ->
             let r =
@@ -49,9 +56,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "clear-llm-key"
     (fun _args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("clear-llm-key", "denied for anonymous", "denied"))))
-      else
+      require_cap ~capability:Authz.Token_own "clear-llm-key";
         let r =
           Auth_store.clear_llm_key t.store ~user_id:t.manifest.user_id
         in
@@ -62,9 +67,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "llm-key-status"
     (fun _args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("llm-key-status", "denied for anonymous", "denied"))))
-      else
+      require_cap ~capability:Authz.Token_own "llm-key-status";
         let meta =
           Auth_store.get_llm_key_meta t.store ~user_id:t.manifest.user_id
         in
@@ -92,6 +95,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
      caller that wants a plain completion. See llm_client.call. *)
   Primitives.register tbl "llm-chat"
     (fun args ->
+      require_cap ~capability:Authz.Agent_session "llm-chat";
       let temperature, max_tokens, system, user =
         match args with
         | [ Pricklypear_lisp.Ast.VStr system;
@@ -126,6 +130,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   (* Coding tools: freeze AST rewrites into store *)
   Primitives.register tbl "llm-inner"
     (fun args ->
+      require_cap ~capability:Authz.Code_persist "llm-inner";
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr concept ] ->
@@ -135,6 +140,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "llm-outer"
     (fun args ->
+      require_cap ~capability:Authz.Code_persist "llm-outer";
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr concept ] ->
@@ -144,6 +150,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "llm-rewrite"
     (fun args ->
+      require_cap ~capability:Authz.Code_persist "llm-rewrite";
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr concept ] ->
@@ -157,6 +164,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
 
   Primitives.register tbl "llm-seed"
     (fun args ->
+      require_cap ~capability:Authz.Code_persist "llm-seed";
       match args with
       | [ Pricklypear_lisp.Ast.VStr requirement ] ->
           Agent_tools.llm_seed t ~requirement ()

@@ -467,8 +467,9 @@
    (inline borge/bumpers.borg)
   )
  (section agent-native
+  (* agent note (|2026-12-05 status reconcile: all six sections of borge/agent-native.borg (identities, rooms, wake-loop, tool-loop, push, glochid-pairing) are implemented and verified by libs/agent/test/agent_native_test.ml (Pricklypear_lisp evaluation suite) + tests/pp_agent_native_pins.ml.|) *)
   (doc "Book chapter — agent-native: server-resident agent identities (bot users) that wake on cron, work member-gated data.s rooms, act through the prim seam under their own identity, and push via ntfy; glochid (glochid.borg) is the local counterpart. Milestones M1-M5, M1 shipped 2026-09-03. Full text inlined from borge/agent-native.borg")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -566,7 +567,8 @@
         values, four edit verbs as data, three-tier vocabulary, renderer
         dialects (html / ansi / scene) with drift-as-rendering proof.
         Full text inlined from borge/pads.borg.")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All 7 subsections of borge/pads.borg#pads-contract implemented in libs/pads/lib.pp (+ variadic &rest defmacro in lisp/lib/eval.ml) and verified by image/test/pads_contract_test.ml, lisp/test/eval_test.ml, and tests/pp_pads_contract_test.ml; borge lint pp exits 0.|) *)
   (execution
    (scope m1)
    (kind code))
@@ -701,8 +703,9 @@
   (inline borge/songs.borg)
  )
  (section ukulele
+  (* agent note (|2026-12-05 status reconcile: all 15 sections of borge/ukulele.borg (M1-M6: thesis, geometry, shape-space, naming, neighborhood, moves, styles, proximity, solo-arrangement, drills, local-first, corpus, faces, non-goals, sequencing) are implemented in libs/uke/lib.pp and verified by libs/uke/test/uke_test.ml + tests/pp_uke_mechanism.ml.|) *)
   (doc "Book chapter — ukulele theory as a mechanism: reentrant tuning geometry, exact shape enumeration, reverse naming of a fret vector as ALL its interpretations, a finite named move grammar for next-chord suggestions, style profiles as weightings (jazz reharmonizes functions, math rock transforms shapes), string-proximity voice leading, solo chord-melody arrangement as a joint melody/harmony search with cross-key reconciliation and tab output, generated formby/fingerstyle/legato drills, and songbook-derived transition priors; companion to songs, which owns the instrument-free pitch algebra")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))
@@ -918,7 +921,7 @@
  )
  (section authz-matrix
   (doc "Book chapter — one permission model for the OCaml layer: identity classes, the per-surface enforcement matrix, the authz.ml capability-table proposal and its behavior-preserving migration order. Full text inlined from borge/authz-matrix.borg.")
-  (status in-progress)
+  (status implemented)
   (execution
    (scope m1)
    (kind code))

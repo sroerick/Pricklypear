@@ -73,34 +73,12 @@ let merge3_hook ~(base : string) ~(ours : string) ~(theirs : string) :
   | _ ->
       Error [ "body is not a parseable AST; three-way merge unavailable" ]
 
-(** Branch-owner authorization (i-1787970640, spec branching.personal-
-    workspace): a session with username U (admin = t.is_admin || U =
-    "admin") may target a branch owner O iff O = U or the session is
-    admin. Agent users are named "<parent>/agent" and work in the
-    parent-owned <parent>/agent workshop branch, so their tenant is the
-    parent username.
-
-    ADMIN RECHECK (2026-10 security pass): the admin arm reads
-    Prims_db_common.is_verified_admin — the raw flag plus a live
-    users.is_admin re-check — because the jobs runner / loopback REPL
-    evaluate on the SHARED BOOT SESSION whose t.is_admin is permanently
-    boot-derived (true on prod) while manifest.username flips to the
-    submitter. With the raw flag, any submitted job could checkout ANY
-    tenant's garden. The U="admin" textual fallback is KEPT: it is the
-    documented rule and the bootstrap valve (users row exists from
-    bootstrap_admin_if_empty on real boots; no-DB tests exercise it). *)
+(** Branch-owner authorization (spec §4.2): delegates to the unified
+    [Authz.authorize_owner] rule (DB-verified admin or no-DB ["admin"]
+    bootstrap valve when not delegated; own namespace or agent's parent
+    tenant; blank/anonymous fail closed). *)
 let branch_owner_authorized (t : t) (owner : string) : bool =
-  let u = t.manifest.username in
-  if Prims_db_common.is_verified_admin ~t () || u = "admin" then true
-  else
-    let tenant =
-      let suffix = "/agent" in
-      let n = String.length u and m = String.length suffix in
-      if n > m && String.sub u (n - m) m = suffix then
-        String.sub u 0 (n - m)
-      else u
-    in
-    owner = u || owner = tenant
+  Authz.authorize_owner t owner
 
 (** Read-side rule (i-1787970640 residue, 09-10): system/* is the shared
     defaults tree every session inherits from, so its code is public to
@@ -198,10 +176,7 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
              "per-user can merge into their own branches freely" sync
              path), but another tenant's garden is denied — it would
              copy their code into readable merge results. *)
-          if (tgt_owner = "system")
-             && not (Prims_db_common.is_verified_admin ~t ()
-                     || t.manifest.username = "admin")
-          then
+          if (tgt_owner = "system") && not (Authz.is_admin_or_bootstrap t) then
             (Pricklypear_lisp.Ast.VStr
                           "denied: admin-only merge to system branch")
           else if not (branch_readable t src_owner) then
@@ -382,11 +357,27 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
         let () = notice_route ~path:route_path ~handler ~standalone in
         (Pricklypear_lisp.Ast.VStr route_path))
   in
+  let check_route_class op =
+    match Authz.identity_class_of_session t with
+    | Authz.Anonymous ->
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error
+                (op, "denied for anonymous", "denied")))
+    | Authz.Factory_build | Authz.Factory_review ->
+        raise
+          (Pricklypear_lisp.Ast.Interp_error
+             (Pricklypear_lisp.Ast.Prim_error
+                (op, "factory identities cannot persist code", "denied")))
+    | Authz.Admin | Authz.Self_human | Authz.Self_agent
+    | Authz.Delegated | Authz.Tenant ->
+        (* Delegated/tenant routes stay in-memory only (register_route_checked
+           skips Store.register_route when restricted t). *)
+        ()
+  in
   Primitives.register_server_only tbl "route"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("route", "denied for anonymous", "denied"))))
-      else
+      check_route_class "route";
         match args with
         | [ Pricklypear_lisp.Ast.VStr route_path;
             Pricklypear_lisp.Ast.VStr handler ] ->
@@ -440,9 +431,7 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
   (* (public-route path handler ['standalone]) sugar *)
   Primitives.register tbl "public-route"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("public-route", "denied for anonymous", "denied"))))
-      else
+      check_route_class "public-route";
         match args with
         | [ Pricklypear_lisp.Ast.VStr route_path;
             Pricklypear_lisp.Ast.VStr handler ] ->
@@ -518,9 +507,12 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
      anonymous sessions. See branching.unbind spec. *)
   Primitives.register tbl "unbind"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("unbind", "denied for anonymous", "denied"))))
-      else
+      match Authz.authorize t ~capability:Authz.Branch_push () with
+      | Error msg ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("unbind", msg, "denied")))
+      | Ok () ->
         (* i-1787970640: the current branch's owner must pass the
            branch-owner rule (delete_function already refuses system/main
            and the prim refuses anonymous). *)
@@ -554,9 +546,12 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
      be synced). Same branch-owner rule as unbind. *)
   Primitives.register tbl "prune-synced"
     (fun args ->
-      if t.manifest.username = "anonymous" then
-        (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("prune-synced", "denied for anonymous", "denied"))))
-      else
+      match Authz.authorize t ~capability:Authz.Branch_push () with
+      | Error msg ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("prune-synced", msg, "denied")))
+      | Ok () ->
         (match args with
          | [] ->
              let cur_owner, _cur_name =
@@ -859,12 +854,8 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
                             branch_ref owner)
                      else ()
                  | None ->
-                     (* no users row (bootstrap image): the admin textual
-                        valve only, the same fallback the family keeps *)
-                     if
-                       u <> "admin"
-                       && not (Prims_db_common.is_verified_admin ~t ())
-                     then
+                     (* no users row (bootstrap image): unified admin/bootstrap valve *)
+                     if not (Authz.is_admin_or_bootstrap t) then
                        deny
                          (Printf.sprintf
                             "denied: branch %s is owned by %s"
@@ -1421,8 +1412,7 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
               (if owner = "system" then
                  (* spec: system/* targets are ADMIN-ONLY; promote-to-main
                     stays the gated main path for whole sets *)
-                 if u = "admin" || Prims_db_common.is_verified_admin ~t () then
-                   ()
+                 if Authz.is_admin_or_bootstrap t then ()
                  else deny "system/* targets are admin-only"
                else
                  (* authorization BEFORE any branch lookup (fork rule: a
@@ -1457,12 +1447,8 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
                             target_ref owner)
                      else ()
                  | None ->
-                     (* no users row (bootstrap image): the admin textual
-                        valve only, the same fallback the family keeps *)
-                     if
-                       u <> "admin"
-                       && not (Prims_db_common.is_verified_admin ~t ())
-                     then
+                     (* no users row (bootstrap image): unified admin/bootstrap valve *)
+                     if not (Authz.is_admin_or_bootstrap t) then
                        deny
                          (Printf.sprintf "denied: branch %s is owned by %s"
                             target_ref owner)
@@ -1644,8 +1630,7 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
                 (raise (Pricklypear_lisp.Ast.Interp_error (Pricklypear_lisp.Ast.Prim_error ("branch/ingest", why, "failed"))))
               in
               (if owner = "system" then
-                 if u = "admin" || Prims_db_common.is_verified_admin ~t () then
-                   ()
+                 if Authz.is_admin_or_bootstrap t then ()
                  else deny "system/* targets are admin-only"
                else
                  match Auth_store.get_user_by_username t.store u with
@@ -1675,10 +1660,7 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
                             target_ref owner)
                      else ()
                  | None ->
-                     if
-                       u <> "admin"
-                       && not (Prims_db_common.is_verified_admin ~t ())
-                     then
+                     if not (Authz.is_admin_or_bootstrap t) then
                        deny
                          (Printf.sprintf "denied: branch %s is owned by %s"
                             target_ref owner)
@@ -1830,13 +1812,19 @@ let register ~(hooks : hooks) (t : t) (tbl : Primitives.t) : unit =
   in
   Primitives.register tbl "bench"
     (fun args ->
-      match args with
-      | [ Pricklypear_lisp.Ast.VStr s ] -> bench_run s 1000
-      | [ Pricklypear_lisp.Ast.VStr s; Pricklypear_lisp.Ast.VInt n ] ->
-          bench_run s (Int64.to_int n)
-      | _ ->
-          (Pricklypear_lisp.Ast.VStr
-               "bench: need (bench expr-string [iterations])"));
+      match Authz.authorize t ~capability:Authz.Bench () with
+      | Error msg ->
+          raise
+            (Pricklypear_lisp.Ast.Interp_error
+               (Pricklypear_lisp.Ast.Prim_error ("bench", msg, "denied")))
+      | Ok () ->
+          (match args with
+           | [ Pricklypear_lisp.Ast.VStr s ] -> bench_run s 1000
+           | [ Pricklypear_lisp.Ast.VStr s; Pricklypear_lisp.Ast.VInt n ] ->
+               bench_run s (Int64.to_int n)
+           | _ ->
+               (Pricklypear_lisp.Ast.VStr
+                    "bench: need (bench expr-string [iterations])")));
 
   (* Private prim used by the with-transaction special form in eval.ml.
      NOT USER-VISIBLE: it's looked up under name __with_transaction__ by

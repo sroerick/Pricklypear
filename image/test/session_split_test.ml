@@ -128,9 +128,31 @@ let test_control_prim_guards_through_seam () =
    | v ->
        Alcotest.fail (Printf.sprintf "route-visibility: expected (), got %s"
            (Pricklypear_lisp.Reader.pp_value v)));
-  (* bench: runs the compiled loop through eval_state.prims/env from
-     inside the control-prims module (hooks seam never blocks eval) *)
+  (* bench: denied for anonymous (authz-matrix §4.7); runs on an
+     authenticated session through eval_state.prims/env from inside
+     the control-prims module (hooks seam never blocks eval). *)
   (match eval_value t "(bench \"(+ 1 1)\" 3)" with
+   | exception Ast.Interp_error (Ast.Prim_error ("bench", _, "denied")) -> ()
+   | v ->
+       Alcotest.fail
+         (Printf.sprintf "bench (anon): expected denial, got %s"
+            (Pricklypear_lisp.Reader.pp_value v)));
+  let authed =
+    let store =
+      Pricklypear_image_lib.Store.make
+        ~cfg:(Pricklypear_image_lib.Store.config_from_env ())
+        ~branch_id:main_id ()
+    in
+    let manifest =
+      Pricklypear_common.Manifest.make
+        ~user_id:"tester" ~username:"tester" ~branch_id:main_id
+        ~branch_name:"tester/personal"
+        ~boot_mode:Pricklypear_common.Manifest.Boot_on_connect
+        ~image_version:"test" ()
+    in
+    S.make ~manifest ~store ()
+  in
+  (match eval_value authed "(bench \"(+ 1 1)\" 3)" with
    | Ast.VFloat f -> Alcotest.(check bool) "bench returns a microsecond float"
        true (f >= 0.0)
    | _ -> Alcotest.fail "bench: expected VFloat")

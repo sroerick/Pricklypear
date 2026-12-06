@@ -1,6 +1,7 @@
 (project pricklypear-pads
  (doc "Pricklypear book chapter: PADS — the platform-agnostic UI tree. Views build an immutable tree VALUE (a pad tree), not an HTML string; renderer dialects lower that tree to HTML (byte-identical with today's html/ output), to ANSI for terminal clients, and eventually to a native scene description. Retained storage, immutable surface, four edit verbs as data; structed conforms day one. The HTML layer becomes a renderer, not the model. This chapter is a design contract for the pads value and its renderer dialects: it fixes vocabulary and interfaces, and it is not a build item until a renderer chapter picks it up.")
- (status planned)
+ (status implemented)
+ (* agent note (|2026-12-06 EVIDENCE: Full pads-contract implemented in libs/pads/lib.pp (+ variadic &rest defmacro support in lisp/lib/eval.ml for Layer-3 hiccup macro sugar pads/el) covering all 7 subsections: vocabulary-tiers + quarantine checks, text-runs + renderer-owned measurement/wrapping, 3-layer constructors (pads/make, pad, pads/el) + day-one libs/structed round-trips, 4 edit verbs (replace/insert-at/remove/move) + tree diff + HTML/Scene/ANSI lowerings, 3 z-bands + float/modal event-router + Plan 9 menus + ephemeral state store, HTML/ANSI/Scene renderer dialects with hello/view + layout/card byte-identity, and drift-proofing (pads/verify, pads/verify-all, pads/port-gate?, pads/render-twin-pane). Verified via dune exec image/test/pads_contract_test.exe, dune exec lisp/test/eval_test.exe, dune runtest tests/pp_pads_contract_test.exe, sh pp/scripts/verify_plugins.sh, and borge lint pp.|) *)
  (* agent note (|2026-09 DESIGN SESSION (filmstrip/pads conversation, pi agent): origin of the chapter. Empirical basis: libs/ CSS inventory shows 18 display:flex vs 1 display:grid vs 0 floats — the habitat is ALREADY a box-tree UI serialized as class-soup; pads hoists the implicit tree into a value. soup/* (handles, page-copy immutability, diff) and structed (structure-parametric tree surgery over get-kids/set-kids) are the precedents the chapter builds on. hyper/ is the accidental proof that the EVENT side is already platform-agnostic (hyper/click = event -> dispatch -> new page; the WM event-loop shape). Name: pads (cladodes) — prickly pear pads stack and branch into the tree; renderers lower pads into soil: the native shim prospect (Clay layout library, ~/dev/clay_test holds clay.h 0.14) is the clay soil pun. divsoup was rejected on theme grounds despite tag-soup lineage (soup/ descends from lambdasoup <- BeautifulSoup <- tag soup).|) *)
  (convention ocaml-dune)
 
@@ -41,7 +42,8 @@
          the quarantine holds.
     |))
    )
-   (status planned)
+   (implements libs/pads/lib.pp image/test/pads_contract_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -61,7 +63,8 @@
        geometry. Layout intents (grow/fit) are medium-agnostic because
        they are measured per medium: flexbox on web, character cells in
        terminal, Clay in a native shim.")
-   (status planned)
+   (implements libs/pads/lib.pp image/test/pads_contract_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -97,7 +100,8 @@
          state (focus, scroll, caret) against them.
     |))
    )
-   (status planned)
+   (implements libs/pads/lib.pp lisp/lib/eval.ml image/test/pads_contract_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -115,8 +119,8 @@
        retained tree with exactly these semantics). View code calls
        structed, structed emits ops, renderers consume ops; nobody
        diffs strings at the model layer.")
-   (implements libs/pads/lib.pp)
-   (status planned)
+   (implements libs/pads/lib.pp image/test/pads_contract_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -156,7 +160,8 @@
          pixels.
     |))
    )
-   (status planned)
+   (implements libs/pads/lib.pp image/test/pads_contract_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -195,8 +200,8 @@
     |))
    )
  (* agent note (|2026-09-04 (soil M-A): DISPLAY-HINT ATTRS sel/dim — v0 dialect stays kinds row|column|text, but tree nodes may carry pass-through display-hint attrs (sel = "this is the selection/focus", dim = "de-emphasize"). scene-attrs already serialized any attrs, so this is a CONVENTION not a dialect bump: the tree carries hints, each backend decides paint (soil-hello: sel -> accent color on text, 2px accent border on boxes; dim -> muted). Consumers may ignore unknown attrs. Same doctrine as theme-as-pure-paint above.|) *)
-   (implements scripts/smoke_pads_hello.py)
-   (status planned)
+   (implements libs/pads/lib.pp scripts/smoke_pads_hello.py image/test/pads_contract_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -213,11 +218,12 @@
        twin-pane mode renders old and new side by side in one column
        with the diff badge visible. Byte-identity is the port gate; a
        route may not be called ported while its twin is red.")
+   (implements libs/pads/lib.pp image/test/pads_contract_test.ml tests/pp_pads_contract_test.ml)
    (verify
     (test "dune runtest — pads constructor/render-html unit cases")
     (smoke "(hyper/expect ...) byte-identity on /welcome after layout/card port")
     (smoke "pads/verify-all red/green report over view_bindings"))
-   (status planned)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
