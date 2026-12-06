@@ -561,6 +561,12 @@ let launch (env : route_env) (page_fn : Session.t -> unit) : unit =
     params ride the request record. No route pins — the kernel owns
     the /book namespace dispatch (spec keeps its /book route pin for
     the unbound-book fallback below). *)
+(** habitat-book/document-subtypes: shared read projection over a stored
+    NoteDocument or BorgeDocument row via [Document_subtype.view]. *)
+let project_document_view ?(path = "") ?(kind = "") (row_json : string) :
+    (Document_subtype.view, string) result =
+  Document_subtype.project_row_json ~path ~kind row_json
+
 let launch_book_handler (env : route_env) (handler : string) : unit =
   launch env (fun session ->
       let request : Session.request =
@@ -603,7 +609,10 @@ let post_book_eval_example (env : route_env) (session : Session.t) : unit =
     text_response reqd ~status ~content_type:"text/plain" msg
   in
   if row_path = "" then fail "path required"
-  else if not (String.starts_with ~prefix:"data.book." row_path) then
+  else if
+    Document_subtype.classify_path row_path <> Some Document_subtype.Borge_subtype
+    || not (String.starts_with ~prefix:"data.book." row_path)
+  then
     fail "not a book row path"
   else
     match Crud.tree_get (Session.store session) ~path:row_path () with

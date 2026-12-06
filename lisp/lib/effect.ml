@@ -173,6 +173,7 @@ let pure_prims = [
   "media-url";       (* builds /media/<id> string; no store read *)
   "garden-welcome";  (* reads $GARDEN_DIR/welcome.md at call time; no store *)
   "public-board-tiles";  (* pure markup from caller-supplied [title state] pairs *)
+  "doc/classify"; "doc/assert-note-writable"; "doc/view";  (* pure document-subtype contract *)
   (* prims_pure shared-catalog extras + hypermedia harness (2026-09-10
      boot-assertion catch): string/list utils, request-body shaping,
      soup/* in-memory DOM ops, impact session-memory queue writes. *)

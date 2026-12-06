@@ -1749,6 +1749,9 @@ let upsert_hier (conn : Store_db.conn) ~(path : string) ~(kind : string)
   else if not (valid_path path) then
     (Error ("upsert_hier: invalid path labels: " ^ path))
   else
+    match Document_subtype.refuse_note_write_on_body ~path ~kind ~type_name ~body_json with
+    | Error msg -> Error ("upsert_hier: " ^ msg)
+    | Ok () ->
     match parse_body_json body_json with
     | Error e -> (Error e)
     | Ok body ->

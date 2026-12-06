@@ -837,6 +837,12 @@ type datum_write =
 let create_outcome
     (store : Store.t) ~(type_name : string) ~(fields_json : string)
     ~(author : string) : datum_write =
+  match
+    Document_subtype.refuse_note_write_on_body ~path:"" ~kind:"datum"
+      ~type_name ~body_json:fields_json
+  with
+  | Error msg -> W_rejected msg
+  | Ok () ->
   let reject = check_type_fields store ~type_name ~fields_json in
   match reject with
   | Some msg -> (W_rejected msg)
@@ -883,6 +889,12 @@ let create
 let update_outcome
     (store : Store.t) ~(type_name : string) ~(id : string)
     ~(fields_json : string) ~(caller : string) : datum_write =
+  match
+    Document_subtype.refuse_note_write_on_body ~path:"" ~kind:"datum"
+      ~type_name ~body_json:fields_json
+  with
+  | Error msg -> W_rejected msg
+  | Ok () ->
   let reject = check_type_fields store ~type_name ~fields_json in
   match reject with
   | Some msg -> (W_rejected msg)
@@ -2439,6 +2451,11 @@ let emit_tree_write ~(caller : string) ~(target : string) ~(outcome : string)
 let tree_upsert_outcome (store : Store.t) ~(path : string) ~(kind : string)
     ~(type_name : string) ~(body_json : string) ~(author : string)
     : (string, string) result =
+  match
+    Document_subtype.refuse_note_write_on_body ~path ~kind ~type_name ~body_json
+  with
+  | Error msg -> Error msg
+  | Ok () ->
   if kind = "datum" then
     (* Datum node: run the same typed-boundary validation as create/update,
        then write via Tree_store.upsert_datum (path-explicit; generates an
