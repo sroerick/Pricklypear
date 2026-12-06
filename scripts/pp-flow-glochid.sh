@@ -44,5 +44,5 @@ if [ -n "${GLOCHID_HABITAT_URL:-${PP_URL:-}}" ]; then
 fi
 
 # shellcheck disable=SC2086
-echo "$BRIEF" | "$BIN" $PP_FLAG --once
+printf '%s\n' "$BRIEF" | "$BIN" $PP_FLAG --once
 exit $?

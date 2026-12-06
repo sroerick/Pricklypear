@@ -48,6 +48,7 @@ type server_state = {
   on_msg : Provider.message -> unit;
   on_run_msg :
     (card:string -> session_id:string -> Provider.message -> unit) option;
+  active_runs : (string, unit) Hashtbl.t;
 }
 
 (** filmstrip-shell host seam #3 (borge/glochid.borg): thread the client's
@@ -297,6 +298,8 @@ let handle_run_submit (env : Eio_unix.Stdenv.base) (sw : Eio.Switch.t)
       if resume_id = "" then Error (`Bad_request, "missing session id")
       else if not (Sessions.safe_id resume_id) then
         Error (`Bad_request, "bad session id")
+      else if Hashtbl.mem st.active_runs resume_id then
+        Error (`Conflict, "session already running")
       else if Sessions.terminal resume_id then
         Error (`Conflict, "session already terminal")
       else
@@ -334,19 +337,26 @@ let handle_run_submit (env : Eio_unix.Stdenv.base) (sw : Eio.Switch.t)
           ~model:(fun () -> (!(st.cfg)).Provider.model)
           run_sess
       in
+      Hashtbl.replace st.active_runs sid ();
       Eio.Fiber.fork ~sw (fun () ->
-          let outcome =
-            try
-              Loop.run ~env ~sw ~host:(Runtime.loop_host st.rt) ~cfg:!(st.cfg)
-                ~complete:st.complete ~max_turns:(Config.max_turns ())
-                ~on_event:(fun _ -> ()) ~on_msg run_history prompt
-            with exn -> Error (Printexc.to_string exn)
-          in
-          match outcome with
-          | Ok () ->
-              let summary = last_assistant_text !run_history in
-              Sessions.mark_done ~summary h Sessions.Succeeded
-          | Error e -> Sessions.mark_done ~summary:e h Sessions.Failed);
+          Fun.protect
+            ~finally:(fun () -> Hashtbl.remove st.active_runs sid)
+            (fun () ->
+              let outcome =
+                try
+                  Loop.run ~env ~sw ~host:(Runtime.loop_host st.rt)
+                    ~cfg:!(st.cfg) ~complete:st.complete
+                    ~max_turns:(Config.max_turns ())
+                    ~on_event:(fun _ -> ()) ~on_msg run_history prompt
+                with
+                | Eio.Cancel.Cancelled _ as e -> raise e
+                | exn -> Error (Printexc.to_string exn)
+              in
+              match outcome with
+              | Ok () ->
+                  let summary = last_assistant_text !run_history in
+                  Sessions.mark_done ~summary h Sessions.Succeeded
+              | Error e -> Sessions.mark_done ~summary:e h Sessions.Failed));
       respond_json reqd ~status:`Accepted
         (`Assoc
           [ ("session_id", `String sid)
@@ -415,6 +425,7 @@ let serve ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t)
       sess;
       on_msg;
       on_run_msg;
+      active_runs = Hashtbl.create 16;
     }
   in
   (* llm-config host prims for the Nopales settings/chat surfaces

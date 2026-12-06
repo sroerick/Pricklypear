@@ -277,7 +277,8 @@ let list_expr ~(typ : string) ~(n : int) : string =
     session-is-the-run / glochid-runner: glochid posts progress comments
     through the bridge; transitions stay executor-owned). *)
 let comment_add_expr ~(card : string) ~(body : string) : string =
-  remote "todo/comment/add" [ q card; q body ]
+  remote "todo/comment/add"
+    [ q card; q (Pricklypear_common.Runner_hygiene.redact body) ]
 
 (** Post one turn-boundary progress comment for [card] / [session_id] if
     [m] carries an assistant milestone summary. Fail-soft: returns [Ok ()]
@@ -290,11 +291,12 @@ let post_progress ~(env : Eio_unix.Stdenv.base) ~(card : string)
     match Sessions.progress_summary m with
     | None -> Ok ()
     | Some txt ->
+        let clean = Pricklypear_common.Runner_hygiene.redact txt in
         let prefix =
           if session_id = "" then "glochid: "
           else Printf.sprintf "glochid[%s]: " session_id
         in
-        let expr = comment_add_expr ~card ~body:(prefix ^ txt) in
+        let expr = comment_add_expr ~card ~body:(prefix ^ clean) in
         (match eval env expr with
          | Ok _ -> Ok ()
          | Error e -> Error e)

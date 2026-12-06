@@ -712,6 +712,8 @@ let test_pp_flow_glochid_runner () =
   let comments = ref [] in
   let submitted_card = ref "" in
   let status_polls = ref 0 in
+  let fail_status_polls = ref false in
+  let never_terminal = ref false in
 
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -784,43 +786,48 @@ let test_pp_flow_glochid_runner () =
                   ("status", `String "running");
                 ])
         | `GET, "/runs/status" ->
-            let query_id =
-              match String.index_opt target '?' with
-              | Some i ->
-                  let q = String.sub target (i + 1) (String.length target - i - 1) in
-                  (match String.split_on_char '=' q with
-                   | [ "id"; v ] -> v
-                   | _ -> "")
-              | None -> ""
-            in
-            if query_id <> session_id then
-              send_json reqd `OK
-                (`Assoc
-                  [
-                    ("session_id", `String query_id);
-                    ("card", `String card_id);
-                    ("status", `String "running");
-                    ("terminal", `Bool false);
-                    ("summary", `String "");
-                  ])
-            else begin
-              incr status_polls;
-              let term = !status_polls >= 1 in
-              send_json reqd `OK
-                (`Assoc
-                  [
-                    ("session_id", `String session_id);
-                    ("card", `String card_id);
-                    ("status", `String (if term then "succeeded" else "running"));
-                    ("terminal", `Bool term);
-                    ( "summary",
-                      `String
-                        (if term then
-                           "implemented feature\nEVIDENCE: dune build ok\nDESTINATION: LOGIC-REVIEW"
-                         else "") );
-                    ("lease", `String !lease_str);
-                  ])
-            end
+            if !fail_status_polls then
+              let headers = Httpun.Headers.of_list [ ("content-length", "0") ] in
+              Httpun.Reqd.respond_with_string reqd
+                (Httpun.Response.create ~headers `Internal_server_error) ""
+            else
+              let query_id =
+                match String.index_opt target '?' with
+                | Some i ->
+                    let q = String.sub target (i + 1) (String.length target - i - 1) in
+                    (match String.split_on_char '=' q with
+                     | [ "id"; v ] -> v
+                     | _ -> "")
+                | None -> ""
+              in
+              if query_id <> session_id then
+                send_json reqd `OK
+                  (`Assoc
+                    [
+                      ("session_id", `String query_id);
+                      ("card", `String card_id);
+                      ("status", `String "running");
+                      ("terminal", `Bool false);
+                      ("summary", `String "");
+                    ])
+              else begin
+                incr status_polls;
+                let term = (not !never_terminal) && !status_polls >= 1 in
+                send_json reqd `OK
+                  (`Assoc
+                    [
+                      ("session_id", `String session_id);
+                      ("card", `String card_id);
+                      ("status", `String (if term then "succeeded" else "running"));
+                      ("terminal", `Bool term);
+                      ( "summary",
+                        `String
+                          (if term then
+                             "implemented feature\nEVIDENCE: dune build ok\nDESTINATION: LOGIC-REVIEW"
+                           else "") );
+                      ("lease", `String !lease_str);
+                    ])
+              end
         | `POST, "/api/eval" ->
             let b = read_body reqd in
             let expr = json_assoc_str (body_obj_of_str b) "expr" "" in
@@ -928,7 +935,59 @@ let test_pp_flow_glochid_runner () =
       Alcotest.(check string) "card advanced to LOGIC-REVIEW" "LOGIC-REVIEW" !card_state;
       Alcotest.(check string) "claim lease released after write-back" "" !card_assignee;
       Alcotest.(check bool) "evidence comment posted on write-back" true
-        (List.exists (fun s -> contains_sub s "dune build ok") !comments))
+        (List.exists (fun s -> contains_sub s "dune build ok") !comments);
+
+      (* 4) Malformed lease timestamps do not trigger arithmetic errors *)
+      card_assignee := "glochid:bad-ts@not_digits[0]";
+      let rc_malformed_glochid =
+        run_cmd (Printf.sprintf "--claim --runner glochid %s" card_id)
+      in
+      Alcotest.(check int) "malformed glochid lease ts reclaims cleanly" 0
+        rc_malformed_glochid;
+      card_assignee := "executor:badpid@not_digits";
+      let rc_malformed_exec = run_cmd (Printf.sprintf "--claim %s" card_id) in
+      Alcotest.(check int) "malformed executor lease reclaims cleanly" 0
+        rc_malformed_exec;
+
+      (* 5) Consecutive /runs/status poll failures abort cleanly *)
+      let run_env_cmd env_prefix args =
+        let proc_mgr = Eio.Stdenv.process_mgr env in
+        let full_cmd =
+          Printf.sprintf
+            "PP_URL=%s PP_TOKEN=tok-test PP_USER=alice GLOCHID_URL=%s PP_FLOW_LOG_DIR=%s %s sh %s %s >/dev/null 2>&1"
+            (Filename.quote base_url) (Filename.quote base_url)
+            (Filename.quote log_dir) env_prefix (Filename.quote flow_sh) args
+        in
+        Eio.Switch.run (fun child_sw ->
+            let p =
+              Eio.Process.spawn ~sw:child_sw proc_mgr [ "/bin/sh"; "-c"; full_cmd ]
+            in
+            match Eio.Process.await p with
+            | `Exited c -> c
+            | `Signaled _ -> 128)
+      in
+      card_assignee := "";
+      card_state := "CODE";
+      fail_status_polls := true;
+      let rc_poll_err =
+        run_env_cmd "PP_FLOW_GLOCHID_POLL_SLEEP=0.05 PP_FLOW_GLOCHID_POLL_MAX_ERRS=3"
+          (Printf.sprintf "--run --runner glochid %s" card_id)
+      in
+      fail_status_polls := false;
+      Alcotest.(check bool) "consecutive /runs/status errors exit non-zero" true
+        (rc_poll_err <> 0);
+
+      (* 6) Wall-clock timeout aborts non-terminal /runs/status polling *)
+      card_assignee := "";
+      card_state := "CODE";
+      never_terminal := true;
+      let rc_poll_timeout =
+        run_env_cmd "PP_FLOW_GLOCHID_POLL_SLEEP=0.05 PP_FLOW_GLOCHID_TIMEOUT=1"
+          (Printf.sprintf "--run --runner glochid %s" card_id)
+      in
+      never_terminal := false;
+      Alcotest.(check bool) "poll timeout exits non-zero" true
+        (rc_poll_timeout <> 0))
 
 let () =
   Alcotest.run "workstreams"
