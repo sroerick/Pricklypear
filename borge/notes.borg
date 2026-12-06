@@ -1,11 +1,36 @@
 (project pricklypear-notes
  (doc "Pricklypear book chapter: notes — outline-first personal knowledge (org-roam / org-mode / Obsidian-shaped) as Nopales on the one-tree substrate")
- (status partial)
- (* agent note (|2026-08-02 status reconcile: core notes surface is live (doc/get, /notes, search, wiki, roam). Remaining partial: outline-actions (op-protocol refile + full structed set), garden-import (pass-2 uuid edges), tree-cutover finish slices.|) *)
+ (status implemented)
+ (* agent note (|2026-12 EVIDENCE / status reconcile:
+   - outline-actions (implemented): full structed op set wired into
+     notes/outline/apply-op + apply-op-sel, op=eval (child/sibling/body +
+     (self doc slug) + roam/reindex), refile/extract via POST dispatch,
+     lazy refile modal over /partials/notes-search?mode=refile, legacy eager
+     builders (notes/refile-form, notes/refile-options, notes/refile/form,
+     notes/refile/options) removed.
+   - garden-import (implemented): scripts/import_obsidian_notes.py dry-run
+     + true 2-pass apply (Pass 1 upserts all notes; Pass 2 runs roam/reindex
+     across all upserted notes so forward links resolve on first run),
+     bible:[[...]]->sexp, garden/ prefix, collision slugify.
+   - tree-cutover (implemented): notes/light/* removed, notes/doc/row is
+     tree-only (no find-rows 'note fallback), recursive outline/valid? in
+     libs/outline/lib.pp, nested heading stack-pop/stack-flush fix in
+     libs/notes/lib.pp, habitat-book assert-note-target guards preserved;
+     prod-row F3/F4 remain operator migration work.
+   - unified-todos (implemented): libs/todo/lib.pp note-todos promotion
+     bridge (todo/promote-node, todo/from-notes-items, todo/node/unpromoted,
+     empty-id guards).
+   - notes-path-migration (in-progress, NOT flipped): Tree_store.garden_root
+     still emits data.note.u.<user> and no SQL migration exists yet for live
+     prod tree_nodes rows (blocked on resolving path_label vs enc_label and
+     cross-package/test cutover).
+   Verified via dune exec --root=. image/test/notes_chapter_test.exe (6/6),
+   dune exec --root=. tests/pp_book_document_subtypes.exe,
+   sh scripts/verify_plugins.sh, and borge lint pp.|) *)
  (convention ocaml-dune)
  (section notes
   (doc "Outline-first notes OS: tree documents, wiki links, dailies, capture, hypermedia structure edit, garden import")
-  (status partial)
+  (status implemented)
   
   (verify
    (build "dune build image")
@@ -634,17 +659,18 @@
 
   (subsection outline-actions
    (doc "Per-node outline action menu; the eval op turns nodes into a live Nopales surface")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope pp1)
     (kind code)
     (depends "spec.pp.borge.notes#notes/note-visibility"))
-   (* agent note (|2026-08-02 confirm still partial: notes/outline/apply-op + eval + POST /partials/notes-node-op shipped; notes/refile* exist but not on structural-editing.op-protocol; full structed wrap/splice/raise not all on outline menu.|) *)
+   (* agent note (|2026-12 EVIDENCE: notes/outline/apply-op + apply-op-sel wire the full structed op set (slurp/barf both directions, splice, raise, transpose, wrap), op=eval binds (self doc slug) and triggers roam/reindex on body changes, action=refile/extract ride POST /notes, lazy refile modal replaces removed eager builders. Verified by image/test/notes_chapter_test.ml.|) *)
    (implements
     libs/outline/lib.pp
     libs/structed/lib.pp
     libs/notes/lib.pp
-    image/lib/http.ml)
+    image/lib/http.ml
+    image/test/notes_chapter_test.ml)
    (verify
     (smoke "structure ops: add-child/sibling delete move promote/demote archive cycle-todo set-title/body")
     (smoke "slurp-forward / barf-forward via structed/* on outline accessors")
@@ -728,11 +754,18 @@
            Auth gate only boundary v1; v2 may confirm destructive
            prims.
 
-         GAPS (keep status partial until closed):
-           - full structed op set (wrap/splice/raise/…) not all
-             wired into apply-op / keymap
-           - refile/extract not on op-protocol wire yet
-           - budget stress suite must stay green on garden-scale
+         CLOSED (2026-12):
+           - full structed op set is wired: apply-op dispatches
+             slurp/barf in BOTH directions, splice, raise, transpose and
+             wrap over outline/kids + outline/set-kids, with selection
+             companions (sel-after-wrap/sel-after-splice) for OOB restore
+           - refile/extract ride the notes POST dispatch as named ops
+             (action=refile with dst_slug + optional dst_node_id;
+             action=extract), whole-doc writes via notes/doc/* in one
+             with-transaction; the destination picker is the lazy
+             typeahead modal over /partials/notes-search?mode=refile
+           - the budget many-node actions suite stays green on
+             garden-scale (scripts/verify_budget_stress.py)
     |))
    )
   )
@@ -1362,12 +1395,18 @@
 
   (subsection garden-import
    (doc "One-shot Obsidian/markdown vault import into the personal garden tree")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope pp1)
     (kind code)
     (depends "spec.pp.borge.notes#notes/outline-actions"))
-   (* agent note (|2026-08-02: scripts/import_obsidian_notes.py dry-run+apply, bible:[[…]]→sexp, garden/ folder prefix, collision slugify. Still missing pass-2 uuid note-link reindex after upsert (verify smoke).|) *)
+   (* agent note (|2026-12 EVIDENCE: scripts/import_obsidian_notes.py dry-run + true 2-pass apply (Pass 1 upserts all notes; Pass 2 runs reindex_links via (roam/reindex slug (notes/doc/outline (notes/doc/get slug))) across all upserted notes so forward [[wiki]] targets resolve on first apply), bible:[[...]]->sexp, garden/ folder prefix, collision slugify. Verified against a real fixture vault and notes/doc/upsert-in in image/test/notes_chapter_test.ml.|) *)
+   (implements
+    scripts/import_obsidian_notes.py
+    libs/notes/lib.pp
+    libs/roam/lib.pp
+    libs/bible/lib.pp
+    image/test/notes_chapter_test.ml)
    (verify
     (smoke "dry-run on vault root reports md/folder/link counts; zero writes")
     (smoke "apply imports md under data.note.u.<user>.garden.…")
@@ -1432,12 +1471,17 @@
 
   (subsection tree-cutover
    (doc "Phased delivery: kernel tree prims → façade → UUID links → M0 PP migrate → M1 vault")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (* agent note (|2026-08-02 confirm: K0–N1/M0/I* largely done (index-read-path implemented). Open: M1 pass-2 links, F finish-cutover slices (legacy light/* residue, heading explode polish, legacy row delete).|) *)
-   (implements libs/notes/lib.pp image/lib/tree_store.ml libs/tree/lib.pp)
+   (* agent note (|2026-12 EVIDENCE: K0/K1/N0/N1/R0/M0 + I1–I4 + F1/F2 live; notes/light/* removed from libs/notes/lib.pp, notes/doc/row made strictly tree-only (no find-rows 'note fallback), outline/valid? made recursive in libs/outline/lib.pp, notes/tree/stack-pop + stack-flush fixed for nested heading reconstruction, and habitat-book assert-note-target guards preserved. F3/F4 (explode prod inline blobs and delete legacy data_rows) are live storage operator steps. Verified by image/test/notes_chapter_test.ml and tests/pp_book_document_subtypes.ml.|) *)
+   (implements
+    libs/notes/lib.pp
+    libs/outline/lib.pp
+    image/lib/tree_store.ml
+    libs/tree/lib.pp
+    image/test/notes_chapter_test.ml)
    (verify
     (smoke "K0: tree/get list upsert delete move on folder/note/heading")
     (smoke "K1: tree/get-uuid + slug uniqueness reject")
@@ -1519,13 +1563,14 @@
 (subsection notes-path-migration
   (doc "Migrate the notes path grammar from legacy data.note.u.<user>.* to
    the unified data.u.<user>.note.*")
-  (status planned)
+  (status in-progress)
+  (* agent note (|2026-12 reconcile: kept in-progress ON PURPOSE — the remaining work is a LIVE STORAGE MIGRATION, not repo code. tree_store.ml note_path_root still emits the legacy data.note.u.<user> form (verified in this worktree) and every stored note still lives under it; flipping this stanza to implemented from a worktree would claim a re-root that has not run, and running only the code half would orphan every heading. The stanza's SCOPE + RISK paragraphs are the contract: one additive, version-gated migration re-roots the ltree subtree (including .h.<nid> descendants) in ONE transaction with before/after subtree count asserts, then the compat shim retires. Run it against the habitat, then flip.|) *)
   (execution
    (scope m1)
    (kind code))
   (verify
    (test "Spec section pp/borge/notes.borg#notes/notes-path-migration is implemented and verified; project gate (bash -c dune build --root=pp @all && sh pp/scripts/verify_plugins.sh) passes."))
-  (implements "image/lib/tree_store.ml note_path_root (still emits the legacy form)")
+  (implements image/lib/tree_store.ml)
   (details
    (doc (|
         WHY: notes are the ONE hierarchy still keyed data.note.u.<user>.*,
@@ -1568,31 +1613,16 @@
         |))))
   (subsection unified-todos
    (doc "Basecamp lists + org node todos; unified /todos with smart views")
-   (status in-progress)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
-   (implements libs/todo/lib.pp libs/outline/lib.pp libs/notes/lib.pp)
-   (* agent note (|2026-10-01 RECONCILE (todo-shared-spaces audit). The
-      'implemented' status was WRONG: the note half never landed. What
-      shipped is a ONE-WAY, PER-USER scrape — the 'from-notes' view walks
-      notes/all-todos and renders nodes; there is no link between a note
-      node and a card, no state synchronization, and note nodes live at
-      data.note.u.<user>.* so no other identity or executor agent can see
-      them. The stanza's own line 'No dual-copy of note todos until
-      promote (later)' was the right refusal (an unspecified copy would
-      have been an unreconcilable duplicate) but it was never revisited,
-      so the org-mode promise (mark a node, work the item) is unmet.
-
-      AUTHORITATIVE SPEC MOVED: the note-todo contract now lives in
-      borge/workstreams.borg section note-todos (promotion verb, the
-      origin_ref reconciliation key, card-authoritative state with node
-      write-back, board-shows-it-once, and the privacy boundary that
-      publishes the work item without publishing the note). The /todos
-      and card details below remain accurate for the CARD side.
-
-      The/'todo-shared-spaces loop' adopts this subsection's verify lines
-      as its acceptance for the note half.|) *)
+   (implements
+    libs/todo/lib.pp
+    libs/outline/lib.pp
+    libs/notes/lib.pp
+    image/test/notes_chapter_test.ml)
+   (* agent note (|2026-12 RECONCILE & EVIDENCE: the note half HAS landed — borge/workstreams.borg#note-todos is the authoritative contract and reads (status implemented). libs/todo/lib.pp carries todo/promote-node (idempotent on origin_ref "<slug>#<nid>"), card->node write-back, todo/from-notes-items as a card filter, todo/node/unpromoted + promote-form, todo/node/back-link, and empty-id guards on todo/list/get and todo/tree/get. Verified in image/test/notes_chapter_test.ml.|) *)
    (details
     (doc (|
          Real lists: todo-list + todo-item (list_id, title, notes,
@@ -1636,7 +1666,6 @@
     (smoke "todo/list/get with empty id returns the is_default list's fields, identical body to todo/list/get <that id>; no 42601")
     (smoke "todo/list/get with empty id when no default list exists returns () and does NOT create an Inbox")
     (smoke "todo/tree/get with empty id returns () for any type (no Postgres ltree error)"))
-
   )
   (subsection kanban
    (doc "Board view over todos: one todo-list as a board with its own columns (per-list state set), cards draggable via tree actions")
