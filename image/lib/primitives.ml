@@ -230,6 +230,8 @@ let make_with_defaults () : t =
   register_sync t "date-diff-days" Prims_time.prim_date_diff_days;
     register_sync t "sha1" Prims_crypto.prim_sha1;
     register_sync t "sha256" Prims_crypto.prim_sha256;
+    register_sync t "base64-decode" Prims_crypto.prim_base64_decode;
+    register_sync t "tpack-encode" Prims_crypto.prim_tpack_encode;
   register_sync t "random-uuid" prim_random_uuid;
   (* habitat-book/document-subtypes: shared document-family read projection
      and generic notes-save subtype guard. *)
@@ -541,6 +543,8 @@ let prim_summary (name : string) : string =
   | "url-decode" -> "percent-decode a string"
    | "sha1" -> "SHA-1 hex digest of a string"
    | "sha256" -> "SHA-256 hex digest of a string (64 lowercase hex; tuna FED rehash-verify)"
+   | "base64-decode" -> "decode standard Base64 string to raw bytes (tuna FED bytes rehash-verify)"
+   | "tpack-encode" -> "pack canonical Polish ternary trits into Base-243 Tpack bytes (tuna FED tree rehash-verify)"
   | "html-decode" -> "decode HTML entities in a string"
   | "parse-date" -> "parse RFC-822/ISO-8601/date -> UTC epoch int"
   | "xml-parse" -> "lenient XML text -> Lisp tree"
