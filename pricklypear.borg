@@ -698,7 +698,8 @@
  )
  (section songs
   (doc "Book chapter — chord charts and the layered music representation: chart DSL -> song AST (spelled pitches, explicit tick time) -> theory faces (roman numerals, key-fit, transposition), instrument voicing strips (uke first), and the note-event IR that later MIDI/engine/DAW sinks render from — Kadosh is the canonical worked example and M1 acceptance test; full text inlined from borge/songs.borg")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All sections of borge/songs.borg (representation, program-authority, algebra, chart-dsl, model, faces, melody, voicings, analysis, rendering, non-goals, sequencing) implemented in libs/songs/lib.pp (+ engine/src/main.zig) and verified offline by image/test/songs_chapter_test.ml, libs/uke/test/uke_test.exe, nopales-check, sh scripts/verify_plugins.sh, and borge lint pp. Live browser WASM AudioWorklet and vidgen gateway smokes are offline-unrun.|) *)
   (execution
    (scope m1)
    (kind code))
