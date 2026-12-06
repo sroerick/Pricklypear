@@ -439,6 +439,8 @@ let prim_capabilities : (string * capability) list =
     ("set-password", User_admin);
     ("promote-to-main", User_admin);
     ("migrate-type", User_admin);
+    ("declare-public-type", User_admin);
+    ("undeclare-public-type", User_admin);
     ("ops/knock", User_admin);
     ("ops/hold", User_admin);
     (* Retention admin *)
