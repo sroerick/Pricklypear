@@ -567,7 +567,8 @@
         values, four edit verbs as data, three-tier vocabulary, renderer
         dialects (html / ansi / scene) with drift-as-rendering proof.
         Full text inlined from borge/pads.borg.")
-  (status in-progress)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: All 7 subsections of borge/pads.borg#pads-contract implemented in libs/pads/lib.pp (+ variadic &rest defmacro in lisp/lib/eval.ml) and verified by image/test/pads_contract_test.ml, lisp/test/eval_test.ml, and tests/pp_pads_contract_test.ml; borge lint pp exits 0.|) *)
   (execution
    (scope m1)
    (kind code))

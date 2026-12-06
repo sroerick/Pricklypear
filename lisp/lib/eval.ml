@@ -408,15 +408,36 @@ and expand_macro_once
     (arg_exprs : expr list)
   : value =
   tick budget;
-  let expected = List.length params
-  and got = List.length arg_exprs in
-  if expected <> got then
-    (* Name the macro: a bare "macro arity 2 vs 3" told you nothing about
-       which stored binding drifted (the 2026-09-11 /guestbook hunt). *)
-    raise (Interp_error (Arity_mismatch ("macro " ^ name, expected, got)));
   let arg_vals = List.map reify_expr arg_exprs in
   let menv = Env.child clo_env in
-  List.iter2 (fun p a -> Env.define menv p a) params arg_vals;
+  if not (List.mem "&rest" params) then begin
+    let expected = List.length params
+    and got = List.length arg_exprs in
+    if expected <> got then
+      (* Name the macro: a bare "macro arity 2 vs 3" told you nothing about
+         which stored binding drifted (the 2026-09-11 /guestbook hunt). *)
+      raise (Interp_error (Arity_mismatch ("macro " ^ name, expected, got)));
+    List.iter2 (fun p a -> Env.define menv p a) params arg_vals
+  end else begin
+    let rec split_rest req = function
+      | [ "&rest"; r ] -> (List.rev req, r)
+      | "&rest" :: _ ->
+          raise
+            (Interp_error
+               (User_error ("&rest must be last and have one name", "bad-args")))
+      | p :: ps -> split_rest (p :: req) ps
+      | [] ->
+          raise
+            (Interp_error
+               (User_error ("&rest must be last and have one name", "bad-args")))
+    in
+    let required, rest_name = split_rest [] params in
+    let n_req = List.length required and got = List.length arg_vals in
+    if got < n_req then
+      raise (Interp_error (Arity_mismatch ("macro " ^ name, n_req, got)));
+    List.iter2 (fun p a -> Env.define menv p a) required (List.take n_req arg_vals);
+    Env.define menv rest_name (VList (List.drop n_req arg_vals))
+  end;
   eval ~budget ~prims menv body
 
 (** Expand and evaluate a macro application by name (evaluator App
