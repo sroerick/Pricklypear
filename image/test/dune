@@ -561,6 +561,16 @@
  (modules claims_visibility_test)
  (libraries pricklypear-image alcotest))
 
+; borge/run-primitive.borg#identity: the runner identity boundary - a
+; revocable per-runner credential with a DENY-ALL allowlist naming exactly
+; the todo read/write + comment prims a run needs, the agent-native
+; deny-list (checkout, forks/merges, promote, auth/session) as a floor that
+; no allowlist row can override, and secret hygiene on rows, logs and chat.
+(test
+ (name run_primitive_identity_test)
+ (modules run_primitive_identity_test)
+ (libraries pricklypear-image pricklypear-common pricklypear-lisp alcotest eio_main unix))
+
 ; TIER-B tier smoke matrix (card f7c56b20): executable entry point, run
 ; with `dune exec image/test/pp_smoke.exe`. Drives the REAL registered
 ; auth prims from the booted session; no alcotest (it is a smoke matrix
