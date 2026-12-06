@@ -196,6 +196,77 @@ let make_with_defaults () : t =
     register_sync t "sha1" Prims_crypto.prim_sha1;
     register_sync t "sha256" Prims_crypto.prim_sha256;
   register_sync t "random-uuid" prim_random_uuid;
+  (* habitat-book/document-subtypes: shared document-family read projection
+     and generic notes-save subtype guard. *)
+  register_sync t "doc/classify" (fun args ->
+      let target, kind =
+        match args with
+        | [ VStr p ] | [ VSymbol p ] -> (p, "")
+        | [ VStr p; VStr k ] | [ VStr p; VSymbol k ]
+        | [ VSymbol p; VStr k ] | [ VSymbol p; VSymbol k ] -> (p, k)
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ("doc/classify", "need path [kind]", "bad-args")))
+      in
+      let name =
+        if Document_subtype.is_borge_kind kind then
+          Document_subtype.subtype_name Document_subtype.Borge_subtype
+        else
+          match Document_subtype.classify_path target with
+          | Some st -> Document_subtype.subtype_name st
+          | None -> "unknown"
+      in
+      VStr name);
+  register_sync t "doc/assert-note-writable" (fun args ->
+      let coerce = function
+        | VStr s | VSymbol s -> s
+        | VNil -> ""
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ( "doc/assert-note-writable",
+                      "args must be strings/symbols (path [slug] [kind])",
+                      "bad-args" )))
+      in
+      let path, slug, kind =
+        match args with
+        | [ p ] -> (coerce p, "", "")
+        | [ p; s ] -> (coerce p, coerce s, "")
+        | [ p; s; k ] -> (coerce p, coerce s, coerce k)
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ( "doc/assert-note-writable",
+                      "need path [slug] [kind]",
+                      "bad-args" )))
+      in
+      match Document_subtype.refuse_non_note_path ~slug ~kind path with
+      | Ok () -> VBool true
+      | Error msg ->
+          raise
+            (Interp_error
+               (Prim_error ("doc/assert-note-writable", msg, "wrong-subtype"))));
+  register_sync t "doc/view" (fun args ->
+      let raw, path, kind =
+        match args with
+        | [ VStr s ] -> (s, "", "")
+        | [ VStr s; VStr p ] -> (s, p, "")
+        | [ VStr s; VStr p; VStr k ] -> (s, p, k)
+        | _ ->
+            raise
+              (Interp_error
+                 (Prim_error
+                    ("doc/view", "need row-json [path] [kind]", "bad-args")))
+      in
+      match Document_subtype.project_row_json ~path ~kind raw with
+      | Ok v -> VStr (Yojson.Safe.to_string (Document_subtype.view_to_json v))
+      | Error msg ->
+          raise
+            (Interp_error (Prim_error ("doc/view", msg, "bad-document"))));
   t
 
 (* Short docs for the Functions browser (kernel package). *)
@@ -281,6 +352,12 @@ let prim_summary (name : string) : string =
   | "read-all-string" -> "read all top-level s-exprs from string → list"
   | "example-eval" ->
       "restricted read-time eval of a book example: (example-eval src) -> rendered value; whitelisted pure + read-only prims, no define/route/write"
+  | "doc/classify" ->
+      "classify a path/kind in the document family -> NoteDocument | BorgeDocument | unknown"
+  | "doc/assert-note-writable" ->
+      "refuse non-NoteDocument targets (data.book.*, spec.*, spec_work.*, borge) before any note write"
+  | "doc/view" ->
+      "project a NoteDocument or BorgeDocument JSON row through the shared Document_subtype.view read model"
   | "with-public-write" ->
       "(with-public-write (lambda () …)) run body with write privs for public forms"
   | "request-method" -> "HTTP method of active request"
