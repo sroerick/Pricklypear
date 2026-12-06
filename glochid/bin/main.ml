@@ -300,10 +300,23 @@ let () =
          one-shot noise) via [create:false]. The sink ref is shared
          with the session prims so /new + /resume rotate where the
          next turn streams without re-wiring. *)
-      let persist = Option.is_none !mock_script && not pipe_mode in
+      let card_env = String.trim (envget "CARD" "") in
+      let has_card = card_env <> "" in
+      let persist = (Option.is_none !mock_script && not pipe_mode) || has_card in
       let sess : Sessions.handle option ref = ref None in
+      let make_on_append () =
+        if pp_active then
+          Some
+            (fun (h : Sessions.handle) (m : Provider.message) ->
+              let c =
+                if has_card then card_env else Sessions.card_of h.Sessions.id
+              in
+              ignore (Habitat.post_progress ~env ~card:c ~session_id:h.Sessions.id m))
+        else None
+      in
       let on_msg =
-        Sessions.on_msg ~create:persist ~model:(fun () -> cfg_model) sess
+        Sessions.on_msg ~create:persist ~card:card_env
+          ?on_append:(make_on_append ()) ~model:(fun () -> cfg_model) sess
       in
       (* Run one full glochid turn (model call -> tool calls -> final
          reply) for the given prompt, streaming events via print_event.
@@ -339,12 +352,20 @@ let () =
            is adapter-only too: --pp (or GLOCHID_PP=1) is required. *)
         if pp_active && (!supervisor || envget "SUPERVISOR" "0" = "1") then
           Eio.Fiber.fork ~sw (fun () -> Supervisor.run ~env ~sw);
+        let on_run_msg =
+          if pp_active then
+            Some
+              (fun ~card ~session_id m ->
+                ignore (Habitat.post_progress ~env ~card ~session_id m))
+          else None
+        in
         Fun.protect
           ~finally:(fun () -> Lifecycle.remove_pid_file ())
           (fun () ->
              Http_ui.serve ~env ~sw ~rt ~cfg ~complete ~port:!port
                ~open_browser:!open_browser
                ~persist_sessions:(Option.is_none !mock_script)
+               ?on_run_msg
                ~shutdown:shutdown_promise print_endline;
              (* Shutdown resolved and serve returned: the process's work
                 is DONE. Exit explicitly — Eio's event-loop teardown can
@@ -395,11 +416,18 @@ let () =
           in
           let t0 = Unix.gettimeofday () in
           let history : Provider.message list ref = ref [] in
+          let brief_sess : Sessions.handle option ref = ref None in
+          let brief_persist = Option.is_none !mock_script || has_card in
+          let brief_on_msg =
+            Sessions.on_msg ~create:brief_persist ~card:card_env
+              ?on_append:(make_on_append ()) ~model:(fun () -> cfg_model)
+              brief_sess
+          in
           let outcome =
             Loop.run ~env ~sw ~host:(Runtime.loop_host rt) ~cfg ~complete
               ~max_turns:(Config.max_turns ())
               ~on_usage:(fun u -> usage := Native_run.add_usage !usage u)
-              ~on_event history brief
+              ~on_msg:brief_on_msg ~on_event history brief
           in
           let wall_s = Unix.gettimeofday () -. t0 in
           let captured : Native_run.usage = { !usage with wall_s } in
@@ -409,6 +437,18 @@ let () =
             | Ok () -> ("done", "", "")
             | Error e -> ("failed", Native_run.classify_error e, e)
           in
+          (match !brief_sess with
+           | Some h ->
+               let st =
+                 if step_state = "done" then Sessions.Succeeded
+                 else Sessions.Failed
+               in
+               let summary =
+                 if step_state = "done" then Buffer.contents reply_text
+                 else err_msg
+               in
+               Sessions.mark_done ~summary h st
+           | None -> ());
           let result =
             { Native_run.r_schema = Native_run.schema;
               r_step_name =
@@ -455,8 +495,14 @@ let () =
          with End_of_file -> ());
         let prompt = String.trim (Buffer.contents buf) in
         match run_turn prompt with
-        | Ok () -> () (* final assistant text already printed via print_event *)
+        | Ok () ->
+            Option.iter
+              (fun h -> Sessions.mark_done h Sessions.Succeeded)
+              !sess
         | Error e ->
+            Option.iter
+              (fun h -> Sessions.mark_done ~summary:e h Sessions.Failed)
+              !sess;
             Printf.eprintf "glochid turn error: %s\n%!" e;
             exit 1)
       else (

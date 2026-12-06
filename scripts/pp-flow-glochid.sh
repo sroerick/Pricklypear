@@ -34,7 +34,15 @@ KEY="${GLOCHID_API_KEY:-}"
 
 export GLOCHID_API_KEY="$KEY"
 export GLOCHID_MODEL="${GLOCHID_MODEL:-hf:zai-org/GLM-4.7-Flash}"
+if [ -n "${GLOCHID_CARD:-${CARD:-}}" ]; then
+  export GLOCHID_CARD="${GLOCHID_CARD:-$CARD}"
+fi
+
+PP_FLAG=""
+if [ -n "${GLOCHID_HABITAT_URL:-${PP_URL:-}}" ]; then
+  PP_FLAG="--pp"
+fi
 
 # shellcheck disable=SC2086
-echo "$BRIEF" | "$BIN" --once
+echo "$BRIEF" | "$BIN" $PP_FLAG --once
 exit $?

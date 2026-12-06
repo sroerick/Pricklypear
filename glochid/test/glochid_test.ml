@@ -2114,6 +2114,223 @@ let test_sessions_roundtrip ~rt () =
         | Error _ -> ()
         | Ok _ -> Alcotest.fail "path escape allowed"))
 
+(* session-is-the-run (borge/workstreams.borg): card linkage in session
+   header, terminal marker at tail, glochid:<sid>@<ts> lease, and
+   session/card + session/status + session/lease + session/done prims. *)
+let test_session_as_run ~rt () =
+  let dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "pp-session-run-test-%d" (Unix.getpid ()))
+  in
+  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  Fun.protect
+    ~finally:(fun () ->
+        Unix.putenv "GLOCHID_SESSIONS_DIR" "";
+        Unix.putenv "AGENT_SESSIONS_DIR" "")
+    (fun () ->
+       Unix.putenv "GLOCHID_SESSIONS_DIR" dir;
+       let h = Sessions.new_session_for_card ~card:"card-42" ~model:"test-m" in
+       Alcotest.(check string) "card_of reads header card" "card-42"
+         (Sessions.card_of h.Sessions.id);
+       Alcotest.(check string) "initial status is running" "running"
+         (Sessions.status_string (Sessions.status_of h.Sessions.id));
+       Alcotest.(check bool) "not terminal before done marker" false
+         (Sessions.terminal h.Sessions.id);
+       let lease = Sessions.lease ~ts:1760000000.0 h.Sessions.id in
+       Alcotest.(check string) "lease format"
+         ("glochid:" ^ h.Sessions.id ^ "@1760000000") lease;
+       Alcotest.(check (option string)) "lease_session extracts id"
+         (Some h.Sessions.id) (Sessions.lease_session lease);
+       Alcotest.(check (option string)) "lease_session rejects path escape"
+         None (Sessions.lease_session "glochid:../etc/passwd@123");
+       Alcotest.(check (option string)) "lease_session ignores executor lease"
+         None (Sessions.lease_session "executor:1234@1760000000");
+
+       Sessions.mark_done ~summary:"all tests green" h Sessions.Succeeded;
+       Alcotest.(check string) "terminal status is succeeded" "succeeded"
+         (Sessions.status_string (Sessions.status_of h.Sessions.id));
+       Alcotest.(check string) "summary_of reads terminal marker" "all tests green"
+         (Sessions.summary_of h.Sessions.id);
+       Alcotest.(check bool) "terminal is true after done marker" true
+         (Sessions.terminal h.Sessions.id);
+
+       (* Nopales prim seam *)
+       let sess = ref None and history = ref [] in
+       Sessions.register ~rt ~history ~sess ~model:(fun () -> "test-m");
+       let sid2 =
+         match Runtime.eval_string ~rt {|(session/new "card-99")|} with
+         | VStr s -> s
+         | _ -> Alcotest.fail "session/new did not return id"
+       in
+       Alcotest.(check string) "session/card" "card-99"
+         (match Runtime.eval_string ~rt "(session/card)" with
+          | VStr s -> s | _ -> "?");
+       Alcotest.(check bool) "session/lease prefixed glochid:" true
+         (let l =
+            match Runtime.eval_string ~rt "(session/lease)" with
+            | VStr s -> s | _ -> ""
+          in
+          Sessions.lease_session l = Some sid2);
+       Alcotest.(check string) "invalid session/done refused"
+         "error: usage: (session/done \"succeeded|failed|parked\" [summary])"
+         (match Runtime.eval_string ~rt {|(session/done "bogus")|} with
+          | VStr s -> s | _ -> "?");
+       Alcotest.(check string) "still running after invalid done" "running"
+         (match Runtime.eval_string ~rt "(session/status)" with
+          | VStr s -> s | _ -> "?");
+       Alcotest.(check string) "session/done parks with summary" "parked"
+         (match Runtime.eval_string ~rt {|(session/done "parked" "waiting")|} with
+          | VStr s -> s | _ -> "?");
+       Alcotest.(check string) "summary saved by prim" "waiting"
+         (Sessions.summary_of sid2);
+       Alcotest.(check string) "comment_add_expr quotes card+body"
+         "(todo/comment/add \"card-99\" \"step 1 \\\"ok\\\"\")"
+         (Habitat.comment_add_expr ~card:"card-99" ~body:"step 1 \"ok\""))
+
+(* glochid-runner (borge/workstreams.borg): resident Http_ui POST /runs
+   opens a session with `card`, streams on_run_msg progress comments,
+   appends terminal done marker, and POST /runs/resume recovers a crashed
+   run from its session JSONL (and refuses already-terminal sessions). *)
+let test_resident_glochid_runner ~env ~sw ~rt () =
+  let dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "pp-resident-runner-%d" (Unix.getpid ()))
+  in
+  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  let port_p, resolve_port = Eio.Promise.create () in
+  let stop_p, resolve_stop = Eio.Promise.create () in
+  let got_progress = ref [] in
+  let complete ~env:_ ~sw:_ ~cfg:_ ~messages:_ ~tools:_ ~on_delta:_ =
+    let txt = "EVIDENCE: fixed\nDESTINATION: LOGIC-REVIEW" in
+    Ok
+      { Provider.text = txt;
+        calls = [];
+        stop_reason = "stop";
+        raw = `Assoc [ ("role", `String "assistant"); ("content", `String txt) ];
+        usage = None }
+  in
+  let cfg : Provider.cfg =
+    { base_url = "http://127.0.0.1:1"; api_key = ""; model = "mock-runner"; system = "" }
+  in
+  Fun.protect
+    ~finally:(fun () ->
+        if not (Eio.Promise.is_resolved stop_p) then Eio.Promise.resolve resolve_stop ();
+        Unix.putenv "GLOCHID_SESSIONS_DIR" "";
+        Unix.putenv "AGENT_SESSIONS_DIR" "")
+    (fun () ->
+       Unix.putenv "GLOCHID_SESSIONS_DIR" dir;
+       Eio.Fiber.fork ~sw (fun () ->
+           Http_ui.serve ~env ~sw ~rt ~cfg ~complete ~port:0
+             ~persist_sessions:true ~shutdown:stop_p
+             ~on_run_msg:(fun ~card ~session_id m ->
+                 match Sessions.progress_summary m with
+                 | Some s -> got_progress := (card, session_id, s) :: !got_progress
+                 | None -> ())
+             (fun line ->
+               let prefix = "glochid serving " in
+               if String.length line > String.length prefix
+                  && String.sub line 0 (String.length prefix) = prefix
+                  && not (Eio.Promise.is_resolved port_p)
+               then
+                 let url = String.trim (String.sub line (String.length prefix)
+                   (String.length line - String.length prefix)) in
+                 Eio.Promise.resolve resolve_port url));
+       let base = Eio.Promise.await port_p in
+       let endpoint =
+         match Pp_http.split_base base with
+         | Ok ep -> ep
+         | Error e -> Alcotest.fail e
+       in
+       (* 1. Submit POST /runs *)
+       let body = {|{"card":"card-77","brief":"fix the bug"}|} in
+       let sub_r =
+         match Pp_http.request ~timeout_s:5.0 ~env ~endpoint ~meth:"POST"
+                 ~path:"/runs"
+                 ~headers:[ ("content-type", "application/json") ]
+                 ~body () with
+         | Ok r -> r
+         | Error e -> Alcotest.fail e
+       in
+       Alcotest.(check int) "POST /runs status 202" 202 sub_r.Pp_http.status;
+       let sub_j = Yojson.Safe.from_string sub_r.Pp_http.body in
+       let sid = Yojson.Safe.Util.(sub_j |> member "session_id" |> to_string) in
+       let lease = Yojson.Safe.Util.(sub_j |> member "lease" |> to_string) in
+       Alcotest.(check (option string)) "lease names session_id"
+         (Some sid) (Sessions.lease_session lease);
+
+       (* Poll GET /runs/status until terminal *)
+       let clock = Eio.Stdenv.clock env in
+       let rec poll n =
+         let r =
+           match Pp_http.request ~timeout_s:5.0 ~env ~endpoint ~meth:"GET"
+                   ~path:("/runs/status?id=" ^ sid) ~headers:[] ~body:"" () with
+           | Ok r -> r
+           | Error e -> Alcotest.fail e
+         in
+         let j = Yojson.Safe.from_string r.Pp_http.body in
+         if Yojson.Safe.Util.(j |> member "terminal" |> to_bool) then j
+         else if n <= 0 then Alcotest.fail "timed out waiting for /runs/status terminal"
+         else (Eio.Time.sleep clock 0.02; poll (n - 1))
+       in
+       let st_j = poll 50 in
+       Alcotest.(check string) "run status succeeded" "succeeded"
+         Yojson.Safe.Util.(st_j |> member "status" |> to_string);
+       Alcotest.(check string) "run status card" "card-77"
+         Yojson.Safe.Util.(st_j |> member "card" |> to_string);
+       Alcotest.(check bool) "session file carries card" true
+         (Sessions.card_of sid = "card-77" && Sessions.terminal sid);
+       Alcotest.(check bool) "on_run_msg streamed progress" true
+         (List.exists
+            (fun (c, s, _) -> c = "card-77" && s = sid)
+            !got_progress);
+
+       (* 2. Resuming an already-terminal session refuses with 409 *)
+       let dup_r =
+         match Pp_http.request ~timeout_s:5.0 ~env ~endpoint ~meth:"POST"
+                 ~path:"/runs/resume"
+                 ~headers:[ ("content-type", "application/json") ]
+                 ~body:(Printf.sprintf {|{"id":%S}|} sid) () with
+         | Ok r -> r
+         | Error e -> Alcotest.fail e
+       in
+       Alcotest.(check int) "resume terminal returns 409" 409 dup_r.Pp_http.status;
+
+       (* 3. Crashed session (no done marker) resumes and finishes succeeded *)
+       let crashed = Sessions.new_session_for_card ~card:"card-crash" ~model:"mock-runner" in
+       Sessions.append_msg crashed
+         { Provider.role = "user"; content = `String "partial work";
+           tool_call_id = None; tool_calls = None };
+       Alcotest.(check bool) "crashed run is non-terminal" false
+         (Sessions.terminal crashed.Sessions.id);
+       let res_r =
+         match Pp_http.request ~timeout_s:5.0 ~env ~endpoint ~meth:"POST"
+                 ~path:"/runs/resume"
+                 ~headers:[ ("content-type", "application/json") ]
+                 ~body:(Printf.sprintf {|{"id":%S}|} crashed.Sessions.id) () with
+         | Ok r -> r
+         | Error e -> Alcotest.fail e
+       in
+       Alcotest.(check int) "POST /runs/resume returns 202" 202 res_r.Pp_http.status;
+       let rec poll_crash n =
+         let r =
+           match Pp_http.request ~timeout_s:5.0 ~env ~endpoint ~meth:"GET"
+                   ~path:("/runs/status?id=" ^ crashed.Sessions.id)
+                  ~headers:[] ~body:"" () with
+           | Ok r -> r
+           | Error e -> Alcotest.fail e
+         in
+         let j = Yojson.Safe.from_string r.Pp_http.body in
+         if Yojson.Safe.Util.(j |> member "terminal" |> to_bool) then j
+         else if n <= 0 then Alcotest.fail "timed out waiting for crashed resume"
+         else (Eio.Time.sleep clock 0.02; poll_crash (n - 1))
+       in
+       let crash_j = poll_crash 50 in
+       Alcotest.(check string) "resumed crashed run succeeded" "succeeded"
+         Yojson.Safe.Util.(crash_j |> member "status" |> to_string);
+       Alcotest.(check int) "crashed session continued same JSONL" 3
+         (List.length (Sessions.load crashed.Sessions.id));
+       Eio.Promise.resolve resolve_stop ())
+
 (* sessions-persist: the loop's ?on_msg fires once per message the
    turn appends (user + assistant here; + one per tool result). *)
 let test_loop_on_msg ~env ~sw ~rt () =
@@ -2831,6 +3048,9 @@ let () =
             (test_mock_script_consumption ~env ~sw) ] );
       ( "sessions-persist",
         [ Alcotest.test_case "roundtrip" `Quick (test_sessions_roundtrip ~rt)
+        ; Alcotest.test_case "session-as-run" `Quick (test_session_as_run ~rt)
+        ; Alcotest.test_case "resident-glochid-runner" `Quick
+            (test_resident_glochid_runner ~env ~sw ~rt)
         ; Alcotest.test_case "turn-sink" `Quick
             (test_loop_on_msg ~env ~sw ~rt) ] );
       ( "memory-bridge",

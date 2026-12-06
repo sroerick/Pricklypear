@@ -246,6 +246,32 @@ let forget_expr ~(typ : string) ~(id : string) : string =
 let list_expr ~(typ : string) ~(n : int) : string =
   remote "json-emit" [ remote "mem/list" [ q typ; string_of_int n ] ]
 
+(** Card-feed progress comment builder (borge/workstreams.borg
+    session-is-the-run / glochid-runner: glochid posts progress comments
+    through the bridge; transitions stay executor-owned). *)
+let comment_add_expr ~(card : string) ~(body : string) : string =
+  remote "todo/comment/add" [ q card; q body ]
+
+(** Post one turn-boundary progress comment for [card] / [session_id] if
+    [m] carries an assistant milestone summary. Fail-soft: returns [Ok ()]
+    when nothing to post, or [Error _] if the bridge is unconfigured or
+    unreachable — never breaks the agent loop. *)
+let post_progress ~(env : Eio_unix.Stdenv.base) ~(card : string)
+    ~(session_id : string) (m : Provider.message) : (unit, string) Result.t =
+  if String.trim card = "" then Ok ()
+  else
+    match Sessions.progress_summary m with
+    | None -> Ok ()
+    | Some txt ->
+        let prefix =
+          if session_id = "" then "glochid: "
+          else Printf.sprintf "glochid[%s]: " session_id
+        in
+        let expr = comment_add_expr ~card ~body:(prefix ^ txt) in
+        (match eval env expr with
+         | Ok _ -> Ok ()
+         | Error e -> Error e)
+
 (* ---- bindings browser verbs (the AST browser over the habitat's
    function grammar; borge/glochid.borg filmstrip-shell cascade) ---- *)
 

@@ -1389,14 +1389,17 @@ let harvest_native (st : st) ~(child : child) ~(ctx : ctx) ~(rc : int) : unit =
 (* The native child contract: ONE executor turn, ONE structured result file.
    Empty native_bin = re-exec this same executable (the supervisor IS the
    glochid binary, and the native runner is its --run-brief entry). *)
-let native_command (cfg : t) ~(brief : string) ~(result_json : string)
-    ~(driver_log : string) : string =
+let native_command ?(card = "") (cfg : t) ~(brief : string)
+    ~(result_json : string) ~(driver_log : string) : string =
   let bin =
     if cfg.native_bin <> "" then cfg.native_bin
     else (try Sys.executable_name with _ -> "glochid")
   in
-  Printf.sprintf "cd %s && exec %s --run-brief %s --result-json %s >%s 2>&1"
-    (sh_quote cfg.cwd) (sh_quote bin) (sh_quote brief)
+  let card_env =
+    if card = "" then "" else Printf.sprintf "env GLOCHID_CARD=%s " (sh_quote card)
+  in
+  Printf.sprintf "cd %s && exec %s%s --run-brief %s --result-json %s >%s 2>&1"
+    (sh_quote cfg.cwd) card_env (sh_quote bin) (sh_quote brief)
     (sh_quote result_json) (sh_quote driver_log)
 
 let spawn_native (st : st) ~(run_id : string) ~(ctx : ctx) : unit =
@@ -1404,7 +1407,10 @@ let spawn_native (st : st) ~(run_id : string) ~(ctx : ctx) : unit =
   let driver_log = Filename.concat ctx.x_dir "driver.log" in
   let result_json = native_result_path ctx in
   (* The child command is the runner contract (native_command). *)
-  let cmd = native_command cfg ~brief:ctx.x_brief ~result_json ~driver_log in
+  let cmd =
+    native_command ~card:ctx.x_card cfg ~brief:ctx.x_brief ~result_json
+      ~driver_log
+  in
   let child =
     { c_run = run_id; c_card = ctx.x_card; c_started = Unix.gettimeofday () }
   in

@@ -46,6 +46,8 @@ type server_state = {
      fixed, so all later turns stream into whatever session is current. *)
   sess : Sessions.handle option ref;
   on_msg : Provider.message -> unit;
+  on_run_msg :
+    (card:string -> session_id:string -> Provider.message -> unit) option;
 }
 
 (** filmstrip-shell host seam #3 (borge/glochid.borg): thread the client's
@@ -233,6 +235,142 @@ let handle_settings (env : Eio_unix.Stdenv.base) (sw : Eio.Switch.t)
     ()
   end
 
+(* ---- resident run submission (borge/workstreams.borg glochid-runner):
+   POST /runs submits a brief + card to resident glochid, opens a session
+   with `card` in the header (or resumes a crashed session), runs Loop.run
+   in a fiber with on_msg -> session JSONL + optional bridge progress
+   comments, and appends the terminal marker on completion.
+   GET /runs/status?id=<session-id> reports the session's run status. ---- *)
+
+let respond_json (reqd : Httpun.Reqd.t) ~(status : Httpun.Status.t)
+    (j : Yojson.Safe.t) : unit =
+  Http_kit.respond_text reqd ~status ~relay:[]
+    ~content_type:"application/json; charset=utf-8"
+    ~body:(Yojson.Safe.to_string j)
+
+let parse_run_fields (body : string) (query_params : (string * string) list) :
+    (string * string) list =
+  let trimmed = String.trim body in
+  if String.length trimmed > 0 && trimmed.[0] = '{' then
+    match Yojson.Safe.from_string trimmed with
+    | `Assoc kvs ->
+        let json_pairs =
+          List.filter_map
+            (fun (k, v) ->
+              match v with
+              | `String s -> Some (k, s)
+              | `Int i -> Some (k, string_of_int i)
+              | `Bool b -> Some (k, string_of_bool b)
+              | _ -> None)
+            kvs
+        in
+        json_pairs @ query_params
+    | _ | (exception _) -> query_params @ Http_kit.parse_form_body body
+  else query_params @ Http_kit.parse_form_body body
+
+let field_opt (fields : (string * string) list) (k : string) : string =
+  match List.assoc_opt k fields with Some v -> String.trim v | None -> ""
+
+let last_assistant_text (msgs : Provider.message list) : string =
+  List.rev msgs
+  |> List.find_map (fun (m : Provider.message) ->
+         if m.role = "assistant" then Sessions.content_text m.content else None)
+  |> Option.value ~default:""
+
+let handle_run_submit (env : Eio_unix.Stdenv.base) (sw : Eio.Switch.t)
+    (st : server_state) (reqd : Httpun.Reqd.t)
+    (query_params : (string * string) list) ~(is_resume : bool) : unit =
+  let body = Http_kit.read_body reqd in
+  let fields = parse_run_fields body query_params in
+  let card = field_opt fields "card" in
+  let brief =
+    let b = field_opt fields "brief" in
+    if b <> "" then b else field_opt fields "prompt"
+  in
+  let resume_id =
+    let r = field_opt fields "resume_id" in
+    if r <> "" then r else field_opt fields "id"
+  in
+  let cfg = !(st.cfg) in
+  let start_res =
+    if is_resume || resume_id <> "" then
+      if resume_id = "" then Error (`Bad_request, "missing session id")
+      else if not (Sessions.safe_id resume_id) then
+        Error (`Bad_request, "bad session id")
+      else if Sessions.terminal resume_id then
+        Error (`Conflict, "session already terminal")
+      else
+        match Sessions.resume resume_id with
+        | Error e -> Error (`Not_found, e)
+        | Ok (h, msgs) ->
+            let resolved_card =
+              if card <> "" then card else Sessions.card_of h.Sessions.id
+            in
+            let prompt =
+              if brief <> "" then brief
+              else "Resume and complete the task from where the previous run stopped."
+            in
+            Ok (h, msgs, resolved_card, prompt)
+    else if brief = "" then Error (`Bad_request, "missing brief")
+    else
+      let h = Sessions.new_session_for_card ~card ~model:cfg.Provider.model in
+      Ok (h, [], card, brief)
+  in
+  match start_res with
+  | Error (status, msg) ->
+      respond_json reqd ~status (`Assoc [ ("error", `String msg) ])
+  | Ok (h, init_msgs, resolved_card, prompt) ->
+      let sid = h.Sessions.id in
+      let lease = Sessions.lease sid in
+      let run_history = ref init_msgs in
+      let run_sess = ref (Some h) in
+      let on_append =
+        Option.map
+          (fun cb _h m -> cb ~card:resolved_card ~session_id:sid m)
+          st.on_run_msg
+      in
+      let on_msg =
+        Sessions.on_msg ~create:false ~card:resolved_card ?on_append
+          ~model:(fun () -> (!(st.cfg)).Provider.model)
+          run_sess
+      in
+      Eio.Fiber.fork ~sw (fun () ->
+          let outcome =
+            try
+              Loop.run ~env ~sw ~host:(Runtime.loop_host st.rt) ~cfg:!(st.cfg)
+                ~complete:st.complete ~max_turns:(Config.max_turns ())
+                ~on_event:(fun _ -> ()) ~on_msg run_history prompt
+            with exn -> Error (Printexc.to_string exn)
+          in
+          match outcome with
+          | Ok () ->
+              let summary = last_assistant_text !run_history in
+              Sessions.mark_done ~summary h Sessions.Succeeded
+          | Error e -> Sessions.mark_done ~summary:e h Sessions.Failed);
+      respond_json reqd ~status:`Accepted
+        (`Assoc
+          [ ("session_id", `String sid)
+          ; ("lease", `String lease)
+          ; ("card", `String resolved_card)
+          ; ("status", `String "running") ])
+
+let handle_run_status (reqd : Httpun.Reqd.t)
+    (query_params : (string * string) list) : unit =
+  let id = field_opt query_params "id" in
+  if not (Sessions.safe_id id) || not (Sys.file_exists (Sessions.file_path id)) then
+    respond_json reqd ~status:`Not_found
+      (`Assoc [ ("error", `String "no such session") ])
+  else
+    let st = Sessions.status_of id in
+    respond_json reqd ~status:`OK
+      (`Assoc
+        [ ("session_id", `String id)
+        ; ("card", `String (Sessions.card_of id))
+        ; ("status", `String (Sessions.status_string st))
+        ; ("terminal", `Bool (st <> Sessions.Running))
+        ; ("summary", `String (Sessions.summary_of id))
+        ; ("lease", `String (Sessions.lease id)) ])
+
 (* ---- serve: bind 127.0.0.1 (default 18090), print URL, accept loop ---- *)
 
 let serve ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t)
@@ -247,6 +385,8 @@ let serve ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t)
         (Provider.reply, string) Result.t)
     ?(port = 18090) ?(open_browser = false)
     ?(persist_sessions = true)
+    ?(on_run_msg :
+        (card:string -> session_id:string -> Provider.message -> unit) option)
     ?(shutdown : unit Eio.Promise.t option) (print : string -> unit) : unit =
 
   (* sessions-persist: NO transcript at boot. The sink creates the
@@ -274,6 +414,7 @@ let serve ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t)
       turn_mutex = Eio.Mutex.create ();
       sess;
       on_msg;
+      on_run_msg;
     }
   in
   (* llm-config host prims for the Nopales settings/chat surfaces
@@ -337,6 +478,8 @@ let serve ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t)
         if String.length path >= 8 && String.sub path 0 8 = "/assets/" then
           fork_work (fun () ->
               serve_asset reqd (String.sub path 8 (String.length path - 8)))
+        else if path = "/runs/status" then
+          fork_work (fun () -> handle_run_status reqd query_params)
         else if Forward.matches path <> None then
           fork_work (fun () ->
               let body = Http_kit.read_body reqd in
@@ -349,6 +492,12 @@ let serve ~(env : Eio_unix.Stdenv.base) ~(sw : Eio.Switch.t)
         match path with
         | "/chat" -> fork_work (fun () -> handle_chat env sw st reqd)
         | "/settings" -> fork_work (fun () -> handle_settings env sw st reqd)
+        | "/runs" ->
+            fork_work (fun () ->
+                handle_run_submit env sw st reqd query_params ~is_resume:false)
+        | "/runs/resume" ->
+            fork_work (fun () ->
+                handle_run_submit env sw st reqd query_params ~is_resume:true)
         | _ -> (
             (* habitat-pane forwarder rides BEFORE the route table: a
                registered prefix (/todo /notes /calendar) forwards to the
