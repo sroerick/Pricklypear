@@ -31,7 +31,7 @@
 (test
  (name pp_uke_mechanism)
  (modules pp_uke_mechanism)
- (deps ../libs/uke/lib.pp ../borge/ukulele.borg))
+ (deps ../libs/uke/lib.pp ../borge/ukulele.borg ../pricklypear.borg))
 
 ; The music chapter is a pure Nopales package (libs/music/lib.pp) plus the
 ; suno generator beside it, so the regression surface is the package file,
@@ -115,7 +115,12 @@
 (test
  (name pp_agent_native_pins)
  (modules pp_agent_native_pins)
- (deps ../libs/agent/lib.pp ../borge/agent-native.borg ../pricklypear.borg))
+ (deps ../libs/agent/lib.pp ../borge/agent-native.borg ../pricklypear.borg
+   ../migrations/008_agent_users.sql ../migrations/029_data_spaces.sql
+   ../migrations/030_open_spaces.sql ../image/lib/auth_store.ml
+   ../image/lib/prims_auth.ml ../image/lib/prims_net.ml
+   ../image/lib/prims_data.ml ../image/lib/http_pages.ml
+   ../image/lib/crud.ml))
 
 ; MR4: the monorepo merge must be described in-tree, and its records (deploy
 ; manifest, cutover log, factory repo config) must name the path-filtered
