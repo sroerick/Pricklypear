@@ -2,7 +2,8 @@
  (doc "Pricklypear book chapter: forge — executable spec graphs; borge's
        workflow as habitat data. LLMs draft and review; mechanical checks
        flag anomalies; the human gates each level of the descent.")
- (status planned)
+ (status implemented)
+ (* agent note (|2026-12-06 EVIDENCE: All subsections of borge/forge.borg implemented in libs/forge/lib.pp (plus GET /forge/<name> dispatch in image/lib/http.ml and forge-effects prim in image/lib/prims_code.ml) covering graph-model, frontier, mechanical-flags, loop-and-gates, existing-app-bridge (forge/import-function, target context in draft-prompt, test-fn regression verify), human-surface (/forge list with open flag count, /forge/<name> anomaly-first flag-grouped approval page with one-line clean rows, approve/reroll/veto/approve-all-clean, log/issues judgment forwarding via notes/issues/add, HTML escaping), and non-goals (no graph-viz, no autonomous promote/merge, separate drafter/reviewer sessions, max-depth stall). Verified via dune exec --root=. image/test/forge_chapter_test.exe (11/11), sh scripts/verify_plugins.sh, and borge lint pp.|) *)
  (convention ocaml-dune)
 
  (* agent note (|Design rationale, from the 2026-08 conversation that
@@ -45,7 +46,8 @@
         bottom-up along a computed frontier; mechanical checkers flag
         anomalies; the human approves each level before the descent
         continues.")
-  (status planned)
+  (implements libs/forge/lib.pp image/lib/http.ml image/lib/prims_code.ml image/test/forge_chapter_test.ml)
+  (status implemented)
 
   (details
    (doc (|
@@ -387,7 +389,8 @@
 
   (subsection existing-app-bridge
    (doc "Bootstrapping and modifying existing code: forge/import-function reads a binding's source (function-source) and creates a node status=implemented body=source verify=(begin #t); the target field names an existing binding a node modifies, and forge/draft-prompt branches to include the current source as context; test-fn enables regression verify per loop-and-gates")
-   (status planned)
+   (implements libs/forge/lib.pp image/test/forge_chapter_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -399,7 +402,8 @@
 
   (subsection human-surface
    (doc "/forge list + /forge/<name> anomaly-first approval page (approve/reroll-with-note/veto per node, approve-all-clean); judgment flags also land in log/issues; NO graph-viz, NO autonomous promote")
-   (status planned)
+   (implements libs/forge/lib.pp image/lib/http.ml image/test/forge_chapter_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))
@@ -411,7 +415,8 @@
 
   (subsection non-goals
    (doc "no graph-viz UI v1; no autonomous promote; no drafter-is-reviewer; max-depth hard stop; borge CLI untouched — forge is for product code, .borg stays kernel truth")
-   (status planned)
+   (implements libs/forge/lib.pp image/test/forge_chapter_test.ml)
+   (status implemented)
    (execution
     (scope m1)
     (kind code))

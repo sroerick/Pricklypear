@@ -1219,6 +1219,35 @@ let routes : route list =
             | Session.Handler_client_error msg ->
                 text_response env.reqd ~status:`Bad_request
                   ~content_type:"text/plain" msg));
+    rt "forge-detail" [ `GET ] (Prefix_nonempty "/forge/")
+      (fun env ->
+        (* forge#human-surface: GET /forge/<name> dispatches to forge/page
+           with full request-path preserved so forge/path-name extracts
+           <name>. POSTs (/forge/approve, /forge/reroll, /forge/veto,
+           /forge/approve-all) stay on user-route. *)
+        launch env (fun session ->
+            let request : Session.request =
+              { method_ = `GET
+              ; path = env.path
+              ; params = parse_query env.target
+              ; body = ""
+              ; headers = env.headers
+              }
+            in
+            match Session.call_handler session ~request "forge/page" with
+            | Session.Handler_ok value ->
+                respond_handler_value ~session ~reqd:env.reqd ~path:env.path
+                  ~fragment:false value
+            | Session.Handler_unbound ->
+                text_response env.reqd ~status:`Not_found
+                  ~content_type:"text/plain"
+                  "forge/page unbound — (load-library \"forge\")"
+            | Session.Handler_error msg ->
+                text_response env.reqd ~status:`Internal_server_error
+                  ~content_type:"text/plain" msg
+            | Session.Handler_client_error msg ->
+                text_response env.reqd ~status:`Bad_request
+                  ~content_type:"text/plain" msg));
     rt "user-profile" [ `GET ] (Prefix_nonempty "/u/")
       (fun env ->
         (* multi-user.user-plan: GET /u/:username (private, auth required).

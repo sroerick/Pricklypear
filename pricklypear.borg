@@ -787,7 +787,9 @@
  )
  (section forge
   (doc "Book chapter — executable spec graphs: borge's discipline as habitat data. LLM drafters fill leaves bottom-up along a computed frontier; mechanical checkers flag anomalies; the human gates each level. Full text inlined from borge/forge.borg.")
-  (status in-progress)
+  (implements libs/forge/lib.pp image/lib/http.ml image/lib/prims_code.ml image/test/forge_chapter_test.ml)
+  (status implemented)
+  (* agent note (|2026-12-06 EVIDENCE: borge/forge.borg (all subsections: graph-model, frontier, mechanical-flags, loop-and-gates, existing-app-bridge, human-surface, non-goals) implemented in libs/forge/lib.pp, image/lib/http.ml (/forge/<name>), and image/lib/prims_code.ml (forge-effects), and verified offline via dune exec --root=. image/test/forge_chapter_test.exe (11/11), sh scripts/verify_plugins.sh, and borge lint pp.|) *)
   (execution
    (scope m1)
    (kind code))
