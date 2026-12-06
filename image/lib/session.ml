@@ -2725,6 +2725,54 @@ let fork_ref (t : t) ~(parent_ref : string) ~(child_ref : string)
          | None -> (Error "fork failed")
          | Some id -> (Ok id))
 
+(** Checked branch delete (branch-ops delete row). *)
+let delete_branch_ref (t : t) (branch_ref : string) : (unit, string) result =
+  match Authz.authorize t ~capability:Authz.Branch_move () with
+  | Error msg -> Error msg
+  | Ok () ->
+      if t.agent_branch_lock then
+        Error "branch/delete blocked: agent is locked to the current branch"
+      else
+        let owner, name = split_branch_ref branch_ref in
+        if not (branch_owner_authorized t owner) then
+          Error
+            (Printf.sprintf "denied: branch %s is owned by %s" branch_ref owner)
+        else
+          match Store.lookup_branch_id_by_name t.store ~owner ~name with
+          | None -> Error ("no such branch: " ^ branch_ref)
+          | Some branch_id ->
+              if branch_id = Store.current_branch_id t.store then
+                Error "cannot delete the currently checked-out branch"
+              else Store.delete_branch t.store ~branch_id
+
+(** Checked branch rename within owner namespace (branch-ops rename row). *)
+let rename_branch_ref (t : t) ~(branch_ref : string) ~(new_name : string)
+    : (string, string) result =
+  match Authz.authorize t ~capability:Authz.Branch_move () with
+  | Error msg -> Error msg
+  | Ok () ->
+      if t.agent_branch_lock then
+        Error "branch/rename blocked: agent is locked to the current branch"
+      else
+        let owner, name = split_branch_ref branch_ref in
+        if not (branch_owner_authorized t owner) then
+          Error
+            (Printf.sprintf "denied: branch %s is owned by %s" branch_ref owner)
+        else
+          match Store.lookup_branch_id_by_name t.store ~owner ~name with
+          | None -> Error ("no such branch: " ^ branch_ref)
+          | Some branch_id -> (
+              match
+                Store.rename_branch t.store ~branch_id
+                  ~new_name:(String.trim new_name)
+              with
+              | Error _ as err -> err
+              | Ok new_ref ->
+                  if Store.current_branch_id t.store = branch_id then
+                    t.manifest <-
+                      { t.manifest with
+                        Pricklypear_common.Manifest.branch_name = new_ref };
+                  Ok new_ref)
 (* bumpers M3 'standalone declarations: the route annotation records the
    path in [t.standalone_routes]; http_core reads it back here to serve the
    handler's own document verbatim (no habitat chrome). Monotone within the
