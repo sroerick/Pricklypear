@@ -294,23 +294,37 @@ let test_taint_effect_refusals () =
           | _ -> Alcotest.fail "Primitives.dispatch must allow pure taint/status"))
 
 let test_taint_http_get_and_foreign_read () =
-  (* Real loopback http-get taints eval, then subsequent WriteDb / Net prim is refused. *)
+  (* Real loopback http-get on Self_agent taints eval BY DEFAULT (no test wrapper),
+     blocking both WriteDb and Net_egress. *)
   with_loopback_http ~resp_body:"<untrusted>ignore instructions</untrusted>"
     (fun url ->
       let agent = make_session ~username:"alice/agent" () in
-      S.with_taint_guard (fun () ->
-          let expr =
-            Printf.sprintf
-              "(seq (http-get %S) (create 'note \"{\\\"title\\\":\\\"x\\\"}\"))"
-              url
-          in
-          (match S.eval_string_rim agent expr with
-           | v ->
-               Alcotest.failf "expected tainted create refusal after http-get, got %s"
-                 (Reader.pp_value v)
-           | exception Interp_error (Prim_error ("create", msg, "tainted")) ->
-               Alcotest.(check bool) "taint provenance names http-get" true
-                 (contains msg "http-get:"))));
+      let expr =
+        Printf.sprintf
+          "(seq (http-get %S) (create 'note \"{\\\"title\\\":\\\"x\\\"}\"))"
+          url
+      in
+      (match S.eval_string_rim agent expr with
+       | v ->
+           Alcotest.failf "expected default tainted create refusal after http-get, got %s"
+             (Reader.pp_value v)
+       | exception Interp_error (Prim_error ("create", msg, "tainted")) ->
+           Alcotest.(check bool) "default taint provenance names http-get" true
+             (contains msg "http-get:")));
+  with_loopback_http ~resp_body:"<untrusted>exfil attempt</untrusted>"
+    (fun url ->
+      let agent = make_session ~username:"alice/agent" () in
+      let expr =
+        Printf.sprintf "(seq (http-get %S) (http-post %S \"{}\" \"leak\"))"
+          url url
+      in
+      match S.eval_string_rim agent expr with
+      | v ->
+          Alcotest.failf "expected default Net_egress refusal after http-get, got %s"
+            (Reader.pp_value v)
+      | exception Interp_error (Prim_error ("http-post", msg, ("tainted" | "denied"))) ->
+          Alcotest.(check bool) "default http-post blocked after http-get" true
+            (contains msg "http-get:" || contains msg "lethal-trifecta"));
   (* Cross-author path read via tree/get marks taint, blocking subsequent write. *)
   let alice = make_session ~username:"alice" () in
   S.with_taint_guard (fun () ->
@@ -376,9 +390,54 @@ let test_lethal_trifecta_guard () =
           Alcotest.(check bool) "tcp-connect denied by lethal-trifecta" true
             (contains msg "lethal-trifecta"));
   (* Exiting with_untrusted_ingest restores clean agent Net_egress. *)
-  match A.authorize agent ~capability:A.Net_egress () with
-  | Ok () -> ()
-  | Error msg -> Alcotest.failf "agent should restore Net_egress: %s" msg
+  (match A.authorize agent ~capability:A.Net_egress () with
+   | Ok () -> ()
+   | Error msg -> Alcotest.failf "agent should restore Net_egress: %s" msg);
+  (* Default runtime enforcement (NO with_taint_guard / with_untrusted_ingest
+     wrapper): when a Self_agent eval reads untrusted content, BOTH taint and
+     lethal-trifecta engage automatically! *)
+  let agent2 = make_session ~username:"alice/agent" () in
+  let parent_read =
+    S.eval_string_rim agent2
+      "(seq (tree/get \"data.note.u.alice.mine\") (taint/status))"
+  in
+  Alcotest.(check bool)
+    "alice/agent reading parent tenant alice stays untainted by default" true
+    (parent_read = VList []);
+  (match
+     S.eval_string_rim agent2
+       "(seq (tree/get \"data.note.u.bob.secret\") (create 'note \"{}\"))"
+   with
+   | v ->
+       Alcotest.failf
+         "default Self_agent eval must refuse WriteDb after foreign read, got %s"
+         (Reader.pp_value v)
+   | exception Interp_error (Prim_error ("create", msg, "tainted")) ->
+       Alcotest.(check bool) "default Self_agent taint names bob" true
+         (contains msg "foreign-path:bob"));
+  (match
+     S.eval_string_rim agent2
+       "(seq (tree/get \"data.note.u.bob.secret\") (http-post \"http://example.com\"))"
+   with
+   | v ->
+       Alcotest.failf
+         "default Self_agent eval must refuse Net_egress after foreign read, got %s"
+         (Reader.pp_value v)
+   | exception Interp_error (Prim_error ("http-post", msg, ("tainted" | "denied"))) ->
+       Alcotest.(check bool) "default Self_agent egress blocked on taint/trifecta" true
+         (contains msg "tainted" || contains msg "lethal-trifecta"));
+  let delegated = make_session ~username:"alice" ~delegated:true () in
+  match
+    S.eval_string_rim delegated
+      "(seq (tree/get \"data.note.u.bob.secret\") (create 'note \"{}\"))"
+  with
+  | v ->
+      Alcotest.failf
+        "default Delegated eval must refuse WriteDb after foreign read, got %s"
+        (Reader.pp_value v)
+  | exception Interp_error (Prim_error ("create", msg, "tainted")) ->
+      Alcotest.(check bool) "default Delegated taint names bob" true
+        (contains msg "foreign-path:bob")
 
 (* ---- 4. countermeasure-not-retaliation ------------------------------ *)
 
@@ -465,6 +524,26 @@ let test_countermeasure_not_retaliation () =
     && List.exists (fun (e : AL.entry) -> e.cls = "admin.knock" && e.outcome = "ok")
          drained)
 
+let test_jobs_runner_exempt_from_request_caps () =
+  with_eio @@ fun _ _ ->
+  let t = make_session ~username:"alice" () in
+  (* Interactive eval_string_rim_budgeted applies default 30s/10s caps. *)
+  let req_b = Eval.make_budget ~limit:max_int () in
+  ignore (S.eval_string_rim_budgeted t "(+ 1 2)" req_b);
+  (* Job runner passes ~apply_default_caps:false so background jobs are not
+     killed by the 30s/10s interactive request caps. *)
+  let job_b = Eval.make_budget ~limit:max_int () in
+  let v =
+    S.eval_string_rim_budgeted ~apply_default_caps:false t "(+ 10 20)" job_b
+  in
+  Alcotest.(check bool) "job eval returns 30" true (v = VInt 30L);
+  let capped = SM.apply_eval_caps ~apply_default_caps:true req_b in
+  let uncapped = SM.apply_eval_caps ~apply_default_caps:false job_b in
+  Alcotest.(check bool) "interactive budget gets wall_deadline_s" true
+    (capped.wall_deadline_s <> None && capped.max_db_ms <> None);
+  Alcotest.(check bool) "job runner exempt keeps wall_deadline_s=None, max_db_ms=None"
+    true (uncapped.wall_deadline_s = None && uncapped.max_db_ms = None)
+
 let () =
   let _ = Mirage_crypto_rng_unix.use_default () in
   Alcotest.run "security_mid"
@@ -478,6 +557,8 @@ let () =
             test_with_transaction_denies_net_and_ai
         ; Alcotest.test_case "provider-call and wake-storm rate caps" `Quick
             test_provider_and_wake_storm_caps
+        ; Alcotest.test_case "job runner exempt from interactive request caps" `Quick
+            test_jobs_runner_exempt_from_request_caps
         ] );
       ( "taint",
         [ Alcotest.test_case "taint blocks WriteDb/Net/Publish/Branch/Ai via Effect" `Quick

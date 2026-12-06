@@ -359,8 +359,9 @@ let trifecta_legs_of_session
   let ingest =
     t.untrusted_ingest
     || Option.value untrusted_ingest ~default:false
-    || (Pricklypear_lisp.Budget.taint_enforced ()
-       && Pricklypear_lisp.Budget.is_tainted ())
+    || ((Pricklypear_lisp.Budget.taint_enforced ()
+         || k = Self_agent || k = Delegated)
+        && Pricklypear_lisp.Budget.is_tainted ())
   in
   let effect_egress =
     match capability with

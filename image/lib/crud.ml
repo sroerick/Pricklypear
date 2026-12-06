@@ -104,9 +104,7 @@ let emit_content_read ~(caller : string) ~(target : string) : unit =
     when a read surfaces a row or node authored by another non-system
     identity. *)
 let note_read_author ~(caller : string) ~(author : string) () : unit =
-  let caller = String.trim caller and author = String.trim author in
-  if author <> "" && author <> "system" && author <> caller then
-    Security_mid.mark_tainted ("foreign-author:" ^ author)
+  Security_mid.note_foreign_author ~caller ~author ()
 
 let nodes_to_json_list (nodes : Tree_store.node list) : value =
   let caller = session_user () in

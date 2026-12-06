@@ -41,8 +41,33 @@ let default_wall_cap_s () : float option =
 let default_max_db_ms () : float option =
   env_positive_float ~default:(Some 10_000.0) "PP_EVAL_MAX_DB_MS"
 
-(** Fill in default wall-clock and [db_ms] caps on [b] when unset. *)
-let apply_eval_caps ?(wall_cap_s : float option) ?(max_db_ms : float option)
+(** Explicit PP_TAINT_ENFORCE override if set; [None] means defer to
+    session class policy ([Self_agent] / [Delegated] enforce by default). *)
+let env_taint_enforce () : bool option =
+  match Sys.getenv_opt "PP_TAINT_ENFORCE" with
+  | Some s -> (
+      match String.lowercase_ascii (String.trim s) with
+      | "1" | "true" | "yes" | "on" -> Some true
+      | "0" | "false" | "no" | "off" -> Some false
+      | _ -> None)
+  | None -> None
+
+(** Whether taint enforcement should be armed by default for [t].
+    Active by default for [Self_agent] and [Delegated] sessions unless
+    explicitly disabled via [PP_TAINT_ENFORCE=0]. *)
+let taint_enforce_for_session (t : Session_types.t) : bool =
+  match env_taint_enforce () with
+  | Some b -> b
+  | None -> (
+      match Authz.identity_class_of_session t with
+      | Authz.Self_agent | Authz.Delegated -> true
+      | _ -> false)
+
+(** Fill in default wall-clock and [db_ms] caps on [b] when unset (unless
+    [apply_default_caps] is [false], e.g. for [Boot.jobs_runner_loop]), and
+    arm [taint_enforce] when requested or forced by [PP_TAINT_ENFORCE]. *)
+let apply_eval_caps ?(apply_default_caps = true) ?(wall_cap_s : float option)
+    ?(max_db_ms : float option) ?(taint_enforce : bool option)
     (b : Pricklypear_lisp.Budget.budget) : Pricklypear_lisp.Budget.budget =
   let wall_deadline_s =
     match b.wall_deadline_s with
@@ -52,7 +77,7 @@ let apply_eval_caps ?(wall_cap_s : float option) ?(max_db_ms : float option)
           match wall_cap_s with
           | Some s when s > 0.0 -> Some s
           | Some _ -> None
-          | None -> default_wall_cap_s ()
+          | None -> if apply_default_caps then default_wall_cap_s () else None
         in
         match cap_opt with
         | Some cap -> Some (Unix.gettimeofday () +. cap)
@@ -65,9 +90,16 @@ let apply_eval_caps ?(wall_cap_s : float option) ?(max_db_ms : float option)
         match max_db_ms with
         | Some m when m > 0.0 -> Some m
         | Some _ -> None
-        | None -> default_max_db_ms ())
+        | None -> if apply_default_caps then default_max_db_ms () else None)
   in
-  { b with wall_deadline_s; max_db_ms }
+  let taint_enforce =
+    if b.taint_enforce then true
+    else
+      match env_taint_enforce () with
+      | Some b -> b
+      | None -> Option.value taint_enforce ~default:false
+  in
+  { b with wall_deadline_s; max_db_ms; taint_enforce }
 
 (** Per-identity provider call ceiling per 60s window (0 disables). *)
 let default_provider_calls_per_min () : int =
@@ -175,10 +207,31 @@ let check_taint_for_prim (name : string) : (unit, string) result =
            (Pricklypear_lisp.Effect.EffSet.pp blocked))
   else Ok ()
 
+(** True when [owner] is empty, ["system"], [caller] itself, or [caller]'s
+    parent tenant when [caller] is a ["<parent>/agent"] identity (mirroring
+    [Authz.authorize_owner]). *)
+let is_self_or_parent_tenant ~(caller : string) ~(owner : string) : bool =
+  let caller = String.trim caller and owner = String.trim owner in
+  if owner = "" || owner = "system" || owner = caller
+     || owner = Tree_store.path_label caller
+  then true
+  else if String.ends_with ~suffix:"/agent" caller then
+    let n = String.length caller and m = String.length "/agent" in
+    if n > m then
+      let parent = String.sub caller 0 (n - m) in
+      owner = parent || owner = Tree_store.path_label parent
+    else false
+  else false
+
+(** Mark the active eval tainted when reading a datum/node authored by
+    another non-system, non-parent-tenant identity. *)
+let note_foreign_author ~(caller : string) ~(author : string) () : unit =
+  if not (is_self_or_parent_tenant ~caller ~owner:author) then
+    mark_tainted ("foreign-author:" ^ String.trim author)
+
 (** Mark the active eval tainted when reading a tree path owned by another
-    non-system identity (works both with and without DB). *)
+    non-system, non-parent-tenant identity (works both with and without DB). *)
 let check_tree_path_taint ~(caller : string) ~(path : string) : unit =
-  let caller = String.trim caller in
   let parts = String.split_on_char '.' path in
   let owner_opt =
     match parts with
@@ -188,9 +241,7 @@ let check_tree_path_taint ~(caller : string) ~(path : string) : unit =
     | _ -> None
   in
   match owner_opt with
-  | Some owner
-    when owner <> "" && owner <> "system" && owner <> caller
-         && owner <> Tree_store.path_label caller ->
+  | Some owner when not (is_self_or_parent_tenant ~caller ~owner) ->
       mark_tainted ("foreign-path:" ^ owner)
   | _ -> ()
 

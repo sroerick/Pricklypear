@@ -144,6 +144,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "llm-inner"
     (fun args ->
       require_cap ~capability:Authz.Code_persist "llm-inner";
+      gate_provider_rate "llm-inner";
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr concept ] ->
@@ -154,6 +155,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "llm-outer"
     (fun args ->
       require_cap ~capability:Authz.Code_persist "llm-outer";
+      gate_provider_rate "llm-outer";
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr concept ] ->
@@ -164,6 +166,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "llm-rewrite"
     (fun args ->
       require_cap ~capability:Authz.Code_persist "llm-rewrite";
+      gate_provider_rate "llm-rewrite";
       match args with
       | [ Pricklypear_lisp.Ast.VStr name;
           Pricklypear_lisp.Ast.VStr concept ] ->
@@ -178,6 +181,7 @@ let register (t : t) (tbl : Primitives.t) : unit =
   Primitives.register tbl "llm-seed"
     (fun args ->
       require_cap ~capability:Authz.Code_persist "llm-seed";
+      gate_provider_rate "llm-seed";
       match args with
       | [ Pricklypear_lisp.Ast.VStr requirement ] ->
           Agent_tools.llm_seed t ~requirement ()

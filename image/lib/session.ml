@@ -84,9 +84,13 @@ let persist_budget_stats (t : t) ~(budget : Pricklypear_lisp.Eval.budget)
    evaluates in an explicit env — call_handler passes the per-request
    snapshot env so the handler lookup and the eval cannot diverge when a
    concurrent rehydrate swaps t.eval_state.env mid-request. *)
-let eval_string_rim_budgeted (t : t) ?env (input : string)
-    (budget : Pricklypear_lisp.Eval.budget) : Pricklypear_lisp.Ast.value =
-  let budget = Security_mid.apply_eval_caps budget in
+let eval_string_rim_budgeted ?(apply_default_caps = true) (t : t) ?env
+    (input : string) (budget : Pricklypear_lisp.Eval.budget) :
+    Pricklypear_lisp.Ast.value =
+  let budget =
+    Security_mid.apply_eval_caps ~apply_default_caps
+      ~taint_enforce:(Security_mid.taint_enforce_for_session t) budget
+  in
   (* Publish this request's eval budget to the /timing fiber slot
      (i-1788670103-5) BEFORE the eval so a failed handler still samples
      its partial DB accumulators. *)
@@ -143,6 +147,7 @@ let eval_expr_rim ?(wall_cap_s : float option) ?(max_db_ms : float option)
   : Pricklypear_lisp.Ast.value =
   let budget =
     Security_mid.apply_eval_caps ?wall_cap_s ?max_db_ms
+      ~taint_enforce:(Security_mid.taint_enforce_for_session t)
       (Pricklypear_lisp.Eval.make_budget ())
   in
   Pricklypear_lisp.Eval.last_budget := Some budget;

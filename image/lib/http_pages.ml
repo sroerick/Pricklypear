@@ -1777,7 +1777,12 @@ let api_prim (session : Session.t) (reqd : Httpun.Reqd.t) : unit =
              (Pricklypear_lisp.Ast.Interp_error
                 (Pricklypear_lisp.Ast.Prim_error (name, msg, "denied"))))
     | Ok () ->
-    match Primitives.dispatch session.eval_state.prims name args with
+    let dispatch_res =
+      Security_mid.with_taint_guard
+        ~enforce:(Security_mid.taint_enforce_for_session session) (fun () ->
+          Primitives.dispatch session.eval_state.prims name args)
+    in
+    match dispatch_res with
     | Primitives.Prim_refused_server_only (nm, reason) ->
         (* Refuse: server-only prim must run on the server's authority
            (branch state, locks, auth), not through a remote proxy. *) 

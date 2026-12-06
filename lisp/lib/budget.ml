@@ -167,16 +167,21 @@ type _ Effect.t += Scope : budget option Effect.t
     binding becomes visible again when the inner extent exits. *)
 let with_scope (b : budget option) (f : unit -> 'a) : 'a =
   let cell = ref b in
-  let open Effect.Deep in
-  match_with f ()
-    { retc = Fun.id
-    ; exnc = raise
-    ; effc =
-        (fun (type a) (eff : a Effect.t) ->
-          match eff with
-          | Scope -> Some (fun (k : (a, _) continuation) -> continue k !cell)
-          | _ -> None)
-    }
+  let prev_fallback = !current_budget in
+  current_budget := b;
+  Fun.protect
+    ~finally:(fun () -> current_budget := prev_fallback)
+    (fun () ->
+      let open Effect.Deep in
+      match_with f ()
+        { retc = Fun.id
+        ; exnc = raise
+        ; effc =
+            (fun (type a) (eff : a Effect.t) ->
+              match eff with
+              | Scope -> Some (fun (k : (a, _) continuation) -> continue k !cell)
+              | _ -> None)
+        })
 
 (** The budget of the eval on the calling fiber: the innermost
     [with_scope] scope, falling back to the [current_budget] publish
